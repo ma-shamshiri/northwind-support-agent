@@ -125,7 +125,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 - Manual steps: push the branch (on your instruction); confirm the first CI run.
 - Reduced depth if needed: none; these safeguards are prerequisites for every later milestone.
 - Possible later addition: actionlint (GitHub Actions workflow linter; `check-yaml` only checks syntax), if workflow errors recur.
-- Commits: `docs: record milestone 0 and update commit policy`; `chore: set up uv workspace, quality tooling and local infrastructure`; `ci: add checks and commit-message workflow`.
+- Commits: `docs: record milestone 0 and update commit policy`; `chore: set up uv workspace, quality tooling and local infrastructure`; `ci: add checks and commit-message workflow`; `chore: require approval for git -c and -C commit and push forms`.
 
 ### M2. API and persistence
 

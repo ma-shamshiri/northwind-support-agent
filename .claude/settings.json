@@ -9,7 +9,11 @@
       "Bash(git commit)",
       "Bash(git commit *)",
       "Bash(git push)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(git -c * commit*)",
+      "Bash(git -C * commit*)",
+      "Bash(git -c * push*)",
+      "Bash(git -C * push*)"
     ],
     "deny": [
       "Read(.env)",
@@ -21,7 +25,9 @@
       "Read(.env.test)",
       "Bash(git config user.name *)",
       "Bash(git config user.email *)",
-      "Bash(git config --global *)"
+      "Bash(git config --global *)",
+      "Bash(git * --no-verify*)",
+      "Bash(git -c core.hooksPath*)"
     ]
   }
 }
