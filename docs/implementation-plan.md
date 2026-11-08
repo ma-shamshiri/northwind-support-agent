@@ -1,0 +1,331 @@
+# Implementation plan
+
+Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
+
+Last updated: 2026-11-08 (milestone 0).
+
+## 1. Scope
+
+Northwind Fiber Support Agent is a support agent for a fictional regional internet provider. Customers use text chat or real-time voice. The agent:
+
+- diagnoses connectivity problems from a knowledge base of troubleshooting guides, plan terms and policies (retrieval with citations)
+- answers account and billing questions using backoffice data (tool calling)
+- reschedules technician appointments
+- issues service credits and changes plans, requiring human approval above policy limits
+- hands off to a human operator with a structured case summary
+
+Operators use a console to approve or reject sensitive actions and review conversations. Business systems (accounts, billing, appointments, outage status) are a separate simulated backoffice service with its own database, idempotent write APIs and a fault-injection switch.
+
+The project closes three gaps: owning production agentic systems, real-time conversational and voice AI, and Kubernetes deployment and operations. Evidence matters more than technology count: failure testing, evaluation history and measured results.
+
+**All milestones are required**, including voice (M11) and cloud deployment (M13). If time runs short, depth is reduced within a milestone (each milestone lists how); no milestone is dropped.
+
+### Non-goals for the MVP
+
+Phone/PSTN calling, multi-tenancy, SSO, payments, self-hosted models or vLLM, fine-tuning, multi-agent architectures, Kafka, service mesh, multi-region, GraphRAG, a large frontend, Java services. File uploads are not needed; knowledge base documents live in the repository.
+
+## 2. Architecture summary
+
+| Component | Responsibility | Owns data |
+|---|---|---|
+| `services/api` | FastAPI. Auth, threads, SSE streaming with resumable streams, approval endpoints, rate limits and cost budgets, running agent turns. | Threads, messages, sessions, approvals, audit log (Postgres) |
+| `packages/agent_core` | LangGraph graph, tools, policy checks, prompts, retrieval client, model client with fallback. No HTTP code. Shared by api and voice. | LangGraph checkpoints (Postgres, via api/voice) |
+| `services/voice` | LiveKit Agents worker running `agent_core`. | None of its own |
+| `services/worker` | Document ingestion, transactional-outbox processing, online evaluation. | Knowledge chunks, eval results (Postgres) |
+| `services/backoffice` | Simulated accounts, billing, appointments, outage status. Idempotency keys, fault injection. | Its own database (separate schema or database) |
+| `frontend` | Next.js + TypeScript. Customer chat/voice view and operator console. | None |
+| PostgreSQL + pgvector | Source of truth for everything durable. | |
+| Redis | Rate limits, idempotency windows, stream buffers, Redis Streams job queues. | Nothing irreplaceable |
+
+Durability rule: Postgres is the record. Every queued job originates from an outbox row in Postgres, so Redis Streams can be rebuilt from the outbox. A lost stream buffer degrades resume to replaying persisted messages. Losing Redis loses rate-limit counters and in-flight buffers, never data.
+
+Identity rule: the customer or operator identity always comes from the server-side session, never from model output or tool arguments.
+
+## 3. Technology stack
+
+| Technology | Why | Status |
+|---|---|---|
+| Python 3.12, uv workspace | One monorepo for services sharing `agent_core`; uv gives fast, locked, reproducible installs. | Confirmed (Python 3.12); uv Proposed |
+| ruff | Single fast tool for lint and format. | Proposed |
+| mypy (strict) | Type checking catches tool-schema and state-shape errors before runtime. | Confirmed |
+| pytest | Standard Python test runner; async support via plugin. | Proposed |
+| pre-commit | Runs the same checks locally before commit as CI does. | Proposed |
+| FastAPI | Async, typed request models, native streaming responses. | Proposed |
+| LangGraph + Postgres checkpointer | Explicit state graph, human-in-the-loop interrupts and durable resume across restarts. | Proposed |
+| PostgreSQL + pgvector | One durable store for relational data, checkpoints and vectors; fewer moving parts than a separate vector DB. | Proposed |
+| Redis (Streams) | Low-latency counters and buffers; Streams give consumer groups without running Kafka. | Proposed |
+| LiveKit Agents | Open-source real-time voice agent framework with WebRTC transport. | Proposed |
+| Next.js + TypeScript, pnpm | Familiar React framework with first-class Vercel hosting; pnpm for fast, strict installs. | Proposed (Next.js); Confirmed (pnpm) |
+| OpenTelemetry, Grafana, Langfuse | Vendor-neutral telemetry; Langfuse adds LLM traces, cost and eval scores. | Proposed |
+| Docker Compose, kind | Local Postgres/Redis; local Kubernetes identical in shape to the cloud cluster. | Proposed |
+| OpenTofu | Open-source infrastructure as code; reproducible create and teardown. | Proposed |
+| GitHub Actions, GHCR | CI/CD and image registry next to the code. | Proposed |
+| k6 | Scriptable load tests with thresholds. | Proposed |
+
+## 4. Decisions
+
+Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recommendation accepted yet). Confirmed decisions with lasting impact get a short ADR in `docs/adr/`.
+
+| # | Decision | Options considered | Recommendation | Status | Settle by |
+|---|---|---|---|---|---|
+| 1 | Product domain | ISP support; generic e-commerce; banking | ISP support: natural mix of RAG, tools, approvals and voice | Proposed | M1 |
+| 2 | Agent orchestration | LangGraph + Postgres checkpoints; hand-written loop; other agent SDKs | LangGraph: interrupts and durable checkpoints built in | Proposed | M5 |
+| 3 | Async messaging | Redis Streams + transactional outbox; Kafka; Postgres-only queue | Redis Streams + outbox: reliable without Kafka's operational weight | Proposed | M1 |
+| 4 | Database hosting | A: Neon Free (pgvector) + Redis in-cluster; B: DO Managed Postgres + Redis in-cluster | A (lean); see trade-offs below | Open | M13 |
+| 5 | Backend hosting | A: Vercel + k3s on two Hetzner Cloud servers + OpenTofu + k3s built-in ingress; B: Vercel + DOKS + DO load balancer + OpenTofu | A (lean); see trade-offs below | Open | M13 |
+| 6 | Observability | OpenTelemetry + Grafana Cloud + Langfuse; self-hosted Prometheus/Grafana | OTel + Grafana Cloud + Langfuse | Proposed | M9 |
+| 7 | Voice pipeline | LiveKit Agents, cascaded (STT, LLM, TTS) vs speech-to-speech | LiveKit Agents; pipeline type decided by voice ADR | Proposed | M11 |
+| 8 | Frontend | Next.js + TypeScript, two views; plain React SPA | Next.js, two views only | Proposed | M6 |
+| 9 | LLM providers, embeddings, reranker | Primary + fallback from different providers | None yet | Open | M4 (embeddings), M5 (LLMs) |
+| 10 | Authentication | Built-in demo sessions + operator role; third-party auth provider | Built-in | Proposed | M2 |
+| 11 | Default branch | `main`, `master` | `main` | Confirmed | M0 |
+| 12 | Python version | 3.12, 3.13 | 3.12 | Confirmed | M1 |
+| 13 | Type checker | mypy strict, pyright | mypy strict | Confirmed | M1 |
+| 14 | Frontend package manager | pnpm, npm | pnpm | Confirmed | M6 |
+| 15 | Operator accounts | CLI command reading credentials from `.env`; signup endpoint | CLI command, no signup endpoint | Confirmed | M2 |
+| 16 | CI commit-message check | Run `.githooks/commit-msg` in CI; local hook only | Run in CI | Confirmed | M1 |
+| 17 | LLM spend before M13 | Allowed with a provider-side monthly cap; none until M13 | Allowed with cap | Confirmed | M4 |
+| 18 | Cross-origin design | Cookie (needs same-site domain) vs bearer token; CORS policy; SSE across origins (`EventSource` cannot send headers, so bearer needs fetch-based streaming or a short-lived stream token) | Decide with domain question | Open | M2 |
+| 19 | Langfuse hosting | Local (Docker Compose) vs Langfuse Cloud | None yet | Open | M9 |
+| 20 | LiveKit server | Local `livekit-server` vs LiveKit Cloud | None yet | Open | M11 |
+| 21 | STT and TTS providers | Depends on 7 and 9 | None yet | Open | M11 |
+| 22 | Postgres under kind | In-cluster Postgres vs Compose outside the cluster | None yet | Open | M12 |
+| 23 | OpenTofu state backend | Local file (backed up manually) vs object storage (Hetzner Object Storage, DO Spaces) | None yet | Open | M13 |
+| 24 | Own a domain | Buy one vs provider subdomains | Optional; see trade-off below | Open | M13 |
+
+**Decisions 4 and 5, trade-offs**
+
+- Option A (lean, preferred): lowest monthly cost, and operating the cluster yourself is direct Kubernetes evidence. Trade-offs: the k3s control plane is self-managed and not highly available (one server); you own patching, upgrades and backups; Neon Free compute suspends when idle, so cold starts distort latency measurements unless load tests warm it first and cold starts are reported separately; no managed-Kubernetes brand name on the CV.
+- Option B: managed and optionally highly available control plane, managed Postgres with automated backups, recognisable product names. Trade-offs: higher monthly cost and a paid load balancer.
+- Both: Kubernetes manifests from M12 use standard resources (Deployment, Service, Ingress) with no provider-specific annotations, so either option can be chosen at M13.
+
+**Decision 24, trade-off.** Owning a domain costs a yearly fee but allows `app.` and `api.` subdomains, same-site cookies, clean TLS and stable public URLs. Without one, the frontend and API live on different provider subdomains, which forces cross-site token handling (bearer tokens) and gives less professional URLs.
+
+## 5. Milestones
+
+Every milestone ends the same way: verification output shown, docs and Progress updated, `git status` and a secret/attribution scan, a proposed commit message, then wait for approval.
+
+### M0. Planning, docs and repository guardrails
+
+- Goal: an agreed plan and guardrails before any code.
+- Deliverables: `CLAUDE.md`, `README.md`, `docs/implementation-plan.md`, `.env.example`, `.gitignore`, `.claude/settings.json`, `.githooks/commit-msg`; branch `main`; `00-kickoff.md` in `.git/info/exclude`.
+- Acceptance: hook exits 1 for each forbidden pattern and 0 for a clean message; settings JSON parses; `.env` and `.env.local` ignored, `.env.example` not ignored; `00-kickoff.md` not shown by `git status`; no secrets or attribution in tracked files.
+- Verification: run the hook against sample message files; `python3 -m json.tool .claude/settings.json`; `git check-ignore -v`; `git status`; grep scan.
+- Manual steps: create the GitHub repository and add the remote (before the first push).
+- Commit: `chore: add project plan, contributor guide and repository guardrails`.
+
+### M1. Repository foundation
+
+- Goal: an empty but fully tooled workspace where checks pass locally and in CI.
+- Deliverables: uv workspace root with Python 3.12 pin; ruff, mypy strict, pytest, pre-commit configs; one placeholder package with one test; `compose.yaml` with Postgres (pgvector image) and Redis with health checks; GitHub Actions workflow running lint, type check, tests and the commit-message check; `docs/development.md`.
+- Acceptance: from a clean clone, `uv sync` succeeds; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest` exit 0; `docker compose up -d` reaches healthy for both services and `CREATE EXTENSION vector` succeeds; CI is green on the pushed branch; CI fails on a commit message with a forbidden trailer.
+- Verification: the commands above with output; CI run link.
+- Manual steps: push the branch (on your instruction); confirm the first CI run.
+- Reduced depth if needed: drop pre-commit and rely on CI.
+- Commits: `chore: set up uv workspace and tooling`; `ci: add checks and commit-message workflow`.
+
+### M2. API and persistence
+
+- Goal: a running API with sessions, threads and messages persisted in Postgres.
+- Deliverables: FastAPI app with typed settings from environment; migrations (tool chosen in this milestone, proposed first); demo session endpoint creating an isolated sandbox customer; operator role and the operator-creation CLI; threads and messages endpoints; `/healthz` and `/readyz`; cross-origin design (decision 18) recorded as an ADR; session TTL design; `docs/architecture.md`.
+- Acceptance: migrations apply and roll back on an empty database; a demo session cannot read another session's threads (test); operator endpoints reject customer tokens (test); readiness fails when Postgres is down (test); mypy strict passes.
+- Verification: pytest against Compose Postgres; curl transcript of the main flow.
+- Manual steps: put operator credentials in `.env` and run the CLI.
+- Reduced depth if needed: postpone session cleanup job to M10 (design still done here).
+- Commits: settings and health; persistence and migrations; auth and sessions.
+
+### M3. Backoffice service
+
+- Goal: a realistic, testable stand-in for the provider's business systems.
+- Deliverables: domain model (customers, plans, invoices, credits, appointments, outages); deterministic seed data; read APIs; write APIs requiring `Idempotency-Key`; fault-injection switch (latency, error rate, timeouts) per endpoint.
+- Acceptance: repeating a write with the same key returns the original result and makes no second change (test); different payload with the same key is rejected (test); fault injection produces the configured error rate within tolerance over a fixed seed (test).
+- Verification: pytest; curl examples.
+- Reduced depth if needed: fault injection global rather than per endpoint.
+- Commits: domain and seed; idempotent writes; fault injection.
+
+### M4. Knowledge base and retrieval
+
+- Goal: grounded retrieval with a measured baseline.
+- Deliverables: knowledge documents in `knowledge/`; ingestion (chunking, embeddings, pgvector); hybrid search (vector + full-text); retrieval eval set with labelled relevant chunks; metrics script (recall@k, MRR); first ablation (vector vs hybrid, optional reranker); `docs/evaluation.md`.
+- Acceptance: re-running ingestion is idempotent (same chunk count, no duplicates); eval runs with one command and writes results with date and config; ablation numbers recorded with the exact command.
+- Verification: eval command output; pytest for chunking and ingestion.
+- Manual steps: choose embedding provider (decision 9); create the account; set a monthly spending limit at the provider; add the key to `.env`.
+- Reduced depth if needed: skip reranker ablation.
+- Commits: ingestion; hybrid search; retrieval eval and baseline.
+
+### M5. Agent core
+
+- Goal: the agent graph working end to end in tests without a real LLM.
+- Deliverables: LangGraph graph (classify, retrieve, tool calls, policy check, respond, handoff); typed tools calling the backoffice; structured outputs; Postgres checkpointing; model client with primary and fallback; fake-LLM harness for deterministic tests.
+- Acceptance: scripted scenarios pass with the fake LLM (billing question, appointment reschedule, credit within limit, handoff); a turn resumes correctly after process restart from a checkpoint (test); tools never take customer identity from model arguments (test); one smoke run against the real primary model succeeds.
+- Verification: pytest output; smoke run transcript.
+- Manual steps: choose primary and fallback LLM (decision 9); keys in `.env`.
+- Reduced depth if needed: fallback limited to one error class (timeouts).
+- Commits: graph and fake LLM; tools; checkpointing and model client.
+
+### M6. Streaming and frontend v1
+
+- Goal: a customer can chat in the browser with streamed answers and citations.
+- Deliverables: SSE endpoint with event IDs and resume (Redis buffer, Postgres fallback); Next.js app (pnpm) with the customer chat view and citations.
+- Acceptance: interrupting and reconnecting a stream with `Last-Event-ID` (or the M2-chosen equivalent) continues without duplicate or missing tokens (test); a lost Redis buffer falls back to persisted messages (test); frontend lint, type check and build pass.
+- Verification: pytest; `pnpm lint`, `pnpm typecheck`, `pnpm build`; manual browser check.
+- Manual steps: browser check of the chat flow.
+- Reduced depth if needed: minimal styling.
+- Commits: resumable SSE; frontend chat.
+
+### M7. Human approval
+
+- Goal: sensitive actions pause for an operator and resume safely.
+- Deliverables: policy limits; LangGraph interrupts for over-limit credits and plan changes; approval API; operator console view; append-only audit log.
+- Acceptance: an over-limit credit pauses and executes only after approval (test); rejection ends with a customer-facing explanation (test); a duplicate approval does not execute twice (test); every decision has an audit row with actor and timestamp.
+- Verification: pytest; manual console walkthrough.
+- Reduced depth if needed: console shows pending approvals only, without conversation review.
+- Commits: interrupts and approval API; operator console; audit log.
+
+### M8. Evaluation harness
+
+- Goal: repeatable quality measurement locally and in CI.
+- Deliverables: agent scenario suite; LLM judge with a calibration set and agreement measured against human labels; prompt-injection suite; deterministic subset in CI using the fake LLM; `docs/evaluation.md` updated.
+- Acceptance: one command runs each suite and stores results with date, commit and config; judge agreement reported with the label count; CI runs the deterministic subset and fails on regression.
+- Verification: suite outputs; CI run.
+- Manual steps: label the judge calibration examples.
+- Reduced depth if needed: smaller calibration set, with its size stated.
+- Commits: scenario suite; judge and calibration; injection suite and CI.
+
+### M9. Observability
+
+- Goal: every turn is traceable across services with cost visible.
+- Deliverables: OpenTelemetry traces and metrics across api, agent_core, backoffice, worker; Langfuse LLM traces with token cost; dashboards for latency, errors, cost per conversation.
+- Acceptance: one chat turn yields one connected trace across services; Langfuse shows the turn with token counts; dashboards render from real local traffic.
+- Verification: screenshots or exported dashboard JSON; trace IDs.
+- Manual steps: decide decision 19; create Grafana Cloud and, if cloud, Langfuse accounts; keys in `.env`.
+- Reduced depth if needed: one dashboard.
+- Commits: tracing; LLM observability; dashboards.
+
+### M10. Reliability
+
+- Goal: the system degrades predictably under failure.
+- Deliverables: timeouts and retries with backoff; model fallback; rate limits; per-session and global token budgets with a kill switch; transactional outbox and worker; sandbox session cleanup; fault-injection tests against the backoffice.
+- Acceptance: with backoffice error rate set, writes complete exactly once via the outbox (test); primary model outage switches to fallback (test); budget exhaustion returns a clear error and stops LLM calls (test); rate limit returns 429 with `Retry-After` (test).
+- Verification: pytest including fault-injection suite.
+- Reduced depth if needed: fewer fault scenarios, documented.
+- Commits: timeouts, retries, fallback; limits and budgets; outbox and worker.
+
+### M11. Voice
+
+- Goal: a customer can talk to the same agent in real time, with measured latency.
+- Deliverables: voice ADR (cascaded vs speech-to-speech, providers); LiveKit Agents worker using `agent_core`; voice view in the frontend; latency instrumentation (end of speech to first audio); voice tests.
+- Acceptance: a voice session completes a billing question end to end; latency per stage recorded over a stated number of runs with the command and date; barge-in (interrupting the agent) handled.
+- Verification: test output; latency measurements; manual call.
+- Manual steps: decide decisions 7, 20, 21; create accounts if cloud; keys in `.env`.
+- Reduced depth if needed: one pipeline variant, no comparison.
+- Commits: voice ADR; worker; frontend voice view and instrumentation.
+
+### M12. Containers and local Kubernetes
+
+- Goal: the full system runs on a local kind cluster the same way it will in the cloud.
+- Deliverables: Dockerfiles (multi-stage, non-root); kind cluster config; manifests (Deployments, Services, Ingress, ConfigMaps, Secrets from local files); liveness and readiness probes; graceful shutdown; resource requests and limits.
+- Acceptance: one command creates the cluster and deploys; all pods ready; chat works through the ingress; deleting a pod mid-stream lets the client resume; SIGTERM drains in-flight requests (test or recorded drill).
+- Verification: `kubectl get pods`, rollout output, drill notes.
+- Manual steps: install kubectl and kind; decide decision 22.
+- Reduced depth if needed: raw manifests without Helm or Kustomize overlays.
+- Commits: Dockerfiles; manifests and kind; probes and shutdown.
+
+### M13. Cloud deployment and CD
+
+- Goal: a public URL running on real infrastructure, reproducible from code.
+- Deliverables: OpenTofu for the chosen option (A: Hetzner servers, network, firewall, k3s install, ingress and TLS through k3s built-in ingress; B: DOKS, load balancer, managed Postgres); secrets handling; deploy pipeline building images to GHCR and rolling out; Vercel frontend; teardown command; `docs/deployment.md`.
+- Acceptance: `tofu apply` from scratch produces a working environment; `tofu destroy` removes it; a merged change deploys automatically; rollback procedure tested once; no secret in the repository or images.
+- Verification: apply and destroy output; pipeline run; public URL check.
+- Manual steps: decide decisions 4, 5, 23, 24; create provider accounts and API tokens; set billing alerts; create the Vercel project; optional domain and DNS.
+- Reduced depth if needed: manual approval step instead of fully automatic deploy.
+- Commits: OpenTofu; deploy pipeline; frontend hosting and docs.
+
+### M14. Load testing and game days
+
+- Goal: published, reproducible performance and failure results.
+- Deliverables: k6 scripts with thresholds; autoscaling tuned from measurements; failure drills (pod loss, Redis loss, backoffice faults, model outage) with write-ups; `docs/operations.md` with runbook.
+- Acceptance: each result recorded with script, environment, date and raw output; each drill has hypothesis, procedure, observation and follow-up.
+- Verification: k6 output; drill write-ups.
+- Manual steps: install k6; approve any extra cloud spend for the test window.
+- Reduced depth if needed: one game day instead of several.
+- Commits: load tests; game days and runbook.
+
+### M15. Final documentation and polish
+
+- Goal: a repository a reviewer can understand in ten minutes.
+- Deliverables: README with real status, architecture diagram, results with sources; docs consistency pass; demo instructions.
+- Acceptance: every number in docs links to a recorded run; docs match the code; a fresh clone follows `docs/development.md` successfully.
+- Commit: `docs: final documentation pass`.
+
+## 6. Documentation schedule
+
+| When | Document |
+|---|---|
+| M0 | `CLAUDE.md`, `README.md`, `docs/implementation-plan.md`, `.env.example` (header only) |
+| M1 | `docs/development.md`: local setup, tools, environment variables, hook setup |
+| M2 onward | `docs/architecture.md`, updated as components become real |
+| On each confirmed significant decision | `docs/adr/NNNN-title.md`, short |
+| M4 and M8 | `docs/evaluation.md` |
+| M5 onward | `docs/testing.md`, only if testing conventions outgrow a few lines in `CLAUDE.md` |
+| M13 | `docs/deployment.md`: hosting, configuration, secrets, update and rollback |
+| M14 | `docs/operations.md`: runbook and game-day write-ups |
+
+Documents are created only when there is real content.
+
+## 7. Manual steps checklist
+
+- [ ] M0: create the GitHub repository and add the remote
+- [ ] M0: approve the milestone 0 commit
+- [ ] M1: push and confirm the first CI run
+- [ ] M2: set operator credentials in `.env` and run the operator CLI
+- [ ] Before M4: choose the embedding provider and create the account
+- [ ] Before M4: set a monthly spending limit at the LLM provider
+- [ ] M4: add the embedding API key to `.env`
+- [ ] M5: choose primary and fallback LLM providers; keys in `.env`; spending limits on each
+- [ ] M8: label the judge calibration examples
+- [ ] M9: create Grafana Cloud account; Langfuse Cloud account if chosen; keys in `.env`
+- [ ] M11: LiveKit Cloud account if chosen; STT/TTS provider accounts; keys in `.env`
+- [ ] M12: install kubectl and kind
+- [ ] M13: install OpenTofu
+- [ ] M13: create a Hetzner Cloud or DigitalOcean account (per decision 5), API token and billing alert
+- [ ] M13: create a Neon account (option A)
+- [ ] M13: create the Vercel project
+- [ ] M13: confirm GHCR package visibility
+- [ ] M13 (optional): buy a domain and configure DNS
+- [ ] M14: install k6
+
+## 8. Estimated cloud cost
+
+**Estimates only, to be verified at provisioning time.** Prices are list prices from vendor pages fetched on 2026-11-08, excluding VAT and taxes. Quantities are planning assumptions, not measurements. LLM usage is bounded by the provider-side cap, not estimated here.
+
+| Item | Option A | Option B | Source |
+|---|---|---|---|
+| Kubernetes control plane | k3s on 1 Hetzner CX23 (2 vCPU, 4 GB): EUR 5.99/mo | DOKS control plane: free (HA add-on USD 40/mo, not planned) | hetzner.com/cloud/cost-optimized; digitalocean.com/pricing/kubernetes |
+| Worker capacity | 1 Hetzner CX23: EUR 5.99/mo (CAX11 ARM: EUR 6.49/mo) | DOKS basic nodes from USD 12/mo each; node count TBD from M12 resource requests | same |
+| Public IPv4 | TBD (not stated separately on the pricing page) | TBD (not checked) | hetzner.com/cloud/cost-optimized |
+| Load balancer | None: k3s built-in ingress | DO load balancer from USD 12/mo | digitalocean.com/pricing/load-balancers |
+| PostgreSQL | Neon Free: USD 0 (1 GB storage per project, 100 CU-hours per month, suspends after 5 minutes idle) | DO Managed PostgreSQL, smallest single node: USD 15.15/mo; storage pricing to confirm | neon.com/pricing; digitalocean.com/pricing/managed-databases |
+| Redis | In-cluster: no extra cost | In-cluster: no extra cost | n/a |
+| Container registry | GHCR public packages: free | Same | docs.github.com (GitHub Packages billing) |
+| OpenTofu state | Local file: free; object storage TBD | Local file: free; DO Spaces USD 5/mo | digitalocean.com/pricing/spaces-object-storage |
+| Frontend | Vercel Hobby: USD 0 (personal, non-commercial use only) | Same | vercel.com/pricing |
+| Voice transport | LiveKit Cloud Build: USD 0 (1,000 agent session minutes/mo) or local server | Same | livekit.com/pricing |
+| LLM traces | Langfuse Hobby: USD 0 (50k units/mo) or local | Same | langfuse.com/pricing |
+| Metrics, logs, traces | Grafana Cloud Free: USD 0 (10k series, 50 GB logs, 50 GB traces, 14-day retention) | Same | grafana.com/pricing |
+| Domain (optional) | TBD | TBD | n/a |
+| **Fixed monthly subtotal** | **about EUR 12 plus IPv4 (TBD)** | **about USD 39 plus storage (TBD), with one worker node** | sum of the rows above |
+
+Notes from the fetch:
+
+- Hetzner listed CX23 and CAX11 as "currently unavailable", so type availability must be checked at provisioning.
+- Neon Free suspends compute after 5 minutes idle and stays suspended for the rest of the month once the CU-hour or egress quota is used.
+- Vercel Hobby is for non-commercial use, which fits a personal portfolio demo.
+
+## 9. Progress
+
+Current milestone: M0 (in progress).
+
+| Milestone | Date | Commit | Verification summary |
+|---|---|---|---|
+| M0 | 2026-11-08 | pending approval | See M0 acceptance; results reported in session |

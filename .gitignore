@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+*-debug.log*
+.vercel/
+
+# Environment files: real values never leave the machine.
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Claude Code: personal overrides stay local; .claude/settings.json is shared.
+.claude/settings.local.json
+
+# OpenTofu. .terraform.lock.hcl is intentionally tracked: it pins provider versions.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example
+
+# Kubernetes credentials (k3s/kind/DOKS kubeconfig downloads)
+kubeconfig*
+*.kubeconfig
