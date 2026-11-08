@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-08 (milestone 0).
+Last updated: 2026-11-08 (milestone 1).
 
 ## 1. Scope
 
@@ -68,9 +68,9 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 
 | # | Decision | Options considered | Recommendation | Status | Settle by |
 |---|---|---|---|---|---|
-| 1 | Product domain | ISP support; generic e-commerce; banking | ISP support: natural mix of RAG, tools, approvals and voice | Proposed | M1 |
+| 1 | Product domain | ISP support; generic e-commerce; banking | ISP support: natural mix of RAG, tools, approvals and voice | Confirmed | M1 |
 | 2 | Agent orchestration | LangGraph + Postgres checkpoints; hand-written loop; other agent SDKs | LangGraph: interrupts and durable checkpoints built in | Proposed | M5 |
-| 3 | Async messaging | Redis Streams + transactional outbox; Kafka; Postgres-only queue | Redis Streams + outbox: reliable without Kafka's operational weight | Proposed | M1 |
+| 3 | Async messaging | Redis Streams + transactional outbox; Kafka; Postgres-only queue | Redis Streams + outbox: reliable without Kafka's operational weight | Confirmed | M1 |
 | 4 | Database hosting | A: Neon Free (pgvector) + Redis in-cluster; B: DO Managed Postgres + Redis in-cluster | A (lean); see trade-offs below | Open | M13 |
 | 5 | Backend hosting | A: Vercel + k3s on two Hetzner Cloud servers + OpenTofu + k3s built-in ingress; B: Vercel + DOKS + DO load balancer + OpenTofu | A (lean); see trade-offs below | Open | M13 |
 | 6 | Observability | OpenTelemetry + Grafana Cloud + Langfuse; self-hosted Prometheus/Grafana | OTel + Grafana Cloud + Langfuse | Proposed | M9 |
@@ -103,7 +103,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 
 ## 5. Milestones
 
-Every milestone ends the same way: verification output shown, docs and Progress updated, `git status` and a secret/attribution scan, a proposed commit message, then wait for approval.
+Every milestone ends the same way: verification output shown, docs and Progress updated, `git status` and a secret/attribution scan, then proposed commit messages. Each commit is one logical change (usually one to three per milestone), proposed separately and made only after approval.
 
 ### M0. Planning, docs and repository guardrails
 
@@ -122,7 +122,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 - Verification: the commands above with output; CI run link.
 - Manual steps: push the branch (on your instruction); confirm the first CI run.
 - Reduced depth if needed: drop pre-commit and rely on CI.
-- Commits: `chore: set up uv workspace and tooling`; `ci: add checks and commit-message workflow`.
+- Commits: `docs: record milestone 0 and update commit policy`; `chore: set up uv workspace, quality tooling and local infrastructure`; `ci: add checks and commit-message workflow`.
 
 ### M2. API and persistence
 
@@ -276,7 +276,7 @@ Documents are created only when there is real content.
 ## 7. Manual steps checklist
 
 - [ ] M0: create the GitHub repository and add the remote
-- [ ] M0: approve the milestone 0 commit
+- [x] M0: approve the milestone 0 commit
 - [ ] M1: push and confirm the first CI run
 - [ ] M2: set operator credentials in `.env` and run the operator CLI
 - [ ] Before M4: choose the embedding provider and create the account
@@ -324,8 +324,8 @@ Notes from the fetch:
 
 ## 9. Progress
 
-Current milestone: M0 (in progress).
+Current milestone: M1 (in progress).
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
-| M0 | 2026-11-08 | pending approval | See M0 acceptance; results reported in session |
+| M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
