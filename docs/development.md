@@ -47,13 +47,14 @@ The ruff rule families are selected and explained in `pyproject.toml` (`[tool.ru
 ### Git hooks
 
 - `.githooks/pre-commit` runs the pre-commit framework (`.pre-commit-config.yaml`) on staged files: ruff, mypy, file hygiene, private-key detection and gitleaks secret scanning. The framework's own `pre-commit install` is not used because it refuses to work when `core.hooksPath` is set.
-- `.githooks/commit-msg` rejects commit messages with AI attribution.
+- `.githooks/commit-msg` rejects commit messages with AI attribution. CI runs the same script on every pushed commit through `scripts/check-commit-messages.sh`.
 
 Test the hooks without committing:
 
 ```sh
 .githooks/pre-commit; echo $?
 .githooks/commit-msg <message-file>; echo $?
+scripts/check-commit-messages.sh "" HEAD   # every commit reachable from HEAD
 ```
 
 The first pre-commit run downloads the hook environments, including a Go toolchain to build gitleaks, so it takes a few minutes. Later runs reuse the cache in `~/.cache/pre-commit`.
@@ -79,3 +80,11 @@ The host ports default to 5432 (Postgres) and 6379 (Redis). If either is already
 The `vector` extension is installed in the image but not created; a migration creates it (milestone 2).
 
 **Postgres compatibility.** Local development runs Postgres 18, but schema and queries must stay compatible with Postgres 17. Avoid PG18-only features such as the built-in `uuidv7()` until the hosting decision (decision 25 in the implementation plan, settled at M13) confirms the cloud version.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: `uv sync --locked`, all pre-commit hooks, pytest, a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits.
+
+### Upgrading gitleaks
+
+The gitleaks version appears in two places: `rev` in `.pre-commit-config.yaml` (local hook) and `GITLEAKS_VERSION` in `.github/workflows/ci.yml` (history scan). Change both together. At the same time, replace `GITLEAKS_SHA256` in the workflow with the `linux_x64.tar.gz` entry from the `gitleaks_<version>_checksums.txt` file on the official release page (github.com/gitleaks/gitleaks/releases), then run `uv run pre-commit run --all-files`.

@@ -49,6 +49,8 @@ evals/                 Eval sets and harness                                    
 deploy/                Kubernetes manifests and OpenTofu                           (planned, M12/M13)
 docs/                  Plan, architecture, ADRs, runbooks                          (exists)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
+scripts/               check-commit-messages.sh, used by CI                        (exists)
+.github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
 compose.yaml           Local Postgres (pgvector) and Redis                         (exists)
 pyproject.toml         uv workspace root and tool configuration                    (exists)
 .claude/settings.json  Shared Claude Code settings: attribution off, guardrails    (exists)
@@ -72,6 +74,7 @@ git config core.hooksPath .githooks
 | All pre-commit hooks | `uv run pre-commit run --all-files` |
 | Test the pre-commit hook | `.githooks/pre-commit; echo $?` |
 | Test the commit-msg hook | `.githooks/commit-msg <message-file>; echo $?` |
+| Check commit messages in a range | `scripts/check-commit-messages.sh <base> <head>` |
 
 Full setup and details: [docs/development.md](docs/development.md).
 

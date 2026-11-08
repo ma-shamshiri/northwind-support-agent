@@ -120,7 +120,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 
 - Goal: an empty but fully tooled workspace where checks pass locally and in CI.
 - Deliverables: uv workspace root with Python 3.12 pin; ruff, mypy strict, pytest, pre-commit (with gitleaks) configs and the `.githooks/pre-commit` wrapper; skeleton members `packages/agent_core` and `services/api`, each with a smoke test; `compose.yaml` with Postgres (pgvector image) and Redis with health checks; GitHub Actions workflow running pre-commit, tests, a gitleaks history scan and the commit-message check; `docs/development.md`.
-- Acceptance: from a clean clone, `uv sync` succeeds; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest` exit 0; `docker compose up -d` reaches healthy for both services and the `vector` extension is available (`pg_available_extensions`); CI is green on the pushed branch; CI fails on a commit message with a forbidden trailer.
+- Acceptance: from a clean clone, `uv sync` succeeds; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest` exit 0; `docker compose up -d` reaches healthy for both services and the `vector` extension is available (`pg_available_extensions`); CI is green on the pushed branch; the commit-message check rejects a forbidden trailer (verified locally in a scratch clone; not exercised in real CI, because a pushed trailer would stay reachable through pull-request refs).
 - Verification: the commands above with output; CI run link.
 - Manual steps: push the branch (on your instruction); confirm the first CI run.
 - Reduced depth if needed: none; these safeguards are prerequisites for every later milestone.
@@ -332,3 +332,4 @@ Current milestone: M1 (in progress).
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
+| M1 | 2026-11-08 | pending approval | Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run to be confirmed after push. |
