@@ -1,0 +1,15 @@
+[project]
+name = "northwind-agent-core"
+version = "0.1.0"
+description = "Agent graph, tools, policies and model client shared by the API and voice services."
+requires-python = "==3.12.*"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The distribution is prefixed with the project name to avoid clashes on an index;
+# the import name stays short because it is used throughout the codebase.
+module-name = "agent_core"

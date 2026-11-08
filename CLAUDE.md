@@ -38,17 +38,19 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (planned, M2)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (skeleton; app in M2)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (planned, M3)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
-packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (planned, M5)
+packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (skeleton; graph in M5)
 frontend/              Next.js + TypeScript: customer view, operator console       (planned, M6)
 knowledge/             Knowledge base source documents                             (planned, M4)
 evals/                 Eval sets and harness                                       (planned, M4/M8)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, M12/M13)
 docs/                  Plan, architecture, ADRs, runbooks                          (exists)
-.githooks/             commit-msg hook rejecting AI attribution                    (exists)
+.githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
+compose.yaml           Local Postgres (pgvector) and Redis                         (exists)
+pyproject.toml         uv workspace root and tool configuration                    (exists)
 .claude/settings.json  Shared Claude Code settings: attribution off, guardrails    (exists)
 ```
 
@@ -62,12 +64,16 @@ git config core.hooksPath .githooks
 
 | Task | Command |
 |---|---|
-| Install dependencies | not yet available (milestone 1) |
-| Start Postgres and Redis | not yet available (milestone 1) |
-| Run tests | not yet available (milestone 1) |
-| Lint and format | not yet available (milestone 1) |
-| Type check | not yet available (milestone 1) |
+| Install dependencies | `uv sync` |
+| Start Postgres and Redis | `docker compose up -d` (needs `.env`; stop with `docker compose down`) |
+| Run tests | `uv run pytest` |
+| Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |
+| Type check | `uv run mypy` |
+| All pre-commit hooks | `uv run pre-commit run --all-files` |
+| Test the pre-commit hook | `.githooks/pre-commit; echo $?` |
 | Test the commit-msg hook | `.githooks/commit-msg <message-file>; echo $?` |
+
+Full setup and details: [docs/development.md](docs/development.md).
 
 ## How every milestone ends
 

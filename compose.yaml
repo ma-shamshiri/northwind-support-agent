@@ -1,0 +1,50 @@
+# Local infrastructure for development: Postgres (with pgvector available) and Redis.
+# Credentials and ports come from .env, which Docker Compose reads automatically.
+# Usage: docs/development.md.
+
+name: northwind
+
+services:
+  postgres:
+    # Official pgvector image: Postgres 18 with the vector extension installed (not
+    # yet created; that happens in a migration). Schema and queries must stay
+    # compatible with Postgres 17 until the cloud version is decided (decision 25).
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env (copy .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env (copy .env.example)}
+    ports:
+      # Bound to loopback so the database is not reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/18/docker, so the
+      # volume is mounted on the parent directory, not the pre-18 .../data path.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # $$ defers expansion to the container shell, which has these variables set.
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    # Latest stable Redis 8 release; Streams and consumer groups back the job queue.
+    image: redis:8.10.3
+    # Append-only file so local data survives restarts. No password: bound to
+    # loopback and holds nothing irreplaceable (Postgres is the record).
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  redis-data:

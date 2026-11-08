@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs the pre-commit framework (.pre-commit-config.yaml) on staged files.
+#
+# Why a wrapper: this repository sets core.hooksPath=.githooks so the commit-msg
+# hook is shared through Git. `pre-commit install` refuses to work when
+# core.hooksPath is set, so this script calls the framework directly instead.
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+# Test without committing: .githooks/pre-commit; echo $?
+set -eu
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "pre-commit: uv not found on PATH. Install uv (see docs/development.md)." >&2
+    exit 1
+fi
+
+# Without --all-files, pre-commit checks only staged files and stashes unstaged
+# changes while it runs, so the result matches what will be committed.
+exec uv run --locked pre-commit run --hook-stage pre-commit

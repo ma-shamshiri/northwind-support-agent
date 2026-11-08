@@ -45,11 +45,12 @@ Identity rule: the customer or operator identity always comes from the server-si
 
 | Technology | Why | Status |
 |---|---|---|
-| Python 3.12, uv workspace | One monorepo for services sharing `agent_core`; uv gives fast, locked, reproducible installs. | Confirmed (Python 3.12); uv Proposed |
-| ruff | Single fast tool for lint and format. | Proposed |
+| Python 3.12, uv workspace | One monorepo for services sharing `agent_core`; uv gives fast, locked, reproducible installs. | Confirmed |
+| ruff | Single fast tool for lint and format. | Confirmed |
 | mypy (strict) | Type checking catches tool-schema and state-shape errors before runtime. | Confirmed |
-| pytest | Standard Python test runner; async support via plugin. | Proposed |
-| pre-commit | Runs the same checks locally before commit as CI does. | Proposed |
+| pytest | Standard Python test runner; async support via plugin. | Confirmed |
+| pre-commit | Runs the same checks locally before commit as CI does. | Confirmed |
+| gitleaks | Enforces "no secrets in source control" mechanically: staged changes before each commit, full history in CI. | Confirmed |
 | FastAPI | Async, typed request models, native streaming responses. | Proposed |
 | LangGraph + Postgres checkpointer | Explicit state graph, human-in-the-loop interrupts and durable resume across restarts. | Proposed |
 | PostgreSQL + pgvector | One durable store for relational data, checkpoints and vectors; fewer moving parts than a separate vector DB. | Proposed |
@@ -57,7 +58,7 @@ Identity rule: the customer or operator identity always comes from the server-si
 | LiveKit Agents | Open-source real-time voice agent framework with WebRTC transport. | Proposed |
 | Next.js + TypeScript, pnpm | Familiar React framework with first-class Vercel hosting; pnpm for fast, strict installs. | Proposed (Next.js); Confirmed (pnpm) |
 | OpenTelemetry, Grafana, Langfuse | Vendor-neutral telemetry; Langfuse adds LLM traces, cost and eval scores. | Proposed |
-| Docker Compose, kind | Local Postgres/Redis; local Kubernetes identical in shape to the cloud cluster. | Proposed |
+| Docker Compose, kind | Local Postgres/Redis; local Kubernetes identical in shape to the cloud cluster. | Confirmed (Docker Compose); Proposed (kind) |
 | OpenTofu | Open-source infrastructure as code; reproducible create and teardown. | Proposed |
 | GitHub Actions, GHCR | CI/CD and image registry next to the code. | Proposed |
 | k6 | Scriptable load tests with thresholds. | Proposed |
@@ -92,6 +93,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 22 | Postgres under kind | In-cluster Postgres vs Compose outside the cluster | None yet | Open | M12 |
 | 23 | OpenTofu state backend | Local file (backed up manually) vs object storage (Hetzner Object Storage, DO Spaces) | None yet | Open | M13 |
 | 24 | Own a domain | Buy one vs provider subdomains | Optional; see trade-off below | Open | M13 |
+| 25 | Postgres version | Local Postgres 18 (pgvector image) vs 17 | Postgres 18 locally; schema and queries stay compatible with Postgres 17, avoiding PG18-only features such as built-in `uuidv7()`, until decision 4 confirms the cloud version | Confirmed | M13 |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -117,11 +119,12 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 ### M1. Repository foundation
 
 - Goal: an empty but fully tooled workspace where checks pass locally and in CI.
-- Deliverables: uv workspace root with Python 3.12 pin; ruff, mypy strict, pytest, pre-commit configs; one placeholder package with one test; `compose.yaml` with Postgres (pgvector image) and Redis with health checks; GitHub Actions workflow running lint, type check, tests and the commit-message check; `docs/development.md`.
-- Acceptance: from a clean clone, `uv sync` succeeds; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest` exit 0; `docker compose up -d` reaches healthy for both services and `CREATE EXTENSION vector` succeeds; CI is green on the pushed branch; CI fails on a commit message with a forbidden trailer.
+- Deliverables: uv workspace root with Python 3.12 pin; ruff, mypy strict, pytest, pre-commit (with gitleaks) configs and the `.githooks/pre-commit` wrapper; skeleton members `packages/agent_core` and `services/api`, each with a smoke test; `compose.yaml` with Postgres (pgvector image) and Redis with health checks; GitHub Actions workflow running pre-commit, tests, a gitleaks history scan and the commit-message check; `docs/development.md`.
+- Acceptance: from a clean clone, `uv sync` succeeds; `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest` exit 0; `docker compose up -d` reaches healthy for both services and the `vector` extension is available (`pg_available_extensions`); CI is green on the pushed branch; CI fails on a commit message with a forbidden trailer.
 - Verification: the commands above with output; CI run link.
 - Manual steps: push the branch (on your instruction); confirm the first CI run.
-- Reduced depth if needed: drop pre-commit and rely on CI.
+- Reduced depth if needed: none; these safeguards are prerequisites for every later milestone.
+- Possible later addition: actionlint (GitHub Actions workflow linter; `check-yaml` only checks syntax), if workflow errors recur.
 - Commits: `docs: record milestone 0 and update commit policy`; `chore: set up uv workspace, quality tooling and local infrastructure`; `ci: add checks and commit-message workflow`.
 
 ### M2. API and persistence

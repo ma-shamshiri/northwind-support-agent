@@ -1,0 +1,81 @@
+# Development
+
+Local setup, checks and infrastructure. Commands run from the repository root.
+
+## Prerequisites
+
+| Tool | Version | Notes |
+|---|---|---|
+| git | any recent | |
+| [uv](https://docs.astral.sh/uv/) | 0.13.7 or later | Enforced by `required-version` in `pyproject.toml`. uv installs Python 3.12 itself if missing. Update with `uv self update`. |
+| Docker with Compose v2 | any recent | Only for local Postgres and Redis. |
+
+## First-time setup
+
+```sh
+git clone git@github.com:ma-shamshiri/northwind-support-agent.git
+cd northwind-support-agent
+git config core.hooksPath .githooks   # enables the pre-commit and commit-msg hooks
+uv sync                               # creates .venv with all workspace packages and dev tools
+cp .env.example .env                  # local-only values; edit if ports clash
+```
+
+## Workspace layout
+
+The repository is a uv workspace: several Python packages in one repository, sharing one lockfile (`uv.lock`) and one virtual environment (`.venv`). Each member uses a `src/` layout, so tests import the installed package, not files from the working directory.
+
+| Member | Path | Import name |
+|---|---|---|
+| `northwind-agent-core` | `packages/agent_core` | `agent_core` |
+| `northwind-api` | `services/api` | `northwind_api` |
+
+Dev tools live in the root `dev` dependency group, never in a member's runtime dependencies. To add a runtime dependency to a member: `uv add --package northwind-api <name>`. Commit `uv.lock` with the change.
+
+## Checks
+
+| Check | Command |
+|---|---|
+| Lint | `uv run ruff check .` |
+| Format (check only) | `uv run ruff format --check .` |
+| Format (apply) | `uv run ruff format .` |
+| Type check (strict, all members) | `uv run mypy` |
+| Tests | `uv run pytest` |
+| All pre-commit hooks on all tracked files | `uv run pre-commit run --all-files` |
+
+The ruff rule families are selected and explained in `pyproject.toml` (`[tool.ruff.lint]`).
+
+### Git hooks
+
+- `.githooks/pre-commit` runs the pre-commit framework (`.pre-commit-config.yaml`) on staged files: ruff, mypy, file hygiene, private-key detection and gitleaks secret scanning. The framework's own `pre-commit install` is not used because it refuses to work when `core.hooksPath` is set.
+- `.githooks/commit-msg` rejects commit messages with AI attribution.
+
+Test the hooks without committing:
+
+```sh
+.githooks/pre-commit; echo $?
+.githooks/commit-msg <message-file>; echo $?
+```
+
+The first pre-commit run downloads the hook environments, including a Go toolchain to build gitleaks, so it takes a few minutes. Later runs reuse the cache in `~/.cache/pre-commit`.
+
+`pre-commit run --all-files` covers tracked files only; new files are checked once staged.
+
+## Local infrastructure
+
+`compose.yaml` runs Postgres 18 with pgvector (`pgvector/pgvector:0.8.7-pg18-trixie`) and Redis 8 (`redis:8.10.3`). Both are bound to `127.0.0.1` only, so nothing is reachable from other machines on the network. Credentials and ports come from `.env`.
+
+The host ports default to 5432 (Postgres) and 6379 (Redis). If either is already taken on your machine, set `POSTGRES_PORT` or `REDIS_PORT` in `.env` to a free port (for example `POSTGRES_PORT=55432`) and run `docker compose up -d` again. Inside the containers the ports stay 5432 and 6379; only the host side changes, so host tools must use the port from `.env`.
+
+| Task | Command |
+|---|---|
+| Start | `docker compose up -d` |
+| Status and health | `docker compose ps` |
+| Logs | `docker compose logs -f postgres` (or `redis`) |
+| Postgres shell | `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` |
+| Redis shell | `docker compose exec redis redis-cli` |
+| Stop (keep data) | `docker compose down` |
+| Reset all local data | `docker compose down -v` (deletes the named volumes) |
+
+The `vector` extension is installed in the image but not created; a migration creates it (milestone 2).
+
+**Postgres compatibility.** Local development runs Postgres 18, but schema and queries must stay compatible with Postgres 17. Avoid PG18-only features such as the built-in `uuidv7()` until the hosting decision (decision 25 in the implementation plan, settled at M13) confirms the cloud version.

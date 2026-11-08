@@ -1,0 +1,71 @@
+# Workspace root. It has no [project] table ("virtual root"): it is not a package
+# itself, it only ties the members together under one lockfile and one .venv, and
+# holds shared tool configuration.
+
+[tool.uv]
+# Older uv versions may rewrite uv.lock differently; CI pins the same version.
+required-version = ">=0.13.7"
+
+[tool.uv.workspace]
+members = ["packages/agent_core", "services/api"]
+
+[tool.uv.sources]
+northwind-agent-core = { workspace = true }
+northwind-api = { workspace = true }
+
+[dependency-groups]
+# Installed by a plain `uv sync`. The members are listed so that every workspace
+# package is installed for tests and type checks; dev tools never become runtime
+# dependencies of a member.
+dev = [
+    "mypy>=2.4.1",
+    "northwind-agent-core",
+    "northwind-api",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors: basic style problems
+    "W",     # pycodestyle warnings: whitespace issues
+    "F",     # pyflakes: undefined names, unused imports and variables
+    "I",     # isort: consistent import order
+    "B",     # flake8-bugbear: likely bugs such as mutable default arguments
+    "UP",    # pyupgrade: modern syntax for the target Python version
+    "SIM",   # flake8-simplify: needlessly complex code
+    "C4",    # flake8-comprehensions: clearer, faster comprehensions
+    "N",     # pep8-naming: naming conventions
+    "S",     # flake8-bandit: security issues such as hardcoded passwords or shell injection
+    "ASYNC", # flake8-async: blocking calls inside async code (FastAPI, from M2)
+    "PT",    # flake8-pytest-style: consistent pytest usage
+    "PTH",   # flake8-use-pathlib: pathlib instead of os.path
+    "T20",   # flake8-print: no stray print statements; use logging
+    "RUF",   # ruff-specific rules
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest relies on plain assert statements.
+"**/tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = [
+    "packages/agent_core/src",
+    "packages/agent_core/tests",
+    "services/api/src",
+    "services/api/tests",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["packages/agent_core/tests", "services/api/tests"]
+# importlib mode lets test files in different members share names without
+# clashing, and imports packages only from the installed environment.
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
