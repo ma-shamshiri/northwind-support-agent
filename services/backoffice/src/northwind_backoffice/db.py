@@ -1,10 +1,12 @@
 """Database engine and per-request sessions for the backoffice's own database."""
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
 from pydantic import SecretStr
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -39,3 +41,10 @@ async def _db_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 
 DbSession = Annotated[AsyncSession, Depends(_db_session)]
+
+
+async def db_now(db: AsyncSession) -> datetime:
+    """The database clock: the single clock for business rules and scenario data, so
+    app servers with drifting clocks still agree on what "now" is."""
+    now: datetime = (await db.execute(select(func.now()))).scalar_one()
+    return now

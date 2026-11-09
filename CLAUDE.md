@@ -39,7 +39,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 
 ```
 services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads; agent in M5)
-services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: health, token scopes, schema; M3 in progress)
+services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, sandboxes; M3 in progress)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (skeleton; graph in M5)

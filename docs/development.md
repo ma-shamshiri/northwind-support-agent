@@ -81,7 +81,22 @@ uv run alembic -c services/backoffice/pyproject.toml upgrade head  # backoffice 
 
 The backoffice migrations have their own Alembic configuration, `[tool.alembic]` in `services/backoffice/pyproject.toml`, selected with `-c`; every command in the migrations table below works for the backoffice with `-c services/backoffice/pyproject.toml` added (the connection comes from `BACKOFFICE_DATABASE_URL`). The test database (`BACKOFFICE_TEST_DATABASE_URL`) needs no command: the test setup creates it.
 
-Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens the `/v1/admin` routes. Neither token opens the other's routes (403); a missing or unknown token gets 401.
+Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens the `/v1/admin` routes. Neither token opens the other's routes (403); a missing or unknown token gets 401. The interactive API documentation is at `http://127.0.0.1:8001/docs`.
+
+### Sandbox accounts
+
+All backoffice data is sandbox data: each sandbox is one account, with its own service area, created from a scenario template (`GET /v1/admin/scenarios` lists them). With the two tokens exported in your shell as `AGENT` and `ADMIN` (for example `export ADMIN=...` pasted by hand; never commit them):
+
+```sh
+curl -s -X POST http://127.0.0.1:8001/v1/admin/sandboxes -H "Authorization: Bearer $ADMIN" \
+  -H 'Content-Type: application/json' -d '{"scenario":"evening_disconnects"}'      # -> {"account_id": "...", ...}
+ACCOUNT=<account_id from the response>
+curl -s http://127.0.0.1:8001/v1/accounts/$ACCOUNT -H "Authorization: Bearer $AGENT"
+curl -s http://127.0.0.1:8001/v1/accounts/$ACCOUNT/devices -H "Authorization: Bearer $AGENT"
+curl -s -X DELETE http://127.0.0.1:8001/v1/admin/sandboxes/$ACCOUNT -H "Authorization: Bearer $ADMIN"
+```
+
+Scenarios: `area_outage`, `evening_disconnects`, `near_credit_limit`, `billing_question`. A scenario always produces the same data relative to the time it is provisioned. `POST /v1/admin/reset` deletes every sandbox (the plan catalogue stays); it exists only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`, otherwise it returns 404. Sandboxes are not deleted automatically yet (M10).
 
 ## Database migrations
 

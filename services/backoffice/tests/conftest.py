@@ -192,6 +192,16 @@ def client_for() -> ClientFactory:
 
 
 @pytest.fixture
+def agent_headers(settings: Settings) -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.agent_token.get_secret_value()}"}
+
+
+@pytest.fixture
+def admin_headers(settings: Settings) -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.admin_token.get_secret_value()}"}
+
+
+@pytest.fixture
 async def client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     async with open_client(create_app(settings)) as c:
         yield c

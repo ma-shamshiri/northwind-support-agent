@@ -46,6 +46,11 @@ class Settings(DatabaseSettings):
     admin_token: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Appointment slots must start at least this far ahead to be listed or booked.
+    min_booking_lead_minutes: int = Field(default=120, ge=0)
+    # POST /v1/admin/reset deletes every sandbox. It is mounted only when this is
+    # true, so a production-like deployment cannot wipe data by mistake.
+    admin_reset_enabled: bool = False
 
     @field_validator("agent_token", "admin_token")
     @classmethod

@@ -1,0 +1,128 @@
+"""Request and response bodies: the backoffice's public contract (see openapi.json).
+
+Responses never expose internal fields such as an account's scenario name: the agent
+should see a customer, not a test fixture.
+"""
+
+import uuid
+from datetime import date, datetime
+
+from pydantic import BaseModel, ConfigDict
+
+from northwind_backoffice.models import (
+    AccountStatus,
+    AppointmentStatus,
+    ConnectionEventKind,
+    CreditReason,
+    InvoiceLineKind,
+    InvoiceStatus,
+    OutageStatus,
+)
+from northwind_backoffice.scenarios import Scenario
+
+
+class _FromOrm(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PlanOut(_FromOrm):
+    id: str
+    name: str
+    download_mbps: int
+    upload_mbps: int
+    monthly_price_cents: int
+
+
+class ServiceAreaOut(_FromOrm):
+    code: str
+    name: str
+    timezone: str
+
+
+class AccountOut(BaseModel):
+    id: uuid.UUID
+    customer_name: str
+    status: AccountStatus
+    created_at: datetime
+    plan: PlanOut
+    service_area: ServiceAreaOut
+
+
+class DeviceOut(_FromOrm):
+    id: uuid.UUID
+    model: str
+    serial_number: str
+    installed_at: datetime
+
+
+class ConnectionEventOut(_FromOrm):
+    occurred_at: datetime
+    kind: ConnectionEventKind
+
+
+class OutageOut(_FromOrm):
+    id: uuid.UUID
+    summary: str
+    status: OutageStatus
+    started_at: datetime
+    ended_at: datetime | None
+
+
+class SlotOut(BaseModel):
+    id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    seats_available: int
+
+
+class AppointmentOut(BaseModel):
+    id: uuid.UUID
+    status: AppointmentStatus
+    reason: str
+    slot_id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class InvoiceLineOut(_FromOrm):
+    kind: InvoiceLineKind
+    description: str
+    amount_cents: int
+
+
+class InvoiceOut(BaseModel):
+    id: uuid.UUID
+    period_start: date
+    period_end: date
+    issued_on: date
+    due_on: date
+    status: InvoiceStatus
+    total_cents: int
+    lines: list[InvoiceLineOut]
+
+
+class CreditOut(_FromOrm):
+    id: uuid.UUID
+    invoice_id: uuid.UUID
+    amount_cents: int
+    reason_code: CreditReason
+    note: str
+    created_at: datetime
+
+
+class ScenarioOut(BaseModel):
+    name: Scenario
+    description: str
+
+
+class ProvisionSandboxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario: Scenario
+
+
+class SandboxOut(BaseModel):
+    account_id: uuid.UUID
+    scenario: Scenario

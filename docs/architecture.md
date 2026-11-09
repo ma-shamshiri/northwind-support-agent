@@ -10,7 +10,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
-| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: health, readiness, token scopes and schema so far. |
+| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: read routes and sandbox scenarios; writes and fault injection to follow. |
 | `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
@@ -39,6 +39,37 @@ Callers are other services, so authentication uses two static bearer tokens with
 | admin | `BACKOFFICE_ADMIN_TOKEN` | `/v1/admin/...`: sandbox provisioning, reset, fault injection |
 
 A missing or unknown token returns 401; a valid token for the other scope returns 403. The presented token and both configured tokens are hashed with SHA-256 and compared with `hmac.compare_digest`, always against both, so response timing reveals neither the token nor which one matched. Tokens are `SecretStr` settings and never logged. `/healthz` and `/readyz` need no token; readiness checks Postgres.
+
+### Backoffice routes
+
+Agent scope (all reads take the account ID in the path; in M5 the API will always take it from the authenticated session, never from model output):
+
+| Route | Name | Returns |
+|---|---|---|
+| `GET /v1/plans` | `plans.list` | Plan catalogue |
+| `GET /v1/accounts/{id}` | `accounts.get` | Customer name, status, plan, service area |
+| `GET /v1/accounts/{id}/devices` | `devices.list` | Modems |
+| `GET /v1/accounts/{id}/devices/{device_id}/connection-events` | `devices.events` | Connect and disconnect events, oldest first; `since` defaults to 7 days ago, at most 30 |
+| `GET /v1/accounts/{id}/outages` | `outages.list` | Outages in the account's own area: unresolved, or resolved in the last 7 days |
+| `GET /v1/accounts/{id}/appointment-slots` | `appointments.slots` | Slots with a free seat, starting after the booking lead time and within `days` (default 14) |
+| `GET /v1/accounts/{id}/appointments` | `appointments.list` | Appointments with their visit window |
+| `GET /v1/accounts/{id}/invoices` | `invoices.list` | Invoices with lines and computed totals |
+| `GET /v1/accounts/{id}/credits` | `credits.list` | Credits issued |
+
+Admin scope: `GET /v1/admin/scenarios`, `POST /v1/admin/sandboxes`, `DELETE /v1/admin/sandboxes/{account_id}`, and `POST /v1/admin/reset`, which is mounted only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`.
+
+An unknown account returns 404 `account_not_found`. A device belonging to another account returns 404 like a missing one, because every query below an account filters by that account in SQL. Responses never expose the scenario name, so the agent sees a customer, not a test fixture. Route names are stable identifiers; fault-injection rules (M3, later checkpoint) target them.
+
+### Sandbox scenarios
+
+`northwind_backoffice.scenarios.build(scenario, now, prices)` is a pure function: its random generator is seeded with the scenario name, so the same inputs always give the same data, and unit tests check scenarios without a database. Provisioning takes `now` from the database clock, the same clock the business rules use. Each sandbox gets its own service area, 14 days of slots (08:00-12:00 and 13:00-17:00 local, two seats each) and three monthly invoices (the newest open).
+
+| Scenario | Adds |
+|---|---|
+| `area_outage` | An active outage in the area, started 3 hours ago, and a resolved one from last week; the modem dropped when the outage began |
+| `evening_disconnects` | 2-4 short disconnects every evening between 19:00 and 23:00 local time for the last 14 days |
+| `near_credit_limit` | $90 of credits in the last 30 days, $10 below the default rolling limit |
+| `billing_question` | A $49 one-off "Professional installation" line on the latest invoice |
 
 ### Backoffice data
 

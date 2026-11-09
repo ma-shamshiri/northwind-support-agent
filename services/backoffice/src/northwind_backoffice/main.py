@@ -14,7 +14,7 @@ from northwind_backoffice.auth import TokenVerifier
 from northwind_backoffice.config import Settings
 from northwind_backoffice.db import create_engine, create_session_factory
 from northwind_backoffice.errors import install_error_handlers
-from northwind_backoffice.routes import health
+from northwind_backoffice.routes import admin, agent, health
 from northwind_backoffice.state import AppState
 
 
@@ -44,4 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Northwind Backoffice", version=__version__, lifespan=lifespan)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(agent.router)
+    app.include_router(admin.router)
+    if settings.admin_reset_enabled:
+        # Not mounted otherwise, so the route does not exist (404) rather than
+        # existing and refusing: no code path can wipe data unless enabled.
+        app.include_router(admin.reset_router)
     return app
