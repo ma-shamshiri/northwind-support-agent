@@ -7,11 +7,12 @@
 required-version = ">=0.13.7"
 
 [tool.uv.workspace]
-members = ["packages/agent_core", "services/api"]
+members = ["packages/agent_core", "services/api", "services/backoffice"]
 
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }
 northwind-api = { workspace = true }
+northwind-backoffice = { workspace = true }
 
 [dependency-groups]
 # Installed by a plain `uv sync`. The members are listed so that every workspace
@@ -22,6 +23,7 @@ dev = [
     "mypy>=2.4.1",
     "northwind-agent-core",
     "northwind-api",
+    "northwind-backoffice",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -62,7 +64,7 @@ select = [
 
 [tool.ruff.lint.isort]
 # Workspace packages sort as first-party everywhere, including in tests.
-known-first-party = ["agent_core", "northwind_api"]
+known-first-party = ["agent_core", "northwind_api", "northwind_backoffice"]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest relies on plain assert statements.
@@ -81,10 +83,12 @@ files = [
     "services/api/migrations",
     "services/api/src",
     "services/api/tests",
+    "services/backoffice/src",
+    "services/backoffice/tests",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["packages/agent_core/tests", "services/api/tests"]
+testpaths = ["packages/agent_core/tests", "services/api/tests", "services/backoffice/tests"]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.
 addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config"]
@@ -96,5 +100,5 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 markers = [
-    "integration: needs Postgres and Redis (TEST_DATABASE_URL, REDIS_URL); skip with -m 'not integration'",
+    "integration: needs Postgres and Redis (TEST_DATABASE_URL, REDIS_URL, BACKOFFICE_TEST_DATABASE_URL); skip with -m 'not integration'",
 ]

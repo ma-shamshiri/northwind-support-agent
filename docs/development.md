@@ -54,6 +54,24 @@ uv run northwind-api create-operator
 
 It prints `Created operator <email>.` (exit 0); if the account exists it exits 1, and with invalid settings it exits 2. The password is never printed. Log in with `POST /v1/sessions/operator`.
 
+## Backoffice service
+
+The backoffice (`services/backoffice`) simulates the provider's business systems and is called by other services with a bearer service token, never by browsers. It reads only `BACKOFFICE_*` variables (see `.env.example`), so it never picks up the API's settings by accident.
+
+Each service token needs a random value of at least 32 characters, and the two must differ. Generate one per token and paste it into `.env`:
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+```sh
+uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001 --reload   # http://127.0.0.1:8001
+curl http://127.0.0.1:8001/healthz                                                   # liveness, no token
+curl http://127.0.0.1:8001/readyz                                                    # readiness: Postgres
+```
+
+Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens the `/v1/admin` routes. Neither token opens the other's routes (403); a missing or unknown token gets 401.
+
 ## Database migrations
 
 The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`.
@@ -72,7 +90,7 @@ Autogenerate only drafts: always read and edit the generated file before committ
 
 | Tests | Needs | Command |
 |---|---|---|
-| All | Compose running, `TEST_DATABASE_URL` and `REDIS_URL` in `.env` | `uv run pytest` |
+| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL` and `BACKOFFICE_TEST_DATABASE_URL` in `.env` | `uv run pytest` |
 | Unit only | Nothing | `uv run pytest -m "not integration"` |
 
 Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
@@ -80,6 +98,8 @@ Integration tests (marker `integration`) run against a real Postgres and Redis, 
 The test setup migrates the test database to the latest revision once per run. Before each integration test that uses the database, all tables are truncated, so every test starts empty. Truncation is used instead of rolling back a transaction per test, because the concurrency tests need several real connections that commit. Migration round-trip tests use a separate scratch database (`<name>_scratch_test`), so they never disturb the shared test schema.
 
 Each test builds its own app, connection pool and Redis client through the in-process HTTP client (`httpx.ASGITransport`), so no state is shared between tests through the app.
+
+The backoffice tests have their own fixtures (`services/backoffice/tests/conftest.py`) and their own test database, `BACKOFFICE_TEST_DATABASE_URL`, recreated at the start of each run in the same way. They generate fresh service tokens for every run, so no token value is stored in any file, locally or in CI.
 
 ## Workspace layout
 
@@ -89,6 +109,7 @@ The repository is a uv workspace: several Python packages in one repository, sha
 |---|---|---|
 | `northwind-agent-core` | `packages/agent_core` | `agent_core` |
 | `northwind-api` | `services/api` | `northwind_api` |
+| `northwind-backoffice` | `services/backoffice` | `northwind_backoffice` |
 
 Dev tools live in the root `dev` dependency group, never in a member's runtime dependencies. To add a runtime dependency to a member: `uv add --package northwind-api <name>`. Commit `uv.lock` with the change.
 

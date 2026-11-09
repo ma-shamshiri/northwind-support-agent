@@ -10,7 +10,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
-| `services/backoffice` | Planned (M3) | Simulated business systems. |
+| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: health, readiness and token scopes so far. |
 | `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
@@ -26,6 +26,19 @@ Every error response has one shape, produced by the handlers in `northwind_api.e
 ```
 
 `details` is set only for validation errors, and lists the location, message and type of each problem without echoing the submitted value. Unhandled exceptions return a generic 500 and log the exception type, method and path; request headers and query strings are not logged. The engine uses `hide_parameters=True`, so SQL error messages do not contain bound values.
+
+## Backoffice service
+
+`northwind_backoffice.main.create_app` builds a separate FastAPI app (port 8001 locally) with its own settings (`BACKOFFICE_*`), error handlers and database engine. It reuses no code from the API: the error envelope and readiness runner are duplicated on purpose, so each service owns its contract (a shared package may come later if duplication grows).
+
+Callers are other services, so authentication uses two static bearer tokens with disjoint scopes (`northwind_backoffice.auth`):
+
+| Scope | Token | Routes |
+|---|---|---|
+| agent | `BACKOFFICE_AGENT_TOKEN` | `/v1/...` business routes used by the agent's tools |
+| admin | `BACKOFFICE_ADMIN_TOKEN` | `/v1/admin/...`: sandbox provisioning, reset, fault injection |
+
+A missing or unknown token returns 401; a valid token for the other scope returns 403. The presented token and both configured tokens are hashed with SHA-256 and compared with `hmac.compare_digest`, always against both, so response timing reveals neither the token nor which one matched. Tokens are `SecretStr` settings and never logged. `/healthz` and `/readyz` need no token; readiness checks Postgres.
 
 ## Request flow
 

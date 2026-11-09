@@ -39,7 +39,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 
 ```
 services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads; agent in M5)
-services/backoffice/   Simulated business systems, idempotent writes, faults       (planned, M3)
+services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: health, token scopes; M3 in progress)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (skeleton; graph in M5)
@@ -69,6 +69,7 @@ git config core.hooksPath .githooks
 | Install dependencies | `uv sync` |
 | Start Postgres and Redis | `docker compose up -d` (needs `.env`; stop with `docker compose down`) |
 | Run the API locally | `uv run uvicorn --factory northwind_api.main:create_app --reload` (needs Compose and `.env`) |
+| Run the backoffice locally | `uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001 --reload` |
 | Apply database migrations | `uv run alembic upgrade head` (roll back: `uv run alembic downgrade base`) |
 | Check models match migrations | `uv run alembic check` |
 | Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
