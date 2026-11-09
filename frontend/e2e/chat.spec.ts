@@ -159,6 +159,6 @@ test("a credit is confirmed, approved in the console and applied in the chat", a
 
   // The customer sees it applied without reloading: the thread's event stream.
   await expect(card).toContainText("Done", { timeout: 20_000 });
-  await expect(log.getByText(/^Done: A \$25\.00 service credit/)).toBeVisible();
+  await expect(log.getByText(/^All set: a \$25\.00 service credit/)).toBeVisible();
   await shot(page, "credit-applied");
 });

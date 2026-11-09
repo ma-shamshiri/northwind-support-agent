@@ -159,7 +159,7 @@ async def test_a_booking_offers_slots_asks_and_books_after_the_customer_confirms
 
     booked = _reply(await _say(demo_client, auth, thread_id, "Yes"))
     assert booked["kind"] == "action_result"
-    assert booked["content"].startswith("Done: A technician visit on ")
+    assert booked["content"].startswith("All set: your technician visit is booked for ")
 
 
 @pytest.mark.parametrize(

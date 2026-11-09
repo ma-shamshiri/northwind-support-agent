@@ -93,7 +93,7 @@ def outcome_text(request: ActionRequest) -> str:
             " answer; I will try again, and nothing will happen twice."
         )
     if status == S.EXECUTED:
-        return f"Done: {summary}."
+        return _done_text(request)
     if status == S.FAILED:
         reason = (request.result or {}).get("data", {}).get("message") or "it was refused"
         return f"This could not be done, so nothing was changed: {summary}. Reason: {reason}"
@@ -106,6 +106,36 @@ def outcome_text(request: ActionRequest) -> str:
     if status == S.CANCELLED:
         return f"Withdrawn; nothing was changed: {summary}."
     return actions.expiry_message(request)
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
+
+
+def _done_text(request: ActionRequest) -> str:
+    """The customer's message once an action ran: a friendlier template, still filled
+    only from the stored request and the backoffice's answer (`result.data`)."""
+    data = (request.result or {}).get("data") or {}
+    window = data.get("window") if isinstance(data, dict) else None
+    if request.action == "issue_credit":
+        # credits-on-invoice: a credit shows as its own line on the next invoice.
+        return (
+            f"All set: {_lower_first(request.summary)} has been added to your account. It"
+            " will show as its own line on your next invoice."
+        )
+    if request.action == "book_appointment" and window:
+        return (
+            f"All set: your technician visit is booked for {window}, your local time. If"
+            " you need to move or cancel it, just tell me here."
+        )
+    if request.action == "reschedule_appointment" and window:
+        return f"All set: your technician visit is now on {window}, your local time."
+    if request.action == "cancel_appointment" and window:
+        return f"All set: your technician visit on {window} is cancelled."
+    if request.action == "change_plan" and isinstance(data, dict) and data.get("effective_on"):
+        change = request.summary.removeprefix("Change your plan ")
+        return f"All set: your plan has been changed {change}, effective {data['effective_on']}."
+    return f"All set: {request.summary}."
 
 
 def to_view(request: ActionRequest, message: str | None = None) -> ActionView:

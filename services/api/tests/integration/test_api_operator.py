@@ -287,7 +287,7 @@ async def test_an_approved_request_runs_once_and_the_customer_sees_it(console: C
     assert await console.credits(auth) == [2500]
     last = await console.last_message(auth, thread_id)
     assert (last["kind"], last["action_request_id"]) == ("action_result", request_id)
-    assert last["content"].startswith("Done: A $25.00 service credit")
+    assert last["content"].startswith("All set: a $25.00 service credit on your invoice for")
     again = await console.decide(operator, request_id, "approve")
     assert again.status_code == 409
     await console.settled(thread_id)
@@ -354,4 +354,4 @@ async def test_a_request_waiting_for_approval_survives_a_restart(
         assert approved.status_code == 200
         await after.settled(thread_id)
         assert await after.credits(auth) == [2500]
-        assert (await after.last_message(auth, thread_id))["content"].startswith("Done:")
+        assert (await after.last_message(auth, thread_id))["content"].startswith("All set:")
