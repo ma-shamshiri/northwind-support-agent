@@ -97,6 +97,9 @@ async def create(
     tool_call_id: str,
     approval_rule: str | None = None,
     details: dict[str, Any] | None = None,
+    operator_summary: str | None = None,
+    customer_name: str | None = None,
+    evidence: list[dict[str, str]] | None = None,
 ) -> ActionRequest:
     """A new proposal. An earlier proposal of the thread still waiting for the customer
     is cancelled first (superseded), so a "yes" can only ever mean the latest one."""
@@ -121,6 +124,9 @@ async def create(
         action=action,
         arguments=arguments,
         summary=summary,
+        operator_summary=operator_summary,
+        customer_name=customer_name,
+        evidence=evidence,
         credit_cents=credit_cents,
         tool_call_id=tool_call_id,
         approval_rule=approval_rule,

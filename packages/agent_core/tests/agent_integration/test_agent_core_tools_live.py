@@ -147,6 +147,11 @@ async def test_credits_above_the_threshold_are_flagged_for_approval(
     assert (described.approval_rule, described.credit_cents) == (rule, amount)
     assert described.summary.startswith(f"A ${amount / 100:.2f} service credit on your invoice for")
     assert "(reason: goodwill)" in described.summary
+    # The operator's version: third person, with the account holder's name.
+    assert described.customer_name == "Elena Fischer"
+    assert described.operator_summary.startswith(
+        f"${amount / 100:.2f} service credit for Elena Fischer on the invoice for"
+    )
 
 
 async def test_downgrades_are_flagged_and_upgrades_are_not(
@@ -157,6 +162,7 @@ async def test_downgrades_are_flagged_and_upgrades_are_not(
     up = await actions.describe(_parse("change_plan", {"to_plan_id": "fiber-2000"}), ctx)
     assert (down.approval_rule, up.approval_rule) == ("plan_downgrade", None)
     assert "to Fiber 300 ($45.00 a month)" in down.summary
+    assert down.operator_summary.startswith("Plan change for Priya Natarajan from Fiber 1 Gig")
     with pytest.raises(actions.NotProposableError, match="No such plan"):
         await actions.describe(_parse("change_plan", {"to_plan_id": "fiber-9"}), ctx)
 
@@ -171,6 +177,9 @@ async def test_a_booking_summary_names_the_slot_in_local_time(
         _parse("book_appointment", {"slot_id": first["slot_id"], "reason": "Evening drops"}), ctx
     )
     assert described.summary == f"A technician visit on {first['window']} (Evening drops)"
+    assert described.operator_summary == (
+        f"Technician visit for Dana Reyes on {first['window']} (Evening drops)"
+    )
     assert first["window"].endswith(("8 a.m. to noon", "1 p.m. to 5 p.m."))
     with pytest.raises(actions.NotProposableError, match="not free any more"):
         await actions.describe(

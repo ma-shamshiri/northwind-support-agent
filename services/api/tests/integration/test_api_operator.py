@@ -223,6 +223,12 @@ async def test_the_queue_lists_waiting_requests_newest_first(console: Console) -
     assert items[0]["credit_cents"] == 1500
     assert 0 <= items[0]["age_seconds"] < 60
     assert 86_000 < items[0]["expires_in_seconds"] <= 86_400
+    # Written for the operator, with the account holder's name (billing_question).
+    assert items[0]["customer_name"] == "Elena Fischer"
+    assert items[0]["operator_summary"].startswith(
+        "$15.00 service credit for Elena Fischer on the invoice for"
+    )
+    assert "your" not in items[0]["operator_summary"]
 
 
 async def test_the_record_shows_the_action_the_reason_the_conversation_and_the_audit(
@@ -238,6 +244,11 @@ async def test_the_record_shows_the_action_the_reason_the_conversation_and_the_a
     assert body["summary"].startswith("A $25.00 service credit on your invoice for")
     assert body["arguments"]["amount_cents"] == 2500
     assert body["arguments"]["note"] == "Evening drops for a week."
+    assert body["agent_note"] == "Evening drops for a week."
+    # What the agent had read, copied from the checkpoint: the note can be checked
+    # against it.
+    assert [e["tool"] for e in body["evidence"]] == ["list_invoices"]
+    assert '"Fiber 300 monthly service"' in body["evidence"][0]["result"]
     assert body["policy"]["rule"] == "credit_above_threshold"
     assert (body["policy"]["issued_cents"], body["policy"]["window_days"]) == (0, 7)
     assert [m["role"] for m in body["messages"]][:2] == ["user", "assistant"]

@@ -37,6 +37,7 @@ from northwind_api.models import (
 from northwind_api.schemas import (
     AuditEventOut,
     DecisionIn,
+    EvidenceOut,
     MessageOut,
     OperatorRequestDetailOut,
     OperatorRequestListOut,
@@ -90,6 +91,8 @@ async def _summary(db: AsyncSession, request: ActionRequest) -> OperatorRequestO
         thread_id=request.thread_id,
         action=request.action,
         summary=request.summary,
+        operator_summary=request.operator_summary or request.summary,
+        customer_name=request.customer_name,
         status=request.status,
         credit_cents=request.credit_cents,
         rule=policy.get("rule") or request.approval_rule,
@@ -201,6 +204,8 @@ async def get_request(
     return OperatorRequestDetailOut(
         **summary.model_dump(),
         arguments=request.arguments,
+        agent_note=request.arguments.get("note") or None,
+        evidence=[EvidenceOut.model_validate(e) for e in request.evidence or []],
         policy=request.policy,
         decision_note=request.decision_note,
         decided_by=emails.get(request.decided_by) if request.decided_by else None,

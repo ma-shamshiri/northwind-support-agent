@@ -178,7 +178,11 @@ class OperatorRequestOut(BaseModel):
     id: uuid.UUID
     thread_id: uuid.UUID
     action: str
+    # The customer's wording ("your invoice"), as they confirmed it.
     summary: str
+    # For the operator: third person, with the customer's name.
+    operator_summary: str
+    customer_name: str | None
     status: ActionStatus
     credit_cents: int | None
     # Why it needs an operator (agent_core.policy rule codes).
@@ -217,9 +221,20 @@ class AuditEventOut(BaseModel):
     created_at: datetime
 
 
+class EvidenceOut(BaseModel):
+    """A tool result the agent had read when it proposed the request."""
+
+    tool: str
+    result: str
+
+
 class OperatorRequestDetailOut(OperatorRequestOut):
     # The exact structured action the backoffice will receive.
     arguments: dict[str, Any]
+    # The model's note for the record (issue_credit), shown next to the evidence it
+    # should be supported by.
+    agent_note: str | None
+    evidence: list[EvidenceOut]
     policy: dict[str, Any] | None
     decision_note: str | None
     decided_by: str | None

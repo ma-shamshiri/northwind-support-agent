@@ -64,7 +64,8 @@ export function Queue() {
           {items.map((item) => (
             <li key={item.id} className={styles.item}>
               <Link href={`/console/requests/${item.id}`}>
-                <span className={styles.itemSummary}>{item.summary}</span>
+                <span className={styles.itemCustomer}>{item.customer_name ?? "Customer"}</span>
+                <span className={styles.itemSummary}>{item.operator_summary}</span>
                 <span className={styles.rule}>{item.rule ? (RULES[item.rule] ?? item.rule) : ""}</span>
                 <span className={styles.itemMeta}>
                   <span>Waiting {duration(item.age_seconds)}</span>

@@ -131,12 +131,16 @@ test("a credit is confirmed, approved in the console and applied in the chat", a
   await operator.getByRole("button", { name: "Sign in" }).click();
   await expect(operator).toHaveURL(/\/console$/);
   const queue = operator.getByRole("list", { name: "Approval queue" });
-  const item = queue.getByRole("link").filter({ hasText: "A $25.00 service credit" }).first();
+  // The operator's wording: the customer's name, not "your invoice".
+  const item = queue.getByRole("link").filter({ hasText: "$25.00 service credit for" }).first();
   await expect(item).toContainText("Credit above $10.00");
   await shot(operator, "console-queue");
   await item.click();
 
-  await expect(operator.getByRole("heading", { level: 1 })).toContainText("A $25.00 service credit");
+  await expect(operator.getByRole("heading", { level: 1 })).toContainText(
+    "$25.00 service credit for",
+  );
+  await expect(operator.getByRole("list", { name: "Evidence" })).toBeVisible();
   await expect(operator.getByText('"amount_cents": 2500').first()).toBeVisible();
   await expect(operator.getByRole("list", { name: "Agent trace" })).toContainText("issue_credit");
   await expect(operator.getByRole("list", { name: "Audit log" })).toContainText(

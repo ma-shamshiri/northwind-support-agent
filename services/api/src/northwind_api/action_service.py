@@ -190,6 +190,9 @@ class ActionService:
         credit_cents: int | None,
         approval_rule: str | None,
         ctx: AgentContext,
+        operator_summary: str | None = None,
+        customer_name: str | None = None,
+        evidence: list[dict[str, str]] | None = None,
     ) -> ActionRequest:
         async with self.sessions() as db:
             await actions.expire_overdue(db, thread_id=thread_id)
@@ -212,6 +215,9 @@ class ActionService:
                     tool_call_id=call_id,
                     approval_rule=approval_rule,
                     details={"approval_rule": approval_rule} if approval_rule else None,
+                    operator_summary=operator_summary,
+                    customer_name=customer_name,
+                    evidence=evidence,
                 )
             await db.commit()
         # The graph runs to its first interrupt. If this process dies first, the next
@@ -438,6 +444,9 @@ class TurnActions:
         summary: str,
         credit_cents: int | None,
         approval_rule: str | None,
+        operator_summary: str | None = None,
+        customer_name: str | None = None,
+        evidence: list[dict[str, str]] | None = None,
     ) -> ActionView:
         request = await self._service.propose(
             thread_id=self._thread_id,
@@ -450,6 +459,9 @@ class TurnActions:
             credit_cents=credit_cents,
             approval_rule=approval_rule,
             ctx=self._context(),
+            operator_summary=operator_summary,
+            customer_name=customer_name,
+            evidence=evidence,
         )
         minutes = self._service.confirmation_ttl // 60
         review = (

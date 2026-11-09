@@ -17,6 +17,9 @@ const queued = {
   thread_id: "th-1",
   action: "issue_credit",
   summary: "A $25.00 service credit on your invoice for October 1 to October 31, 2026",
+  operator_summary:
+    "$25.00 service credit for Dana Reyes on the invoice for October 1 to October 31, 2026",
+  customer_name: "Dana Reyes",
   status: "pending_approval" as const,
   credit_cents: 2500,
   rule: "credit_above_threshold",
@@ -29,7 +32,14 @@ const queued = {
 
 const detail: OperatorRequestDetail = {
   ...queued,
-  arguments: { invoice_id: "inv-1", amount_cents: 2500, reason_code: "service_issue", note: "" },
+  arguments: {
+    invoice_id: "inv-1",
+    amount_cents: 2500,
+    reason_code: "service_issue",
+    note: "41 disconnects in 14 days, confirmed in history",
+  },
+  agent_note: "41 disconnects in 14 days, confirmed in history",
+  evidence: [{ tool: "get_device_status", result: '{"disconnects": 41}' }],
   policy: { needs_approval: true, rule: "credit_above_threshold" },
   decision_note: null,
   decided_by: null,
@@ -109,7 +119,10 @@ describe("Queue", () => {
       vi.fn(async () => Response.json({ items: [queued] })),
     );
     render(<Queue />);
-    expect(await screen.findByText(queued.summary)).toBeTruthy();
+    // The operator's wording and the customer's name, not "your invoice".
+    expect(await screen.findByText(queued.operator_summary)).toBeTruthy();
+    expect(screen.getByText("Dana Reyes")).toBeTruthy();
+    expect(screen.queryByText(queued.summary)).toBeNull();
     expect(screen.getByText("Credit above $10.00")).toBeTruthy();
     expect(screen.getByText("Waiting 5 min")).toBeTruthy();
     expect(screen.getByText("Expires in 23 h 55 min")).toBeTruthy();
@@ -152,7 +165,12 @@ describe("RequestDetail", () => {
       }),
     );
     render(<RequestDetail id="ar-1" />);
-    expect(await screen.findByRole("heading", { name: queued.summary })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: queued.operator_summary })).toBeTruthy();
+    // The model's note next to the records it should be supported by.
+    expect(screen.getAllByText("41 disconnects in 14 days, confirmed in history")).toBeTruthy();
+    const evidence = screen.getByRole("list", { name: "Evidence" });
+    expect(evidence.textContent).toContain("Devices and connection history");
+    expect(evidence.textContent).toContain('{"disconnects": 41}');
     expect(screen.getByText("Credit above $10.00")).toBeTruthy();
     expect(screen.getByText(/"reason_code": "service_issue"/)).toBeTruthy();
     expect(screen.getByText(/Tool call:/).textContent).toContain("issue_credit");
@@ -180,7 +198,7 @@ describe("RequestDetail", () => {
       vi.fn(async () => Response.json({ ...detail, status: "executed" })),
     );
     render(<RequestDetail id="ar-1" />);
-    expect(await screen.findByText("Done")).toBeTruthy();
+    expect(await screen.findByText("Dana Reyes · Done")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 });

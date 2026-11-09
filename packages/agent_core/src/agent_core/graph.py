@@ -406,6 +406,36 @@ _DECISION_STATUS: dict[str, Status] = {
 }
 
 
+# Account facts an operator needs to check a request: connection history, outages,
+# invoices, credits, visits. Only results the tools returned ("ok"), never model text.
+EVIDENCE_TOOLS = (
+    "get_device_status",
+    "check_outages",
+    "list_invoices",
+    "list_credits",
+    "list_appointments",
+)
+_EVIDENCE_CHARS = 2000
+
+
+def evidence(messages: Sequence[BaseMessage]) -> list[dict[str, str]]:
+    """The latest successful result of each evidence tool in the conversation, in
+    tool order, copied from the checkpointed tool messages."""
+    latest: dict[str, str] = {}
+    for message in messages:
+        if not isinstance(message, ToolMessage) or message.name not in EVIDENCE_TOOLS:
+            continue
+        content = message.text
+        header, _, rest = content.partition("\n")
+        if header != f'<tool_result name="{message.name}" status="ok">':
+            continue
+        body = rest.removesuffix("</tool_result>").strip()
+        if len(body) > _EVIDENCE_CHARS:
+            body = body[:_EVIDENCE_CHARS] + " [truncated]"
+        latest[message.name] = body
+    return [{"tool": tool, "result": latest[tool]} for tool in EVIDENCE_TOOLS if tool in latest]
+
+
 async def _propose(
     name: str, call_id: str, args: ToolArgs, ctx: AgentContext, state: AgentState
 ) -> tuple[ToolResult, dict[str, str] | None]:
@@ -433,6 +463,9 @@ async def _propose(
         summary=description.summary,
         credit_cents=description.credit_cents,
         approval_rule=description.approval_rule,
+        operator_summary=description.operator_summary,
+        customer_name=description.customer_name,
+        evidence=evidence(state["messages"]),
     )
     data = {
         "request_id": str(view.request_id),

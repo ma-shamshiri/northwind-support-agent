@@ -367,6 +367,9 @@ class ActionRequest(Base):
         CheckConstraint(_in("status", [s.value for s in ActionStatus]), name="status_valid"),
         CheckConstraint(_in("action", ACTIONS), name="action_valid"),
         CheckConstraint("char_length(summary) BETWEEN 1 AND 500", name="summary_length"),
+        CheckConstraint(
+            "char_length(operator_summary) BETWEEN 1 AND 800", name="operator_summary_length"
+        ),
         CheckConstraint("credit_cents IS NULL OR credit_cents > 0", name="credit_positive"),
         CheckConstraint(
             "(action = 'issue_credit') = (credit_cents IS NOT NULL)", name="credit_only_for_credits"
@@ -396,6 +399,16 @@ class ActionRequest(Base):
     arguments: Mapped[dict[str, Any]] = mapped_column(JSONB)
     # Written by code from the arguments and backoffice data, never by the model.
     summary: Mapped[str] = mapped_column(Text)
+    # The same, for operators: third person, with the customer's name (milestone C).
+    # NULL on requests made before then; the console falls back to `summary`.
+    operator_summary: Mapped[str | None] = mapped_column(Text)
+    # The account holder's name from the backoffice, copied at proposal so the queue
+    # needs no backoffice call per row.
+    customer_name: Mapped[str | None] = mapped_column(Text)
+    # Tool results the agent had read in the conversation when it proposed this,
+    # copied by code from the checkpoint: [{"tool", "result"}]. The evidence an
+    # operator checks the model's note against.
+    evidence: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB)
     # Credits only: the amount, so the split-credit sum needs no JSON parsing.
     credit_cents: Mapped[int | None] = mapped_column(Integer)
     # The model's tool call that proposed it (unique per thread).

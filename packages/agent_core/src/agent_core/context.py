@@ -80,8 +80,13 @@ class ActionRequests(Protocol):
         summary: str,
         credit_cents: int | None,
         approval_rule: str | None,
+        operator_summary: str | None = None,
+        customer_name: str | None = None,
+        evidence: list[dict[str, str]] | None = None,
     ) -> ActionView:
-        """Stores a proposal; the same call ID twice (a resumed run) is one proposal."""
+        """Stores a proposal; the same call ID twice (a resumed run) is one proposal.
+        `evidence` holds tool results the agent read in the conversation, copied by
+        code from the checkpoint (never model text), for the operator."""
         ...
 
     async def confirm(self, request_id: uuid.UUID) -> ActionView:

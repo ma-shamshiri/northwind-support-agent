@@ -247,6 +247,9 @@ class FakeActions:
         summary: str,
         credit_cents: int | None,
         approval_rule: str | None,
+        operator_summary: str | None = None,
+        customer_name: str | None = None,
+        evidence: list[dict[str, str]] | None = None,
     ) -> ActionView:
         for request in self.requests.values():
             if request["call_id"] == call_id:
@@ -261,6 +264,9 @@ class FakeActions:
             "summary": summary,
             "credit_cents": credit_cents,
             "rule": approval_rule,
+            "operator_summary": operator_summary,
+            "customer_name": customer_name,
+            "evidence": evidence,
             "status": "proposed",
             "turn": self.turn,
             "confirmed_turn": None,

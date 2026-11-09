@@ -312,3 +312,37 @@ async def test_the_write_check_runs_before_every_write_and_can_stop_it(
         await agent.run(ctx, "I want a human")
     # Reads are not checked; the one write was, once.
     assert checks == ["checked"]
+
+
+# --- Evidence for operators -----------------------------------------------------------
+
+
+def _result(name: str, status: str, body: str, call_id: str = "x") -> ToolMessage:
+    content = f'<tool_result name="{name}" status="{status}">\n{body}\n</tool_result>'
+    return ToolMessage(content=content, tool_call_id=call_id, name=name)
+
+
+def test_evidence_keeps_the_latest_successful_result_of_each_account_tool() -> None:
+    from agent_core.graph import evidence
+
+    messages: list[BaseMessage] = [
+        HumanMessage("my internet drops"),
+        _result("check_outages", "ok", '{"outages": []}'),
+        _result("get_device_status", "ok", '{"events": 3}'),
+        _result("get_device_status", "ok", '{"events": 41}'),
+        # Not evidence: a failed read, a knowledge search, and the model's own text.
+        _result("list_invoices", "unavailable", '{"message": "down"}'),
+        _result("search_knowledge", "ok", "<document>...</document>"),
+        AIMessage("Repeated disconnects reported in chat."),
+    ]
+    assert evidence(messages) == [
+        {"tool": "get_device_status", "result": '{"events": 41}'},
+        {"tool": "check_outages", "result": '{"outages": []}'},
+    ]
+
+
+def test_evidence_truncates_long_results() -> None:
+    from agent_core.graph import evidence
+
+    [item] = evidence([_result("list_credits", "ok", "x" * 5000)])
+    assert item["result"] == "x" * 2000 + " [truncated]"

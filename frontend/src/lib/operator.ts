@@ -13,7 +13,11 @@ export interface OperatorRequest {
   id: string;
   thread_id: string;
   action: string;
+  /** The customer's wording ("your invoice"), as they confirmed it. */
   summary: string;
+  /** For operators: third person, with the customer's name. */
+  operator_summary: string;
+  customer_name: string | null;
   status: ActionStatus;
   credit_cents: number | null;
   rule: string | null;
@@ -41,8 +45,17 @@ export interface AuditEvent {
   created_at: string;
 }
 
+/** A tool result the agent had read when it proposed the request. */
+export interface Evidence {
+  tool: string;
+  result: string;
+}
+
 export interface OperatorRequestDetail extends OperatorRequest {
   arguments: Record<string, unknown>;
+  /** Written by the model; to be checked against the evidence. */
+  agent_note: string | null;
+  evidence: Evidence[];
   policy: Record<string, unknown> | null;
   decision_note: string | null;
   decided_by: string | null;

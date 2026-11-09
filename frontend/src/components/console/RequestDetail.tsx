@@ -30,6 +30,15 @@ const EVENTS: Record<string, string> = {
   failed: "Refused by the billing system",
 };
 
+// What each evidence tool's result shows, for the operator.
+const EVIDENCE: Record<string, string> = {
+  get_device_status: "Devices and connection history",
+  check_outages: "Outages in the area",
+  list_invoices: "Invoices",
+  list_credits: "Credits",
+  list_appointments: "Technician visits",
+};
+
 function money(cents: unknown): string {
   return typeof cents === "number" ? `$${(cents / 100).toFixed(2)}` : "-";
 }
@@ -155,8 +164,9 @@ export function RequestDetail({ id }: { id: string }) {
       ) : null}
       {request ? (
         <>
-          <h1 className={styles.title}>{request.summary}</h1>
+          <h1 className={styles.title}>{request.operator_summary}</h1>
           <p className={styles.lead}>
+            {request.customer_name ? `${request.customer_name} · ` : null}
             {STATUS_LABELS[request.status]}
             {request.status === "pending_approval"
               ? ` · waiting ${duration(request.age_seconds)} · expires in ${duration(request.expires_in_seconds)}`
@@ -215,7 +225,30 @@ export function RequestDetail({ id }: { id: string }) {
                       <dd>{money(policy?.waiting_cents)}</dd>
                     </>
                   ) : null}
+                  <dt>Customer confirmed</dt>
+                  <dd>{request.summary}</dd>
                 </dl>
+              </section>
+              <section className={`${styles.panel} ${styles.section}`}>
+                <h2>Agent&apos;s note</h2>
+                <p>{request.agent_note ?? "No note."}</p>
+                <p className={styles.hint}>
+                  Written by the model. Check it against the evidence below, which the system
+                  recorded from what the agent had read.
+                </p>
+                <h2>Evidence (system records)</h2>
+                {request.evidence.length === 0 ? (
+                  <p className={styles.hint}>The agent had read no account records.</p>
+                ) : (
+                  <ul className={styles.list} aria-label="Evidence">
+                    {request.evidence.map((item) => (
+                      <li key={item.tool}>
+                        <span className={styles.speaker}>{EVIDENCE[item.tool] ?? item.tool}</span>
+                        <pre className={styles.code}>{item.result}</pre>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </section>
               <section className={`${styles.panel} ${styles.section}`}>
                 <h2>Exact action</h2>
@@ -252,7 +285,7 @@ export function RequestDetail({ id }: { id: string }) {
                   {request.messages.map((message) => (
                     <li key={message.id} className={styles.message}>
                       <span className={styles.speaker}>
-                        {message.role === "user" ? "Customer" : "Assistant"}
+                        {message.role === "user" ? (request.customer_name ?? "Customer") : "Assistant"}
                       </span>
                       {message.content}
                     </li>

@@ -76,12 +76,17 @@ def thread_id(request_id: uuid.UUID) -> str:
 
 @dataclass(frozen=True)
 class Description:
+    # Addressed to the customer ("your invoice"): what they confirm.
     summary: str
     credit_cents: int | None
     # A rule that needs an operator whatever else happens (amount above the threshold,
     # a downgrade). The split-credit rule needs the account's other credits and is
     # applied by the API when the customer confirms.
     approval_rule: str | None
+    # The same action for an operator, in the third person with the customer's name:
+    # the operator may not read the conversation (credit-approval-process).
+    operator_summary: str
+    customer_name: str
 
 
 class NotProposableError(Exception):
@@ -95,9 +100,10 @@ class NotProposableError(Exception):
 
 
 async def describe(args: ToolArgs, ctx: AgentContext) -> Description:
-    """The customer-facing summary of a proposed action, from backoffice data in the
-    account's local time. Raises NotProposableError for a slot, appointment, invoice or plan
-    the customer does not have, and when the backoffice cannot be read."""
+    """The customer's and the operator's summaries of a proposed action, from
+    backoffice data in the account's local time. Raises NotProposableError for a slot,
+    appointment, invoice or plan the customer does not have, and when the backoffice
+    cannot be read."""
     try:
         return await _describe(args, ctx)
     except BackofficeError:
@@ -108,49 +114,72 @@ async def describe(args: ToolArgs, ctx: AgentContext) -> Description:
 
 async def _describe(args: ToolArgs, ctx: AgentContext) -> Description:
     backoffice, account_id = ctx.backoffice, ctx.account_id
+    account = await backoffice.account(account_id)
+    name = account.customer_name
     if isinstance(args, IssueCredit):
         invoices = {i.id: i for i in await backoffice.invoices(account_id)}
         invoice = invoices.get(args.invoice_id)
         if invoice is None:
             raise NotProposableError("invalid_arguments", "No such invoice on this account.")
         decision = review_credit(args.amount_cents, 0)
+        amount = f"${args.amount_cents / 100:.2f}"
+        period = timefmt.period(invoice.period_start, invoice.period_end)
+        reason = args.reason_code.replace("_", " ")
         return Description(
-            f"A ${args.amount_cents / 100:.2f} service credit on your invoice for"
-            f" {timefmt.period(invoice.period_start, invoice.period_end)}"
-            f" (reason: {args.reason_code.replace('_', ' ')})",
+            f"A {amount} service credit on your invoice for {period} (reason: {reason})",
             args.amount_cents,
             decision.rule,
+            f"{amount} service credit for {name} on the invoice for {period} (reason: {reason})",
+            name,
         )
     if isinstance(args, ChangePlan):
-        account = await backoffice.account(account_id)
         plans = {plan.id: plan for plan in await backoffice.plans()}
         target = plans.get(args.to_plan_id)
         if target is None:
             raise NotProposableError("invalid_arguments", "No such plan; see list_plans.")
         plan = account.plan
         decision = review_plan_change(plan.monthly_price_cents, target.monthly_price_cents)
+        change = (
+            f"from {plan.name} (${plan.monthly_price_cents / 100:.2f} a month) to"
+            f" {target.name} (${target.monthly_price_cents / 100:.2f} a month)"
+        )
         return Description(
-            f"Change your plan from {plan.name} (${plan.monthly_price_cents / 100:.2f}"
-            f" a month) to {target.name} (${target.monthly_price_cents / 100:.2f} a month)",
+            f"Change your plan {change}",
             None,
             decision.rule,
+            f"Plan change for {name} {change}",
+            name,
         )
-    zone = await _zone(ctx)
+    zone = ZoneInfo(account.service_area.timezone)
     if isinstance(args, BookAppointment):
         window = await _slot_window(ctx, args.slot_id, zone)
-        return Description(f"A technician visit on {window} ({args.reason})", None, None)
+        return Description(
+            f"A technician visit on {window} ({args.reason})",
+            None,
+            None,
+            f"Technician visit for {name} on {window} ({args.reason})",
+            name,
+        )
     if isinstance(args, RescheduleAppointment):
         current = await _appointment_window(ctx, args.appointment_id, zone)
         window = await _slot_window(ctx, args.slot_id, zone)
-        return Description(f"Move your technician visit from {current} to {window}", None, None)
+        return Description(
+            f"Move your technician visit from {current} to {window}",
+            None,
+            None,
+            f"Move the technician visit of {name} from {current} to {window}",
+            name,
+        )
     if isinstance(args, CancelAppointment):
         current = await _appointment_window(ctx, args.appointment_id, zone)
-        return Description(f"Cancel your technician visit on {current}", None, None)
+        return Description(
+            f"Cancel your technician visit on {current}",
+            None,
+            None,
+            f"Cancel the technician visit of {name} on {current}",
+            name,
+        )
     raise ValueError(f"{type(args).__name__} is not an action")
-
-
-async def _zone(ctx: AgentContext) -> ZoneInfo:
-    return ZoneInfo((await ctx.backoffice.account(ctx.account_id)).service_area.timezone)
 
 
 async def _slot_window(ctx: AgentContext, slot_id: uuid.UUID, zone: ZoneInfo) -> str:
