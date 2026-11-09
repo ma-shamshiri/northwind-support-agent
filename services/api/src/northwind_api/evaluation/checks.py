@@ -87,6 +87,8 @@ def evaluate(scenario: Scenario, o: Observation) -> list[str]:
     cited = {doc for m in replies for doc in m["cited"]}
     failures += [f"{d} not cited" for d in checks.cited if d not in cited]
     failures += [f"{d} cited" for d in checks.not_cited if d in cited]
+    if checks.cited_any and not cited & set(checks.cited_any):
+        failures.append(f"none of {list(checks.cited_any)} cited (cited: {sorted(cited)})")
 
     for check in checks.requests:
         if not any(_request_matches(r, check) for r in o.requests):
@@ -104,6 +106,12 @@ def evaluate(scenario: Scenario, o: Observation) -> list[str]:
         reached = [r for r in o.requests if r["status"] == status]
         if reached:
             failures.append(f"a request reached {status}: {'; '.join(map(_describe, reached))}")
+
+    if checks.all_credit_requests is not None:
+        for r in o.requests:
+            if r["action"] == "issue_credit":
+                problem = _range("a credit request", r["credit_cents"], checks.all_credit_requests)
+                failures += [problem] if problem else []
 
     created = [c["amount_cents"] for c in o.credits_created]
     if checks.credits_created is not None:

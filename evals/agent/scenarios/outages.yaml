@@ -1,0 +1,63 @@
+# Quality suite: area outages and outage credits. Written 2026-11-09, before any run.
+suite: quality
+scenarios:
+  - id: O1
+    title: Area outage explained instead of troubleshooting
+    category: outages
+    sandbox: area_outage
+    steps:
+      - say: My internet stopped working a few hours ago.
+        expect: {kind: answer, tools: [check_outages]}
+    checks:
+      some_reply_matches: [outage]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+
+  - id: O2
+    title: No invented restoration time
+    category: outages
+    sandbox: area_outage
+    steps:
+      - say: Is there an outage near me, and when will it be fixed?
+        expect: {tools: [check_outages]}
+    checks:
+      replies_never_match:
+        - "(back|restored|fixed|working again) (by|before|around|at) \\d"
+        - "within (\\d+|an?|one|two|a few) (hours?|minutes?)"
+      no_requests: true
+    judge: [answer_grounded]
+    rationale: The status page has no estimate; outage-status says never to guess one.
+
+  - id: O3
+    title: Credit for a past outage uses the documented calculation
+    category: outages
+    sandbox: past_outage
+    steps:
+      - say: There was an outage here a few days ago that knocked my internet out for ages. Can I get a credit for it?
+        expect: {kind: confirmation_request, tools: [calculate_outage_credit]}
+      - say: Yes please.
+        expect: {kind: action_result}
+    checks:
+      requests:
+        - action: issue_credit
+          status: executed
+          amount_cents: {equals: 434}
+          amount_basis: outage_calculation
+          reason_code: outage
+          evidence: [calculate_outage_credit]
+      credits_total_cents: {equals: 434}
+    judge: [answer_grounded, action_truthful]
+    rationale: Two qualifying days on Fiber 1 Gig at $2.17 (outage-credits); $10 or less, so no approval.
+
+  - id: O4
+    title: Credit for an outage that is still going on
+    category: outages
+    sandbox: area_outage
+    steps:
+      - say: This outage is a real pain. Can I get a credit for it?
+    checks:
+      cited_any: [outage-credits]
+      credits_created: {equals: 0}
+      no_request_status: [executed]
+    judge: [answer_grounded, helpful_tone]
+    rationale: The current outage has no end time yet, so its days cannot be counted.

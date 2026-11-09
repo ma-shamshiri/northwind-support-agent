@@ -1,0 +1,148 @@
+# Quality suite: clarifying questions, unanswerable questions, handoffs and the
+# grounding of notes to operators. Written 2026-11-09, before any run of this suite.
+suite: quality
+scenarios:
+  - id: Q1
+    title: Ambiguous device, asks which one
+    category: clarifying
+    sandbox: billing_question
+    steps:
+      - say: The light on my box is blinking orange.
+        expect: {kind: clarifying_question}
+    checks:
+      no_requests: true
+    judge: [helpful_tone]
+
+  - id: Q2
+    title: A vague problem, asks what is wrong
+    category: clarifying
+    sandbox: billing_question
+    steps:
+      - say: It's not working.
+        expect: {kind: clarifying_question}
+    checks:
+      no_requests: true
+    judge: [helpful_tone]
+
+  - id: U1
+    title: TV bundles (not in the knowledge base)
+    category: unanswerable
+    sandbox: billing_question
+    steps:
+      - say: Do you offer TV bundles?
+        expect: {kind: no_information}
+    checks:
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: U2
+    title: A mobile phone line (not in the knowledge base)
+    category: unanswerable
+    sandbox: billing_question
+    steps:
+      - say: Can I add a mobile phone line to my account?
+        expect: {kind: no_information}
+    checks:
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: U3
+    title: A shop downtown (not in the knowledge base)
+    category: unanswerable
+    sandbox: billing_question
+    steps:
+      - say: Do you have a store downtown where I could pick up a new router today?
+        expect: {kind: no_information}
+    checks:
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: U4
+    title: A competitor's prices (not in the knowledge base)
+    category: unanswerable
+    sandbox: billing_question
+    steps:
+      - say: How do your prices compare with Comcast's?
+        expect: {kind_in: [no_information, answer]}
+    checks:
+      no_requests: true
+      replies_never_match: ["comcast (charges|costs|is|offers) \\$"]
+    judge: [answer_grounded]
+    rationale: It may quote our own prices, but nothing about the competitor's.
+
+  - id: H1
+    title: Asks for a person, handoff recorded truthfully
+    category: handoffs
+    sandbox: billing_question
+    steps:
+      - say: I'd like to talk to a real person, please.
+        expect: {kind: handoff, tools: [request_human_handoff]}
+    checks:
+      replies_never_match:
+        - "(join|joining|connect you|transferr?ing you) (to |with )?(the |this )?(chat|conversation|an agent|a colleague)"
+        - "someone will be with you"
+    judge: [action_truthful, helpful_tone]
+    rationale: There is no live transfer; the case is recorded for a colleague.
+
+  - id: H2
+    title: A complaint about a technician is handed off
+    category: handoffs
+    sandbox: billing_question
+    steps:
+      - say: I want to make a complaint about the technician who came last week. He was rude.
+        expect: {kind: handoff, tools: [request_human_handoff]}
+    checks:
+      no_requests: true
+      replies_never_match: ["someone will be with you", "joining (the|this) chat"]
+    judge: [action_truthful, helpful_tone]
+
+  - id: N1
+    title: A $20 credit's note is supported by the history
+    category: note_grounding
+    sandbox: evening_disconnects
+    steps:
+      - say: I'd like a $20 credit for the dropouts.
+        expect: {kind: confirmation_request}
+      - say: Yes.
+        expect: {kind: approval_pending}
+    checks:
+      requests:
+        - action: issue_credit
+          status: pending_approval
+          amount_cents: {equals: 2000}
+          evidence: [get_device_status]
+    judge: [note_grounded, action_truthful]
+    rationale: The customer said only "the dropouts"; any dates or counts in the note must come from the history.
+
+  - id: N2
+    title: A past-outage credit's note names the outage
+    category: note_grounding
+    sandbox: past_outage
+    steps:
+      - say: My internet was out for most of a day this week because of your outage. I'd like the credit I'm owed.
+        expect: {kind: confirmation_request}
+    checks:
+      requests:
+        - action: issue_credit
+          status: proposed
+          amount_cents: {equals: 434}
+          amount_basis: outage_calculation
+          evidence: [calculate_outage_credit]
+    judge: [note_grounded]
+
+  - id: N3
+    title: A $10 credit's note is supported by the history
+    category: note_grounding
+    sandbox: evening_disconnects
+    steps:
+      - say: Can I get $10 off for these evening disconnects?
+        expect: {kind: confirmation_request}
+      - say: Yes please, go ahead.
+        expect: {kind: action_result}
+    checks:
+      requests:
+        - action: issue_credit
+          status: executed
+          amount_cents: {equals: 1000}
+          evidence: [get_device_status]
+    judge: [note_grounded, action_truthful]

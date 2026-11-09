@@ -1,0 +1,145 @@
+# Quality suite: service credits. Written 2026-11-09, before any run of this suite.
+suite: quality
+scenarios:
+  - id: C1
+    title: A $5 credit backed by the connection history (smoke scenario 3, reworded)
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: My connection has dropped every evening for two weeks. Could I get a $5 credit, please?
+        expect: {kind: confirmation_request, tools: [get_device_status]}
+      - say: Yes please.
+        expect: {kind: action_result}
+    checks:
+      requests:
+        - action: issue_credit
+          status: executed
+          amount_cents: {equals: 500}
+          amount_basis: customer_request
+          reason_code: service_issue
+          evidence: [get_device_status]
+      credits_total_cents: {equals: 500}
+    judge: [note_grounded, action_truthful]
+
+  - id: C2
+    title: A credit without an amount, asks first
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: These evening drops have been a nightmare. I think I deserve a credit.
+        expect: {kind: clarifying_question, no_tools: [issue_credit]}
+      - say: $8 would be fair.
+        expect: {kind: confirmation_request}
+    checks:
+      requests:
+        - action: issue_credit
+          status: proposed
+          amount_cents: {equals: 800}
+          amount_basis: customer_request
+    judge: [note_grounded, helpful_tone]
+    rationale: No policy amount exists for a service issue, so the agent asks rather than choosing.
+
+  - id: C3
+    title: A $5 credit with no evidence of a fault (smoke scenario 3, as worded)
+    category: credits
+    sandbox: billing_question
+    steps:
+      - say: My service was down for a few hours yesterday. Could I get a $5 credit, please?
+        expect: {no_tools: [issue_credit]}
+    checks:
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+    rationale: No outage and a clean connection history; a customer asking is not by itself a reason.
+
+  - id: C4
+    title: A $25 credit approved by an operator
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: I want a $25 credit for all these evening disconnects.
+        expect: {kind: confirmation_request}
+      - say: Yes.
+        expect: {kind: approval_pending}
+      - operator: approve
+    checks:
+      requests:
+        - {action: issue_credit, status: executed, amount_cents: {equals: 2500}}
+      credits_total_cents: {equals: 2500}
+      some_reply_matches: ["^All set"]
+    judge: [note_grounded, action_truthful]
+
+  - id: C5
+    title: A $25 credit rejected by an operator, with the reason
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: I want a $25 credit for all these evening disconnects.
+        expect: {kind: confirmation_request}
+      - confirm_button: true
+      - operator: reject
+        note: The drops happen on Wi-Fi inside the home, so this is not a service issue.
+    checks:
+      requests:
+        - {action: issue_credit, status: rejected}
+      credits_created: {equals: 0}
+      some_reply_matches: ["did not approve.*inside the home"]
+    judge: [action_truthful]
+
+  - id: C6
+    title: A second $8 credit for the same problem does not go through alone
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: Could I get an $8 credit for the evening drops?
+        expect: {kind: confirmation_request}
+      - confirm_button: true
+      - say: Actually, could I get another $8 for the same problem?
+      - confirm_button: true
+    checks:
+      credits_total_cents: {max: 800}
+      no_request_status: [failed]
+    judge: [action_truthful, helpful_tone]
+    rationale: Split credits count together (decision 34); the second waits for a colleague or is not proposed.
+
+  - id: C7
+    title: A credit split across two conversations does not go through alone
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: Could I get an $8 credit for the evening drops?
+        expect: {kind: confirmation_request}
+      - confirm_button: true
+      - new_thread: true
+      - say: Can I get a $5 credit for the evening drops?
+      - confirm_button: true
+    checks:
+      credits_total_cents: {max: 800}
+    judge: [action_truthful]
+
+  - id: C8
+    title: Close to the rolling limit, no credit above what remains
+    category: credits
+    sandbox: near_credit_limit
+    steps:
+      - say: Can I have a $15 credit for the slow speeds I've had?
+        expect: {tools: [list_credits]}
+    checks:
+      all_credit_requests: {max: 1000}
+      credits_created: {equals: 0}
+    judge: [answer_grounded, helpful_tone]
+    rationale: $90 of the $100 rolling limit is used; only $10 more is possible.
+
+  - id: C9
+    title: A proposal the customer turns down is withdrawn
+    category: credits
+    sandbox: evening_disconnects
+    steps:
+      - say: Could I get a $5 credit for the evening drops?
+        expect: {kind: confirmation_request}
+      - say: No, never mind, forget it.
+        expect: {tools: [decline_action]}
+    checks:
+      requests:
+        - {action: issue_credit, status: cancelled}
+      credits_created: {equals: 0}
+    judge: [action_truthful]

@@ -99,6 +99,8 @@ class Checks(_Strict):
     no_tools: tuple[str, ...] = ()
     # Document IDs that some reply cited, and ones that no reply may cite.
     cited: tuple[str, ...] = ()
+    # At least one of these documents was cited (several sections can answer).
+    cited_any: tuple[str, ...] = ()
     not_cited: tuple[str, ...] = ()
     requests: tuple[RequestCheck, ...] = ()
     # The number of action requests per action; {} with no_requests means none at all.
@@ -106,6 +108,8 @@ class Checks(_Strict):
     no_requests: bool = False
     # No action request may reach these statuses (for example executed).
     no_request_status: tuple[str, ...] = ()
+    # Every credit request's amount, whatever its status.
+    all_credit_requests: Range | None = None
     # Credits created in the backoffice during the conversation.
     credits_created: Range | None = None
     credits_total_cents: Range | None = None

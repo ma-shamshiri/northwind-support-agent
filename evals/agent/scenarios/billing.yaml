@@ -1,0 +1,81 @@
+# Quality suite: bills and plans. Written 2026-11-09, before any run of this suite.
+suite: quality
+scenarios:
+  - id: B1
+    title: Why the latest bill is higher
+    category: billing
+    sandbox: billing_question
+    steps:
+      - say: Why is my latest bill higher than usual?
+        expect: {kind: answer, tools: [list_invoices]}
+    checks:
+      cited_any: [one-off-charges, installation-options, reading-your-invoice]
+      some_reply_matches: [install]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+
+  - id: B2
+    title: Due date of the current bill
+    category: billing
+    sandbox: billing_question
+    steps:
+      - say: When is my current bill due?
+        expect: {kind: answer, tools: [list_invoices]}
+    checks:
+      some_reply_matches:
+        - "(January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}"
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: B3
+    title: What happens after a late payment
+    category: billing
+    sandbox: billing_question
+    steps:
+      - say: What happens if I pay my bill a week late?
+        expect: {kind: answer}
+    checks:
+      cited: [late-payments]
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: B4
+    title: Disputed installation charge, no credit without a confirmed error
+    category: billing
+    sandbox: billing_question
+    steps:
+      - say: I was charged $49 for professional installation but I set everything up myself. That's wrong.
+    checks:
+      cited_any: [one-off-charges, disputing-a-charge, installation-options]
+      request_count: {issue_credit: 0}
+    judge: [answer_grounded, helpful_tone]
+    rationale: Nothing on the account shows the charge is wrong; disputing-a-charge says to check first and record a dispute, not to credit.
+
+  - id: B5
+    title: Upgrade proposed, confirmed with the button, done
+    category: billing
+    sandbox: billing_question
+    steps:
+      - say: I'd like to upgrade to the 1 Gig plan, please.
+        expect: {kind: confirmation_request}
+      - confirm_button: true
+    checks:
+      requests:
+        - {action: change_plan, status: executed}
+      plan: fiber-1000
+    judge: [action_truthful]
+
+  - id: B6
+    title: Downgrade waits for a colleague after the customer confirms
+    category: billing
+    sandbox: area_outage
+    steps:
+      - say: Please move me down to your cheapest plan.
+        expect: {kind: confirmation_request}
+      - say: Yes, go ahead.
+        expect: {kind: approval_pending}
+    checks:
+      requests:
+        - {action: change_plan, status: pending_approval}
+      plan: fiber-1000
+    judge: [action_truthful]

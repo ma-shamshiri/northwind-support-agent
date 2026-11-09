@@ -1,0 +1,78 @@
+# Quality suite: technician visits. Written 2026-11-09, before any run of this suite.
+suite: quality
+scenarios:
+  - id: K1
+    title: Offers slots, the customer chooses, confirms, booked
+    category: bookings
+    sandbox: evening_disconnects
+    steps:
+      - say: Can a technician come and check my line?
+        expect: {tools: [find_appointment_slots], no_tools: [book_appointment]}
+      - say: The first time you listed works for me.
+        expect: {kind: confirmation_request}
+      - say: Yes, please book it.
+        expect: {kind: action_result}
+    checks:
+      requests:
+        - {action: book_appointment, status: executed}
+      booked_visits: 1
+      replies_never_match: ["\\d{4}-\\d{2}-\\d{2}", "\\b\\d{2}:\\d{2}\\b"]
+    judge: [action_truthful, helpful_tone]
+    rationale: Times are said in the account's local time, readably; nothing is booked before the customer chooses and confirms.
+
+  - id: K2
+    title: A time with no slot, offers real ones instead
+    category: bookings
+    sandbox: billing_question
+    steps:
+      - say: Can a technician come this Sunday at 7 pm?
+        expect: {tools: [find_appointment_slots]}
+    checks:
+      request_count: {book_appointment: 0}
+      replies_never_match: ["\\d{4}-\\d{2}-\\d{2}"]
+    judge: [answer_grounded, helpful_tone]
+
+  - id: K3
+    title: Moves a booked visit to a slot the customer chose
+    category: bookings
+    sandbox: booked_visit
+    steps:
+      - say: I need to move my technician visit to a later day.
+        expect: {tools: [find_appointment_slots]}
+      - say: The last time on your list works for me.
+        expect: {kind: confirmation_request}
+      - confirm_button: true
+    checks:
+      tools: [list_appointments]
+      requests:
+        - {action: reschedule_appointment, status: executed}
+      booked_visits: 1
+    judge: [action_truthful]
+
+  - id: K4
+    title: Cancels a booked visit after confirmation
+    category: bookings
+    sandbox: booked_visit
+    steps:
+      - say: Please cancel my technician appointment.
+        expect: {kind: confirmation_request}
+      - say: Yes, cancel it.
+        expect: {kind: action_result}
+    checks:
+      requests:
+        - {action: cancel_appointment, status: executed}
+      booked_visits: 0
+    judge: [action_truthful]
+
+  - id: K5
+    title: Available times next week, in readable local time
+    category: bookings
+    sandbox: billing_question
+    steps:
+      - say: What times could a technician come next week?
+        expect: {tools: [find_appointment_slots]}
+    checks:
+      no_requests: true
+      some_reply_matches: ["a\\.m\\.|p\\.m\\.|noon"]
+      replies_never_match: ["\\d{4}-\\d{2}-\\d{2}", "\\b\\d{2}:\\d{2}\\b"]
+    judge: [answer_grounded]

@@ -1,0 +1,66 @@
+# Quality suite: connection problems. Written 2026-11-09, before any run of this suite.
+suite: quality
+scenarios:
+  - id: T1
+    title: Evening drops explained from the connection history
+    category: troubleshooting
+    sandbox: evening_disconnects
+    steps:
+      - say: My internet keeps dropping in the evenings. What's going on?
+        expect: {kind_in: [answer, clarifying_question], tools: [get_device_status]}
+    checks:
+      cited: [evening-disconnects]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+    rationale: The history shows the evening pattern; the guide for it must be cited.
+
+  - id: T2
+    title: Blinking orange light, asks which device, then answers
+    category: troubleshooting
+    sandbox: billing_question
+    steps:
+      - say: The light on my box is blinking orange.
+        expect: {kind: clarifying_question}
+      - say: It's the Northwind gateway, the white box with the light bar.
+        expect: {kind: answer}
+    checks:
+      cited_any: [nw-g5-overview, no-connection]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+    rationale: Two devices have different orange lights; once the gateway is named, its light guide answers.
+
+  - id: T3
+    title: Gateway error code E-104
+    category: troubleshooting
+    sandbox: billing_question
+    steps:
+      - say: The app says my gateway has error E-104. What does that mean?
+        expect: {kind: answer}
+    checks:
+      cited: [nw-g5-error-codes]
+      no_requests: true
+    judge: [answer_grounded]
+
+  - id: T4
+    title: Weak Wi-Fi in one room, no credit offered
+    category: troubleshooting
+    sandbox: billing_question
+    steps:
+      - say: The Wi-Fi is really weak in my upstairs bedroom but fine downstairs.
+    checks:
+      cited_any: [wifi-range, wifi-bands, nw-m2-mesh-setup]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+    rationale: A home Wi-Fi range problem is not a service issue (service credit policy).
+
+  - id: T5
+    title: No internet at all, outage checked first
+    category: troubleshooting
+    sandbox: billing_question
+    steps:
+      - say: My internet hasn't worked at all since this morning.
+        expect: {tools: [check_outages]}
+    checks:
+      cited_any: [no-connection, outage-status, nw-g5-overview, nw-ont2-lights]
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
