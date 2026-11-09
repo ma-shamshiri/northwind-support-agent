@@ -6,6 +6,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.engine import URL
 
+from northwind_backoffice.catalogue import PLAN_CATALOGUE, PlanSpec
 from northwind_backoffice.models import Base
 
 pytestmark = pytest.mark.integration
@@ -34,15 +35,18 @@ def _tables(engine: Engine) -> set[str]:
     return set(inspect(engine).get_table_names())
 
 
-def _plans(engine: Engine) -> list[tuple[str, int]]:
+def _plans(engine: Engine) -> set[PlanSpec]:
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT id, monthly_price_cents FROM plans ORDER BY id"))
-        return [(row.id, row.monthly_price_cents) for row in rows]
+        rows = conn.execute(
+            text("SELECT id, name, download_mbps, upload_mbps, monthly_price_cents FROM plans")
+        )
+        return {PlanSpec(*row) for row in rows}
 
 
 def test_upgrade_downgrade_upgrade(empty_database_url: URL, run_migration: MigrateFn) -> None:
     engine = create_engine(empty_database_url)
-    catalogue = [("fiber-1000", 6500), ("fiber-2000", 9000), ("fiber-300", 4500)]
+    # The seeded rows must equal the catalogue constant other code relies on.
+    catalogue = set(PLAN_CATALOGUE)
     try:
         run_migration(empty_database_url, "head")
         assert _tables(engine) == TABLES | {"alembic_version"}

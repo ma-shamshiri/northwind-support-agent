@@ -56,6 +56,10 @@ SLOT_WINDOWS = ((time(8), time(12)), (time(13), time(17)))
 SEATS_PER_SLOT = 2
 INVOICE_MONTHS = 3
 MODEM_MODEL = "Northwind NW-G5 gateway"
+# NW-G5 serial numbers: this prefix and then this many digits. The knowledge base
+# states the same format so agents can tell the NW-G5 from the older NW-G5e.
+SERIAL_PREFIX = "NWG5"
+SERIAL_DIGITS = 7
 EVENING_START = time(19)
 EVENING_HOURS = 4
 EVENING_DAYS = 14
@@ -183,7 +187,7 @@ def _invoices(
 
 
 def _serial(rng: random.Random) -> str:
-    return f"NWG5{rng.randrange(10**7):07d}"
+    return f"{SERIAL_PREFIX}{rng.randrange(10**SERIAL_DIGITS):0{SERIAL_DIGITS}d}"
 
 
 def _stable_modem(rng: random.Random, now: datetime) -> DeviceSpec:

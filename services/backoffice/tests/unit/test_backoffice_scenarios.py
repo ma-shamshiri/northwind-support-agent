@@ -1,6 +1,7 @@
 """Scenario templates are pure: checked here without a database."""
 
 import itertools
+import re
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,10 @@ from northwind_backoffice.models import (
 )
 from northwind_backoffice.scenarios import (
     DESCRIPTIONS,
+    MODEM_MODEL,
     SEATS_PER_SLOT,
+    SERIAL_DIGITS,
+    SERIAL_PREFIX,
     SLOT_DAYS,
     SandboxSpec,
     Scenario,
@@ -38,6 +42,15 @@ def test_same_inputs_give_the_same_sandbox(scenario: Scenario) -> None:
 @pytest.mark.parametrize("scenario", list(Scenario))
 def test_every_scenario_has_a_description(scenario: Scenario) -> None:
     assert DESCRIPTIONS[scenario]
+
+
+@pytest.mark.parametrize("scenario", list(Scenario))
+def test_devices_use_the_documented_serial_format(scenario: Scenario) -> None:
+    # The knowledge base tells agents to identify the model by this format.
+    serial = re.compile(rf"{SERIAL_PREFIX}\d{{{SERIAL_DIGITS}}}")
+    for device in _build(scenario).devices:
+        assert device.model == MODEM_MODEL
+        assert serial.fullmatch(device.serial_number), device.serial_number
 
 
 @pytest.mark.parametrize("scenario", list(Scenario))
