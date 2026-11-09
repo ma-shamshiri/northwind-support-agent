@@ -9,6 +9,7 @@ from northwind_backoffice.faults import FaultMode, FaultRule, rate_fires
 DB_URL = "postgresql+psycopg://user@127.0.0.1:5432/northwind_backoffice"
 AGENT = "a" * 32
 ADMIN = "b" * 32
+PROVISIONER = "c" * 32
 
 
 def test_rate_decision_is_deterministic_per_seed() -> None:
@@ -71,9 +72,16 @@ def test_fault_injection_needs_redis() -> None:
             database_url=DB_URL,
             agent_token=AGENT,
             admin_token=ADMIN,
+            provisioner_token=PROVISIONER,
             fault_injection_enabled=True,
         )
-    Settings(_env_file=None, database_url=DB_URL, agent_token=AGENT, admin_token=ADMIN)
+    Settings(
+        _env_file=None,
+        database_url=DB_URL,
+        agent_token=AGENT,
+        admin_token=ADMIN,
+        provisioner_token=PROVISIONER,
+    )
 
 
 def test_redis_url_scheme() -> None:
@@ -82,5 +90,6 @@ def test_redis_url_scheme() -> None:
             database_url=DB_URL,
             agent_token=AGENT,
             admin_token=ADMIN,
+            provisioner_token=PROVISIONER,
             redis_url="http://127.0.0.1:6379",
         )

@@ -41,9 +41,10 @@ class DatabaseSettings(BaseSettings):
 class Settings(DatabaseSettings):
     """Settings for the backoffice process, validated once at startup."""
 
-    # Two service tokens with disjoint scopes (see auth.py).
+    # Three service tokens with separate scopes (see auth.py).
     agent_token: SecretStr
     admin_token: SecretStr
+    provisioner_token: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Hard business limits. They hold even if the agent is fooled or buggy, and sit
@@ -65,7 +66,7 @@ class Settings(DatabaseSettings):
     # Upper bound for the "hang" mode, so a hung request cannot hold a worker forever.
     fault_max_hang_seconds: float = Field(default=60.0, gt=0, le=600)
 
-    @field_validator("agent_token", "admin_token")
+    @field_validator("agent_token", "admin_token", "provisioner_token")
     @classmethod
     def _long_enough(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < MIN_TOKEN_LENGTH:
@@ -87,7 +88,13 @@ class Settings(DatabaseSettings):
 
     @model_validator(mode="after")
     def _tokens_differ(self) -> Self:
-        # With equal tokens every agent caller would also hold the admin scope.
-        if self.agent_token.get_secret_value() == self.admin_token.get_secret_value():
-            raise ValueError("BACKOFFICE_AGENT_TOKEN and BACKOFFICE_ADMIN_TOKEN must differ")
+        # With equal tokens one caller would hold two scopes, for example an agent
+        # caller would also hold the admin scope.
+        tokens = {
+            "BACKOFFICE_AGENT_TOKEN": self.agent_token.get_secret_value(),
+            "BACKOFFICE_ADMIN_TOKEN": self.admin_token.get_secret_value(),
+            "BACKOFFICE_PROVISIONER_TOKEN": self.provisioner_token.get_secret_value(),
+        }
+        if len(set(tokens.values())) < len(tokens):
+            raise ValueError(f"{', '.join(tokens)} must all differ")
         return self

@@ -27,7 +27,7 @@ For idempotency:
 
 ## Decision
 
-**Boundary.** `services/backoffice` is its own FastAPI service with its own settings (`BACKOFFICE_*`), database and Alembic history. Every `/v1` route needs a bearer service token: the agent token opens only the business routes, the admin token only `/v1/admin` (sandboxes, reset, faults). Tokens are compared in constant time. The contract is versioned under `/v1` and committed as `services/backoffice/openapi.json`; a test fails when the live schema differs, so contract changes are always visible in review. Every account route takes the account ID in the path; from M5 the API fills it from the authenticated session, never from model output.
+**Boundary.** `services/backoffice` is its own FastAPI service with its own settings (`BACKOFFICE_*`), database and Alembic history. Every `/v1` route needs a bearer service token: the agent token opens only the business routes, the admin token only `/v1/admin` (sandboxes, reset, faults). (Amended in M5: a third, provisioner token opens only the scenario and sandbox routes, so the API can provision demo sandboxes without holding the admin token. See ADR 0004.) Tokens are compared in constant time. The contract is versioned under `/v1` and committed as `services/backoffice/openapi.json`; a test fails when the live schema differs, so contract changes are always visible in review. Every account route takes the account ID in the path; from M5 the API fills it from the authenticated session, never from model output.
 
 **Idempotency contract.** Every agent write requires an `Idempotency-Key` header, scoped per account and endpoint and kept at least 7 days, which covers an approval that waits hours or a weekend. One transaction per write:
 

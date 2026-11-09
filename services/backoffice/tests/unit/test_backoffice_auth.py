@@ -19,15 +19,17 @@ from northwind_backoffice.main import create_app
 
 AGENT = "agent-token-not-real-0123456789abcdef"
 ADMIN = "admin-token-not-real-0123456789abcdef"
+PROVISIONER = "provisioner-token-not-real-0123456789"
 
 # Same type as conftest.ClientFactory; test modules cannot import conftest.
 ClientFactory = Callable[[FastAPI], AbstractAsyncContextManager[httpx.AsyncClient]]
 
 
 def test_verifier_maps_each_token_to_its_scope() -> None:
-    verifier = TokenVerifier(SecretStr(AGENT), SecretStr(ADMIN))
+    verifier = TokenVerifier(SecretStr(AGENT), SecretStr(ADMIN), SecretStr(PROVISIONER))
     assert verifier.scope_for(AGENT) == Scope.AGENT
     assert verifier.scope_for(ADMIN) == Scope.ADMIN
+    assert verifier.scope_for(PROVISIONER) == Scope.PROVISIONER
     assert verifier.scope_for("") is None
     assert verifier.scope_for(AGENT + "x") is None
     assert verifier.scope_for(AGENT[:-1]) is None
@@ -37,6 +39,10 @@ def _app(settings: Settings) -> FastAPI:
     app = create_app(settings)
     agent = APIRouter(prefix="/v1/test", dependencies=[Depends(require_scope(Scope.AGENT))])
     admin = APIRouter(prefix="/v1/admin/test", dependencies=[Depends(require_scope(Scope.ADMIN))])
+    either = APIRouter(
+        prefix="/v1/admin/either",
+        dependencies=[Depends(require_scope(Scope.ADMIN, Scope.PROVISIONER))],
+    )
 
     @agent.get("")
     async def agent_route() -> dict[str, str]:
@@ -46,8 +52,13 @@ def _app(settings: Settings) -> FastAPI:
     async def admin_route() -> dict[str, str]:
         return {"scope": "admin"}
 
+    @either.get("")
+    async def either_route() -> dict[str, str]:
+        return {"scope": "admin or provisioner"}
+
     app.include_router(agent)
     app.include_router(admin)
+    app.include_router(either)
     return app
 
 
@@ -60,11 +71,16 @@ def _bearer(token: str) -> dict[str, str]:
     [
         ("/v1/test", "agent_token", 200),
         ("/v1/test", "admin_token", 403),
+        ("/v1/test", "provisioner_token", 403),
         ("/v1/admin/test", "admin_token", 200),
         ("/v1/admin/test", "agent_token", 403),
+        ("/v1/admin/test", "provisioner_token", 403),
+        ("/v1/admin/either", "admin_token", 200),
+        ("/v1/admin/either", "provisioner_token", 200),
+        ("/v1/admin/either", "agent_token", 403),
     ],
 )
-async def test_scopes_are_disjoint(
+async def test_each_route_accepts_only_its_scopes(
     offline_settings: Settings,
     client_for: ClientFactory,
     path: str,
@@ -92,7 +108,7 @@ async def test_missing_or_unknown_token_is_401(
     offline_settings: Settings, client_for: ClientFactory, headers: dict[str, str]
 ) -> None:
     async with client_for(_app(offline_settings)) as client:
-        for path in ("/v1/test", "/v1/admin/test"):
+        for path in ("/v1/test", "/v1/admin/test", "/v1/admin/either"):
             response = await client.get(path, headers=headers)
             assert response.status_code == 401
             assert response.headers["WWW-Authenticate"] == "Bearer"

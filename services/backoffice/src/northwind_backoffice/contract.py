@@ -30,6 +30,7 @@ def _contract_settings() -> Settings:
             "redis_url": SecretStr("redis://127.0.0.1:1/0"),
             "agent_token": SecretStr("a" * 32),
             "admin_token": SecretStr("b" * 32),
+            "provisioner_token": SecretStr("c" * 32),
             "fault_injection_enabled": True,
             "admin_reset_enabled": True,
         }

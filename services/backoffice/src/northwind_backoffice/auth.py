@@ -1,10 +1,14 @@
-"""Service-to-service authentication with two bearer tokens and disjoint scopes.
+"""Service-to-service authentication with three bearer tokens and separate scopes.
 
 - agent: the business routes the agent's tools call.
-- admin: sandbox provisioning, data reset and fault-injection control.
+- provisioner: listing scenarios, creating and deleting sandboxes. The API holds this
+  token to give each demo session its own sandbox account.
+- admin: everything the provisioner may do, plus data reset and fault-injection control.
 
-Neither scope includes the other, so a leaked agent token cannot reset data or
-switch faults, and the admin token is never needed on the agent's path.
+No scope includes the agent's routes or vice versa, so a leaked agent token cannot
+create sandboxes, reset data or switch faults. The API never holds the admin token:
+a leaked provisioner token can create and delete sandboxes but cannot wipe all data
+or switch faults.
 """
 
 import hashlib
@@ -23,6 +27,7 @@ from northwind_backoffice.state import get_state
 
 class Scope(StrEnum):
     AGENT = "agent"
+    PROVISIONER = "provisioner"
     ADMIN = "admin"
 
 
@@ -34,23 +39,27 @@ class TokenVerifier:
     """Maps a presented token to its scope without leaking timing information.
 
     Both sides are hashed first, so `compare_digest` always compares 32 bytes and the
-    time taken does not depend on the token's length. Both comparisons always run,
+    time taken does not depend on the token's length. Every comparison always runs,
     so the time taken does not reveal which token (if any) matched.
     """
 
-    def __init__(self, agent_token: SecretStr, admin_token: SecretStr) -> None:
-        self._agent = _digest(agent_token.get_secret_value())
-        self._admin = _digest(admin_token.get_secret_value())
+    def __init__(
+        self, agent_token: SecretStr, admin_token: SecretStr, provisioner_token: SecretStr
+    ) -> None:
+        self._digests = (
+            (Scope.AGENT, _digest(agent_token.get_secret_value())),
+            (Scope.ADMIN, _digest(admin_token.get_secret_value())),
+            (Scope.PROVISIONER, _digest(provisioner_token.get_secret_value())),
+        )
 
     def scope_for(self, token: str) -> Scope | None:
         presented = _digest(token)
-        is_agent = hmac.compare_digest(presented, self._agent)
-        is_admin = hmac.compare_digest(presented, self._admin)
-        if is_agent:
-            return Scope.AGENT
-        if is_admin:
-            return Scope.ADMIN
-        return None
+        # A list, not a generator with any(): short-circuiting would make the time
+        # depend on which token matched.
+        matches = [
+            scope for scope, digest in self._digests if hmac.compare_digest(presented, digest)
+        ]
+        return matches[0] if matches else None
 
 
 # auto_error=False so a missing header produces our own 401 in the standard format.
@@ -78,12 +87,13 @@ async def _token_scope(
     return scope
 
 
-def require_scope(required: Scope) -> Callable[[Scope], Awaitable[None]]:
-    """Router dependency: 401 without a known token, 403 with the other scope's token."""
+def require_scope(*allowed: Scope) -> Callable[[Scope], Awaitable[None]]:
+    """Router dependency: 401 without a known token, 403 with a token of another scope."""
+    names = " or ".join(allowed)
 
     async def dependency(scope: Annotated[Scope, Depends(_token_scope)]) -> None:
-        if scope != required:
-            raise ApiError(403, "forbidden", f"This route requires the {required} scope.")
+        if scope not in allowed:
+            raise ApiError(403, "forbidden", f"This route requires the {names} scope.")
 
     return dependency
 
@@ -92,3 +102,4 @@ def require_scope(required: Scope) -> Callable[[Scope], Awaitable[None]]:
 # using the same object in a router and in another dependency runs the check once.
 agent_scope = require_scope(Scope.AGENT)
 admin_scope = require_scope(Scope.ADMIN)
+sandbox_scope = require_scope(Scope.ADMIN, Scope.PROVISIONER)

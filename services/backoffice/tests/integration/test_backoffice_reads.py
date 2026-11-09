@@ -299,6 +299,7 @@ async def test_every_v1_route_enforces_its_scope(
     app = create_app(settings.model_copy(update={"admin_reset_enabled": True}))
     agent = {"Authorization": f"Bearer {settings.agent_token.get_secret_value()}"}
     admin = {"Authorization": f"Bearer {settings.admin_token.get_secret_value()}"}
+    provisioner = {"Authorization": f"Bearer {settings.provisioner_token.get_secret_value()}"}
     routes = _v1_paths(app)
     assert len(routes) >= 13
     async with client_for(app) as client:
@@ -308,6 +309,25 @@ async def test_every_v1_route_enforces_its_scope(
             assert response.status_code == 403, (method, path)
             missing = await client.request(method, path)
             assert missing.status_code == 401, (method, path)
+            # The provisioner may manage sandboxes only: not reset, not business routes.
+            sandbox_route = path.startswith(("/v1/admin/scenarios", "/v1/admin/sandboxes"))
+            by_provisioner = await client.request(method, path, headers=provisioner)
+            assert (by_provisioner.status_code == 403) is not sandbox_route, (method, path)
+
+
+async def test_provisioner_manages_sandboxes(
+    client: httpx.AsyncClient,
+    provisioner_headers: dict[str, str],
+    agent_headers: dict[str, str],
+) -> None:
+    scenarios = await client.get("/v1/admin/scenarios", headers=provisioner_headers)
+    assert scenarios.status_code == 200
+    assert "evening_disconnects" in {s["name"] for s in scenarios.json()}
+    account_id = await _provision(client, provisioner_headers, "evening_disconnects")
+    assert (await _get(client, f"/v1/accounts/{account_id}", agent_headers)).status_code == 200
+    deleted = await client.delete(f"/v1/admin/sandboxes/{account_id}", headers=provisioner_headers)
+    assert deleted.status_code == 204
+    assert (await _get(client, f"/v1/accounts/{account_id}", agent_headers)).status_code == 404
 
 
 async def test_delete_sandbox_removes_it(

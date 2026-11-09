@@ -169,9 +169,10 @@ async def test_invalid_rule_and_name_are_422(
 
 
 async def test_control_routes_need_the_admin_token(
-    faulty: httpx.AsyncClient, agent_headers: dict[str, str]
+    faulty: httpx.AsyncClient, agent_headers: dict[str, str], provisioner_headers: dict[str, str]
 ) -> None:
     assert (await faulty.get("/v1/admin/faults", headers=agent_headers)).status_code == 403
+    assert (await faulty.get("/v1/admin/faults", headers=provisioner_headers)).status_code == 403
     assert (await faulty.get("/v1/admin/faults")).status_code == 401
 
 

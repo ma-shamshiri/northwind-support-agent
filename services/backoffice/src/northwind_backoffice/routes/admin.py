@@ -1,31 +1,37 @@
-"""Admin routes (admin scope): scenario templates, sandbox provisioning and reset.
+"""Admin routes: scenario templates and sandboxes (admin or provisioner scope), and
+reset (admin scope only).
 
 Admin writes take no Idempotency-Key: a retried provisioning creates one spare,
 disposable sandbox, and deletion and reset are naturally idempotent.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, Response
 
 from northwind_backoffice import sandboxes
-from northwind_backoffice.auth import admin_scope
+from northwind_backoffice.auth import Scope, admin_scope, sandbox_scope
 from northwind_backoffice.db import DbSession
 from northwind_backoffice.errors import ApiError, ErrorResponse
 from northwind_backoffice.scenarios import DESCRIPTIONS
 from northwind_backoffice.schemas import ProvisionSandboxRequest, SandboxOut, ScenarioOut
 
 
-def admin_router() -> APIRouter:
+def admin_router(
+    scope: Callable[[Scope], Awaitable[None]] = admin_scope,
+) -> APIRouter:
     return APIRouter(
         prefix="/v1/admin",
         tags=["admin"],
-        dependencies=[Depends(admin_scope)],
+        dependencies=[Depends(scope)],
         responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
     )
 
 
-router = admin_router()
+# The provisioner token (held by the API) may manage sandboxes; reset and faults
+# (routes/faults.py) stay admin-only.
+router = admin_router(sandbox_scope)
 # Mounted only when BACKOFFICE_ADMIN_RESET_ENABLED is true (see main.py).
 reset_router = admin_router()
 

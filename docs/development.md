@@ -81,7 +81,7 @@ uv run alembic -c services/backoffice/pyproject.toml upgrade head  # backoffice 
 
 The backoffice migrations have their own Alembic configuration, `[tool.alembic]` in `services/backoffice/pyproject.toml`, selected with `-c`; every command in the migrations table below works for the backoffice with `-c services/backoffice/pyproject.toml` added (the connection comes from `BACKOFFICE_DATABASE_URL`). The test database (`BACKOFFICE_TEST_DATABASE_URL`) needs no command: the test setup creates it.
 
-Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens the `/v1/admin` routes. Neither token opens the other's routes (403); a missing or unknown token gets 401. The interactive API documentation is at `http://127.0.0.1:8001/docs`.
+Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens all `/v1/admin` routes; `BACKOFFICE_PROVISIONER_TOKEN` opens only the scenario and sandbox routes (the API uses it for demo sessions). A token used outside its scope gets 403; a missing or unknown token gets 401. The interactive API documentation is at `http://127.0.0.1:8001/docs`.
 
 ### Sandbox accounts
 

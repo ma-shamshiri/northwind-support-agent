@@ -32,14 +32,15 @@ Every error response has one shape, produced by the handlers in `northwind_api.e
 
 `northwind_backoffice.main.create_app` builds a separate FastAPI app (port 8001 locally) with its own settings (`BACKOFFICE_*`), error handlers and database engine. It reuses no code from the API: the error envelope and readiness runner are duplicated on purpose, so each service owns its contract (a shared package may come later if duplication grows).
 
-Callers are other services, so authentication uses two static bearer tokens with disjoint scopes (`northwind_backoffice.auth`):
+Callers are other services, so authentication uses three static bearer tokens with separate scopes (`northwind_backoffice.auth`):
 
-| Scope | Token | Routes |
-|---|---|---|
-| agent | `BACKOFFICE_AGENT_TOKEN` | `/v1/...` business routes used by the agent's tools |
-| admin | `BACKOFFICE_ADMIN_TOKEN` | `/v1/admin/...`: sandbox provisioning, reset, fault injection |
+| Scope | Token | Routes | Held by |
+|---|---|---|---|
+| agent | `BACKOFFICE_AGENT_TOKEN` | `/v1/...` business routes used by the agent's tools | API |
+| provisioner | `BACKOFFICE_PROVISIONER_TOKEN` | `/v1/admin/scenarios` and `/v1/admin/sandboxes` only | API (demo sessions) |
+| admin | `BACKOFFICE_ADMIN_TOKEN` | all of `/v1/admin/...`: sandboxes, reset, fault injection | the developer, never a service |
 
-A missing or unknown token returns 401; a valid token for the other scope returns 403. The presented token and both configured tokens are hashed with SHA-256 and compared with `hmac.compare_digest`, always against both, so response timing reveals neither the token nor which one matched. Tokens are `SecretStr` settings and never logged. `/healthz` and `/readyz` need no token; readiness checks Postgres.
+Least privilege: the API can create and delete sandboxes for demo sessions, but a leaked API token can neither wipe all data nor switch faults. A missing or unknown token returns 401; a valid token without the route's scope returns 403. The presented token and all three configured tokens are hashed with SHA-256 and compared with `hmac.compare_digest`, always against all three, so response timing reveals neither the token nor which one matched. The settings reject any two equal tokens. Tokens are `SecretStr` settings and never logged. `/healthz` and `/readyz` need no token; readiness checks Postgres.
 
 ### Backoffice routes
 
@@ -69,7 +70,7 @@ Writes (agent scope, each requires an `Idempotency-Key` header):
 
 Request bodies reject unknown fields; `amount_cents` must be a positive JSON integer (`10.5` and `"1000"` are rejected).
 
-Admin scope: `GET /v1/admin/scenarios`, `POST /v1/admin/sandboxes`, `DELETE /v1/admin/sandboxes/{account_id}`, and `POST /v1/admin/reset`, which is mounted only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`.
+Admin or provisioner scope: `GET /v1/admin/scenarios`, `POST /v1/admin/sandboxes`, `DELETE /v1/admin/sandboxes/{account_id}`. Admin scope only: `POST /v1/admin/reset`, which is mounted only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`, and the fault-injection routes.
 
 An unknown account returns 404 `account_not_found`. A device belonging to another account returns 404 like a missing one, because every query below an account filters by that account in SQL. Responses never expose the scenario name, so the agent sees a customer, not a test fixture. Route names are stable identifiers; fault-injection rules target them.
 

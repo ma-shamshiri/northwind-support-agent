@@ -40,7 +40,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings=settings,
             engine=engine,
             session_factory=create_session_factory(engine),
-            tokens=TokenVerifier(settings.agent_token, settings.admin_token),
+            tokens=TokenVerifier(
+                settings.agent_token, settings.admin_token, settings.provisioner_token
+            ),
             redis=redis,
             faults=FaultInjector(redis, settings.fault_max_hang_seconds) if redis else None,
         )

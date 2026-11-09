@@ -113,6 +113,7 @@ def make_settings(database_url: str, **overrides: object) -> Settings:
         "database_url": SecretStr(database_url),
         "agent_token": SecretStr(secrets.token_urlsafe(32)),
         "admin_token": SecretStr(secrets.token_urlsafe(32)),
+        "provisioner_token": SecretStr(secrets.token_urlsafe(32)),
     }
     values.update(overrides)
     return Settings.model_validate(values)
@@ -234,6 +235,11 @@ def agent_headers(settings: Settings) -> dict[str, str]:
 @pytest.fixture
 def admin_headers(settings: Settings) -> dict[str, str]:
     return {"Authorization": f"Bearer {settings.admin_token.get_secret_value()}"}
+
+
+@pytest.fixture
+def provisioner_headers(settings: Settings) -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.provisioner_token.get_secret_value()}"}
 
 
 @pytest.fixture
