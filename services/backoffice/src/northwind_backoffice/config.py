@@ -46,6 +46,12 @@ class Settings(DatabaseSettings):
     admin_token: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Hard business limits. They hold even if the agent is fooled or buggy, and sit
+    # well above the agent's own approval policy (credits over $10 need a human), so
+    # they only ever stop requests the agent should never have made.
+    max_single_credit_cents: int = Field(default=5000, gt=0)
+    max_credit_cents_per_30_days: int = Field(default=10000, gt=0)
+    plan_change_cooldown_days: int = Field(default=30, ge=0)
     # Appointment slots must start at least this far ahead to be listed or booked.
     min_booking_lead_minutes: int = Field(default=120, ge=0)
     # POST /v1/admin/reset deletes every sandbox. It is mounted only when this is

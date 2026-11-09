@@ -10,7 +10,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
-| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: read routes and sandbox scenarios; writes and fault injection to follow. |
+| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios; fault injection to follow. |
 | `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
@@ -56,9 +56,59 @@ Agent scope (all reads take the account ID in the path; in M5 the API will alway
 | `GET /v1/accounts/{id}/invoices` | `invoices.list` | Invoices with lines and computed totals |
 | `GET /v1/accounts/{id}/credits` | `credits.list` | Credits issued |
 
+Writes (agent scope, each requires an `Idempotency-Key` header):
+
+| Route | Name | Success |
+|---|---|---|
+| `POST /v1/accounts/{id}/appointments` `{slot_id, reason}` | `appointments.book` | 201 appointment |
+| `POST /v1/accounts/{id}/appointments/{appointment_id}/reschedule` `{slot_id}` | `appointments.reschedule` | 200 appointment |
+| `POST /v1/accounts/{id}/appointments/{appointment_id}/cancel` (no body) | `appointments.cancel` | 200 appointment |
+| `POST /v1/accounts/{id}/credits` `{amount_cents, invoice_id, reason_code, note}` | `credits.issue` | 201 credit |
+| `POST /v1/accounts/{id}/plan-changes` `{to_plan_id}` | `plans.change` | 201 plan change, effective immediately |
+
+Request bodies reject unknown fields; `amount_cents` must be a positive JSON integer (`10.5` and `"1000"` are rejected).
+
 Admin scope: `GET /v1/admin/scenarios`, `POST /v1/admin/sandboxes`, `DELETE /v1/admin/sandboxes/{account_id}`, and `POST /v1/admin/reset`, which is mounted only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`.
 
 An unknown account returns 404 `account_not_found`. A device belonging to another account returns 404 like a missing one, because every query below an account filters by that account in SQL. Responses never expose the scenario name, so the agent sees a customer, not a test fixture. Route names are stable identifiers; fault-injection rules (M3, later checkpoint) target them.
+
+### Idempotent writes
+
+The caller picks an `Idempotency-Key` per logical write (a UUID is recommended; 1-255 printable ASCII characters) and reuses it on every retry. Keys are scoped per account and endpoint and are kept at least 7 days, long enough for a human approval that waits hours. Missing key: 400 `idempotency_key_missing`; malformed: 400 `idempotency_key_invalid`.
+
+Each write is one transaction (`northwind_backoffice.idempotency.run_idempotent`):
+
+1. Lock the account row (`SELECT ... FOR NO KEY UPDATE`). Writes for one account run one at a time, so no two requests can both pass a limit such as the rolling credit total. This lock mode does not conflict with the `KEY SHARE` locks that foreign-key inserts take, so it cannot deadlock with them.
+2. Claim the key: `INSERT ... ON CONFLICT DO NOTHING` into `idempotency_keys` with a SHA-256 hash of the request (route name, path parameters and the validated body in canonical JSON, so key order, whitespace and omitted defaults do not matter).
+3. Claimed: check the business rules, apply the side effect, store the response status and body on the key row, commit. The claim, the side effect and the stored response commit together or not at all.
+4. Not claimed: the same hash returns the stored response, with the header `Idempotent-Replayed: true`; a different hash returns 409 `idempotency_key_reused`.
+
+Two identical requests racing: the second waits on the first's lock, then finds the committed key and returns the stored response. One side effect, the same response. The stored body is the same JSON value, though its key order may differ (it is kept as JSONB).
+
+Only successful responses are stored. A business-rule rejection or an unexpected error rolls back everything, including the claim: nothing happened, so the key stays free and a retry is evaluated again (for example after the rolling credit window has moved). Consequently a client must not retry a 4xx automatically: it would get the same rejection, or, if circumstances changed, a different outcome. Retrying is safe for timeouts and 5xx, which is exactly what keys are for.
+
+Tests force each race: transaction A pauses inside the real runner holding its locks, request B goes through the app and must be seen waiting on a lock (`pg_stat_activity`), then A commits. A mutation check confirmed the tests catch regressions (2026-11-09): committing the claim separately from the side effect failed 5 tests; removing both the slot lock and the seat index failed 2.
+
+### Business limits
+
+The backoffice enforces hard limits on every write, whatever the caller sends. They are set well above the agent's own approval policy (M5-M7), so they only stop requests the agent should never have made, for example after a prompt injection or a bug.
+
+| Rule | Error | Status |
+|---|---|---|
+| Single credit above `BACKOFFICE_MAX_SINGLE_CREDIT_CENTS` (default 5000) | `credit_exceeds_single_limit` | 422 |
+| Credits in the last 30 days plus this one above `BACKOFFICE_MAX_CREDIT_CENTS_PER_30_DAYS` (default 10000) | `credit_exceeds_rolling_limit` | 422 |
+| Credits on an invoice above its total | `credit_exceeds_invoice_total` | 422 |
+| Credit, booking, reschedule or plan change on a cancelled account | `account_cancelled` | 422 |
+| Slot starting less than `BACKOFFICE_MIN_BOOKING_LEAD_MINUTES` (default 120) from now, including the past | `slot_too_soon` | 422 |
+| Reschedule to the current slot | `slot_unchanged` | 422 |
+| Plan change to the current plan | `plan_unchanged` | 422 |
+| Second plan change within `BACKOFFICE_PLAN_CHANGE_COOLDOWN_DAYS` (default 30) | `plan_change_cooldown` | 422 |
+| Slot has no free seat | `slot_full` | 409 |
+| Account already has a booked appointment | `appointment_already_booked` | 409 |
+| Reschedule or cancel of an appointment that is not booked or has started | `appointment_not_modifiable` | 409 |
+| Unknown or other account's slot, appointment, invoice, plan | `slot_not_found`, `appointment_not_found`, `invoice_not_found`, `plan_not_found` | 404 |
+
+Booking also locks the slot row, so concurrent bookings of one slot take turns; the seat constraints remain the backstop.
 
 ### Sandbox scenarios
 

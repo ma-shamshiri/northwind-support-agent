@@ -1,5 +1,7 @@
-"""Business routes for the agent's tools (agent scope). Reads in this module; writes
-arrive with idempotency (writes.py).
+"""Business routes for the agent's tools (agent scope).
+
+Writes require an Idempotency-Key and run through idempotency.run_idempotent; the
+business rules they enforce live in writes.py.
 
 Every account route takes the account ID in the path. In M5 the API fills it from the
 authenticated session, never from model output (identity rule).
@@ -13,22 +15,36 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
-from northwind_backoffice import reads
+from northwind_backoffice import reads, writes
 from northwind_backoffice.auth import Scope, require_scope
 from northwind_backoffice.db import DbSession, db_now
 from northwind_backoffice.errors import ApiError, ErrorResponse
-from northwind_backoffice.models import Account
+from northwind_backoffice.idempotency import (
+    REPLAYED_HEADER,
+    Action,
+    request_hash,
+    require_idempotency_key,
+    run_idempotent,
+)
+from northwind_backoffice.models import Account, Appointment, AppointmentSlot
 from northwind_backoffice.schemas import (
     AccountOut,
     AppointmentOut,
+    BookAppointmentRequest,
+    ChangePlanRequest,
     ConnectionEventOut,
     CreditOut,
     DeviceOut,
     InvoiceLineOut,
     InvoiceOut,
+    IssueCreditRequest,
     OutageOut,
+    PlanChangeOut,
     PlanOut,
+    RescheduleAppointmentRequest,
     ServiceAreaOut,
     SlotOut,
 )
@@ -58,6 +74,48 @@ async def _account(db: DbSession, account_id: Annotated[uuid.UUID, Path()]) -> A
 
 CurrentAccount = Annotated[Account, Depends(_account)]
 State = Annotated[AppState, Depends(get_state)]
+IdempotencyKey = Annotated[str, Depends(require_idempotency_key)]
+
+_WRITE_RESPONSES: dict[int | str, dict[str, object]] = {
+    400: {"model": ErrorResponse, "description": "Idempotency-Key missing or invalid"},
+    409: {"model": ErrorResponse, "description": "Conflict, or key reused for another request"},
+    422: {"model": ErrorResponse, "description": "Validation error or business-rule rejection"},
+}
+
+
+def _appointment_out(appointment: Appointment, slot: AppointmentSlot) -> AppointmentOut:
+    return AppointmentOut(
+        id=appointment.id,
+        status=appointment.status,
+        reason=appointment.reason,
+        slot_id=slot.id,
+        starts_at=slot.starts_at,
+        ends_at=slot.ends_at,
+        created_at=appointment.created_at,
+        updated_at=appointment.updated_at,
+    )
+
+
+async def _write(
+    db: DbSession,
+    *,
+    endpoint: str,
+    account_id: uuid.UUID,
+    path_params: dict[str, str],
+    body: BaseModel | None,
+    key: str,
+    action: Action,
+) -> JSONResponse:
+    result = await run_idempotent(
+        db,
+        account_id=account_id,
+        endpoint=endpoint,
+        key=key,
+        fingerprint=request_hash(endpoint, path_params, body),
+        action=action,
+    )
+    headers = {REPLAYED_HEADER: "true"} if result.replayed else None
+    return JSONResponse(result.body, status_code=result.status_code, headers=headers)
 
 
 @router.get("/plans", name="plans.list", tags=["plans"])
@@ -154,18 +212,100 @@ async def list_appointment_slots(
 @router.get("/accounts/{account_id}/appointments", name="appointments.list", tags=["appointments"])
 async def list_appointments(db: DbSession, account: CurrentAccount) -> list[AppointmentOut]:
     return [
-        AppointmentOut(
-            id=appointment.id,
-            status=appointment.status,
-            reason=appointment.reason,
-            slot_id=slot.id,
-            starts_at=slot.starts_at,
-            ends_at=slot.ends_at,
-            created_at=appointment.created_at,
-            updated_at=appointment.updated_at,
-        )
+        _appointment_out(appointment, slot)
         for appointment, slot in await reads.list_appointments(db, account.id)
     ]
+
+
+@router.post(
+    "/accounts/{account_id}/appointments",
+    name="appointments.book",
+    tags=["appointments"],
+    status_code=201,
+    response_model=AppointmentOut,
+    responses=_WRITE_RESPONSES,
+)
+async def book_appointment(
+    db: DbSession,
+    state: State,
+    account_id: uuid.UUID,
+    body: BookAppointmentRequest,
+    key: IdempotencyKey,
+) -> JSONResponse:
+    async def action(account: Account) -> tuple[int, BaseModel]:
+        booked = await writes.book_appointment(
+            db, account, state.settings, await db_now(db), body.slot_id, body.reason
+        )
+        return 201, _appointment_out(*booked)
+
+    return await _write(
+        db,
+        endpoint="appointments.book",
+        account_id=account_id,
+        path_params={"account_id": str(account_id)},
+        body=body,
+        key=key,
+        action=action,
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/appointments/{appointment_id}/reschedule",
+    name="appointments.reschedule",
+    tags=["appointments"],
+    response_model=AppointmentOut,
+    responses=_WRITE_RESPONSES,
+)
+async def reschedule_appointment(
+    db: DbSession,
+    state: State,
+    account_id: uuid.UUID,
+    appointment_id: uuid.UUID,
+    body: RescheduleAppointmentRequest,
+    key: IdempotencyKey,
+) -> JSONResponse:
+    async def action(account: Account) -> tuple[int, BaseModel]:
+        moved = await writes.reschedule_appointment(
+            db, account, state.settings, await db_now(db), appointment_id, body.slot_id
+        )
+        return 200, _appointment_out(*moved)
+
+    return await _write(
+        db,
+        endpoint="appointments.reschedule",
+        account_id=account_id,
+        path_params={"account_id": str(account_id), "appointment_id": str(appointment_id)},
+        body=body,
+        key=key,
+        action=action,
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/appointments/{appointment_id}/cancel",
+    name="appointments.cancel",
+    tags=["appointments"],
+    response_model=AppointmentOut,
+    responses=_WRITE_RESPONSES,
+)
+async def cancel_appointment(
+    db: DbSession, account_id: uuid.UUID, appointment_id: uuid.UUID, key: IdempotencyKey
+) -> JSONResponse:
+    """A POST, not a DELETE, so it carries an Idempotency-Key and returns the record."""
+
+    async def action(account: Account) -> tuple[int, BaseModel]:
+        cancelled = await writes.cancel_appointment(db, account, await db_now(db), appointment_id)
+        return 200, _appointment_out(*cancelled)
+
+    return await _write(
+        db,
+        endpoint="appointments.cancel",
+        account_id=account_id,
+        path_params={"account_id": str(account_id), "appointment_id": str(appointment_id)},
+        body=None,
+        key=key,
+        action=action,
+    )
 
 
 @router.get("/accounts/{account_id}/invoices", name="invoices.list", tags=["billing"])
@@ -188,3 +328,74 @@ async def list_invoices(db: DbSession, account: CurrentAccount) -> list[InvoiceO
 @router.get("/accounts/{account_id}/credits", name="credits.list", tags=["billing"])
 async def list_credits(db: DbSession, account: CurrentAccount) -> list[CreditOut]:
     return [CreditOut.model_validate(c) for c in await reads.list_credits(db, account.id)]
+
+
+@router.post(
+    "/accounts/{account_id}/credits",
+    name="credits.issue",
+    tags=["billing"],
+    status_code=201,
+    response_model=CreditOut,
+    responses=_WRITE_RESPONSES,
+)
+async def issue_credit(
+    db: DbSession,
+    state: State,
+    account_id: uuid.UUID,
+    body: IssueCreditRequest,
+    key: IdempotencyKey,
+) -> JSONResponse:
+    async def action(account: Account) -> tuple[int, BaseModel]:
+        credit = await writes.issue_credit(
+            db,
+            account,
+            state.settings,
+            await db_now(db),
+            amount_cents=body.amount_cents,
+            invoice_id=body.invoice_id,
+            reason_code=body.reason_code,
+            note=body.note,
+        )
+        return 201, CreditOut.model_validate(credit)
+
+    return await _write(
+        db,
+        endpoint="credits.issue",
+        account_id=account_id,
+        path_params={"account_id": str(account_id)},
+        body=body,
+        key=key,
+        action=action,
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/plan-changes",
+    name="plans.change",
+    tags=["plans"],
+    status_code=201,
+    response_model=PlanChangeOut,
+    responses=_WRITE_RESPONSES,
+)
+async def change_plan(
+    db: DbSession,
+    state: State,
+    account_id: uuid.UUID,
+    body: ChangePlanRequest,
+    key: IdempotencyKey,
+) -> JSONResponse:
+    async def action(account: Account) -> tuple[int, BaseModel]:
+        change = await writes.change_plan(
+            db, account, state.settings, await db_now(db), body.to_plan_id
+        )
+        return 201, PlanChangeOut.model_validate(change)
+
+    return await _write(
+        db,
+        endpoint="plans.change",
+        account_id=account_id,
+        path_params={"account_id": str(account_id)},
+        body=body,
+        key=key,
+        action=action,
+    )

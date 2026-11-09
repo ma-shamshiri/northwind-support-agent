@@ -7,7 +7,7 @@ should see a customer, not a test fixture.
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from northwind_backoffice.models import (
     AccountStatus,
@@ -110,6 +110,39 @@ class CreditOut(_FromOrm):
     reason_code: CreditReason
     note: str
     created_at: datetime
+
+
+class PlanChangeOut(_FromOrm):
+    id: uuid.UUID
+    from_plan_id: str
+    to_plan_id: str
+    effective_on: date
+
+
+class _Request(BaseModel):
+    # Unknown fields are rejected, so a typo cannot silently fall back to a default.
+    model_config = ConfigDict(extra="forbid")
+
+
+class BookAppointmentRequest(_Request):
+    slot_id: uuid.UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class RescheduleAppointmentRequest(_Request):
+    slot_id: uuid.UUID
+
+
+class IssueCreditRequest(_Request):
+    # Strict: money must be an integer number of cents, never 10.5 or "1000".
+    amount_cents: int = Field(gt=0, strict=True)
+    invoice_id: uuid.UUID
+    reason_code: CreditReason
+    note: str = Field(default="", max_length=500)
+
+
+class ChangePlanRequest(_Request):
+    to_plan_id: str = Field(min_length=1, max_length=64)
 
 
 class ScenarioOut(BaseModel):
