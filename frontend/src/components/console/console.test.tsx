@@ -1,0 +1,228 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { loadOperator, type OperatorRequestDetail, saveOperator } from "@/lib/operator";
+
+import { LoginForm } from "./LoginForm";
+import { Queue } from "./Queue";
+import { RequestDetail } from "./RequestDetail";
+
+const replace = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace }),
+}));
+
+const queued = {
+  id: "ar-1",
+  thread_id: "th-1",
+  action: "issue_credit",
+  summary: "A $25.00 service credit on your invoice for October 1 to October 31, 2026",
+  status: "pending_approval" as const,
+  credit_cents: 2500,
+  rule: "credit_above_threshold",
+  created_at: "2026-11-09T16:00:00Z",
+  updated_at: "2026-11-09T16:01:00Z",
+  expires_at: "2026-11-10T16:01:00Z",
+  age_seconds: 300,
+  expires_in_seconds: 86_100,
+};
+
+const detail: OperatorRequestDetail = {
+  ...queued,
+  arguments: { invoice_id: "inv-1", amount_cents: 2500, reason_code: "service_issue", note: "" },
+  policy: { needs_approval: true, rule: "credit_above_threshold" },
+  decision_note: null,
+  decided_by: null,
+  result: null,
+  messages: [
+    {
+      id: "m-1",
+      thread_id: "th-1",
+      role: "user",
+      content: "I want $25 back",
+      client_message_id: "c",
+      created_at: "2026-11-09T16:00:00Z",
+      kind: null,
+      citations: null,
+    },
+  ],
+  trace: [
+    { kind: "customer", name: null, arguments: null, status: null, text: "I want $25 back" },
+    {
+      kind: "tool_call",
+      name: "issue_credit",
+      arguments: { amount_cents: 2500 },
+      status: null,
+      text: null,
+    },
+    {
+      kind: "tool_result",
+      name: "issue_credit",
+      arguments: null,
+      status: "awaiting_confirmation",
+      text: '{"request_id": "ar-1"}',
+    },
+  ],
+  audit: [
+    {
+      id: 1,
+      event: "proposed",
+      actor_type: "agent",
+      actor: null,
+      details: {},
+      created_at: "2026-11-09T16:00:00Z",
+    },
+    {
+      id: 2,
+      event: "confirmed",
+      actor_type: "customer",
+      actor: null,
+      details: { by: "button" },
+      created_at: "2026-11-09T16:01:00Z",
+    },
+  ],
+};
+
+beforeEach(() => {
+  sessionStorage.clear();
+  replace.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function signedIn() {
+  saveOperator({
+    token: "op-token",
+    email: "op@example.com",
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+}
+
+describe("Queue", () => {
+  it("lists the waiting requests with their reason, age and expiry", async () => {
+    signedIn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ items: [queued] })),
+    );
+    render(<Queue />);
+    expect(await screen.findByText(queued.summary)).toBeTruthy();
+    expect(screen.getByText("Credit above $10.00")).toBeTruthy();
+    expect(screen.getByText("Waiting 5 min")).toBeTruthy();
+    expect(screen.getByText("Expires in 23 h 55 min")).toBeTruthy();
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/console/requests/ar-1");
+  });
+
+  it("sends someone without an operator session to the login page", async () => {
+    render(<Queue />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/console/login"));
+  });
+
+  it("sends a customer token back to the login page", async () => {
+    signedIn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ error: { code: "forbidden", message: "No." } }, { status: 403 }),
+      ),
+    );
+    render(<Queue />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/console/login"));
+    expect(loadOperator()).toBeNull();
+  });
+});
+
+describe("RequestDetail", () => {
+  it("shows the action, the reason, the trace and the audit, and approves with a note", async () => {
+    signedIn();
+    const calls: { url: string; init?: RequestInit | undefined }[] = [];
+    let decided = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        if (url.endsWith("/decision")) {
+          decided = true;
+          return Response.json({ ...queued, status: "approved" });
+        }
+        return Response.json(decided ? { ...detail, status: "approved" } : detail);
+      }),
+    );
+    render(<RequestDetail id="ar-1" />);
+    expect(await screen.findByRole("heading", { name: queued.summary })).toBeTruthy();
+    expect(screen.getByText("Credit above $10.00")).toBeTruthy();
+    expect(screen.getByText(/"reason_code": "service_issue"/)).toBeTruthy();
+    expect(screen.getByText(/Tool call:/).textContent).toContain("issue_credit");
+    expect(screen.getByText(/awaiting_confirmation/)).toBeTruthy();
+    expect(screen.getByText("Confirmed by the customer (customer)")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Note for the customer (optional)"), {
+      target: { value: "Drops confirmed in the history." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByRole("status")).toBeTruthy();
+    const post = calls.find((c) => c.url.endsWith("/decision"));
+    expect(JSON.parse(String(post?.init?.body))).toEqual({
+      decision: "approve",
+      note: "Drops confirmed in the history.",
+    });
+    // Decided: no more buttons.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).toBeNull());
+  });
+
+  it("offers no decision for a request that is not waiting", async () => {
+    signedIn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ ...detail, status: "executed" })),
+    );
+    render(<RequestDetail id="ar-1" />);
+    expect(await screen.findByText("Done")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+});
+
+describe("LoginForm", () => {
+  it("shows the API's message for wrong credentials", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { error: { code: "invalid_credentials", message: "Email or password is incorrect." } },
+          { status: 401 },
+        ),
+      ),
+    );
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "op@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Email or password is incorrect.",
+    );
+    expect(loadOperator()).toBeNull();
+  });
+
+  it("keeps the session in sessionStorage and opens the queue", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          token: "op-token",
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          user: { email: "op@example.com" },
+        }),
+      ),
+    );
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "op@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/console"));
+    expect(loadOperator()?.email).toBe("op@example.com");
+    expect(localStorage.length).toBe(0);
+  });
+});
