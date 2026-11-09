@@ -9,7 +9,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | Skeleton | Agent graph (M5). Holds the approval policy constant now. |
+| `packages/agent_core` | In progress (M5) | Typed backoffice client (`agent_core.backoffice`) and the approval policy constant; agent graph, tools and policy gate follow in M5. |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
@@ -138,6 +138,16 @@ A rule is `{target, mode, latency_ms?, status_code?, count | rate, seed?}`. `tar
 ### Contract snapshot
 
 The OpenAPI document is committed as `services/backoffice/openapi.json`, built with every optional route mounted. A test fails if the live schema differs, so every contract change is deliberate and visible in review; regenerate with `uv run northwind-backoffice export-openapi`.
+
+The agent's client (`agent_core.backoffice.BackofficeClient`) is checked against the same file by an offline test: every route it declares must exist with its method, success status and query parameters; every response field it reads must exist with the same type (and be required whenever the client requires it); every request field it sends must exist, and it must send every required one; enum values must match exactly. The test also covers every agent-scope route, and tampered copies of the snapshot (a renamed field, a changed type, a moved route, a new enum value and others) prove it detects drift. The client maps errors into three kinds:
+
+| Error | When | What the agent can say |
+|---|---|---|
+| `BackofficeRejectedError` | A business rule refused the request (4xx with a business code, such as `credit_exceeds_single_limit` or `slot_full`) | Why it was refused; nothing changed |
+| `BackofficeUnavailableError` | Timeout, connection failure or 5xx | The system is unavailable; a write's outcome is unknown and is safe to retry with the same key |
+| `BackofficeMisconfiguredError` | Our bug: 401/403, `account_not_found`, idempotency-key errors, `validation_error`, or a response that does not parse | Nothing specific: it is logged and treated as an internal failure |
+
+The client never retries (ADR 0002: a 4xx must not be retried; the M10 policy decides about timeouts and 5xx) and reports whether a write was a replay (`Idempotent-Replayed`).
 
 ### Sandbox scenarios
 
