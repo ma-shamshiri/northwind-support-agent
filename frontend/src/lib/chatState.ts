@@ -9,7 +9,7 @@
  * over and starts again, so the draft is cleared.
  */
 
-import type { Citation, Message, TurnEvent } from "./api";
+import type { ActionRequest, Citation, Message, TurnEvent } from "./api";
 
 export interface Draft {
   turnId: string | null;
@@ -28,6 +28,8 @@ export interface ChatState {
   draft: Draft | null;
   connection: Connection;
   error: string | null;
+  /** The thread's action requests by ID: what the assistant offered and their status. */
+  requests: Record<string, ActionRequest>;
 }
 
 export type ChatAction =
@@ -36,7 +38,9 @@ export type ChatAction =
   | { type: "event"; event: TurnEvent }
   | { type: "connection"; connection: Connection }
   | { type: "failed"; message: string }
-  | { type: "dismiss" };
+  | { type: "dismiss" }
+  | { type: "requests"; requests: ActionRequest[] }
+  | { type: "request"; request: ActionRequest };
 
 export const initialState: ChatState = {
   messages: [],
@@ -44,10 +48,30 @@ export const initialState: ChatState = {
   draft: null,
   connection: "idle",
   error: null,
+  requests: {},
 };
 
 function emptyDraft(turnId: string | null, attempt: number): Draft {
   return { turnId, attempt, text: "", activity: null, citations: [] };
+}
+
+function stored(messages: Message[], local: Message): boolean {
+  return messages.some((m) => m.client_message_id === local.client_message_id);
+}
+
+/**
+ * The transcript after a reload: every message known so far plus the loaded ones,
+ * in order. A response that left before the latest turn ended must not hide its
+ * reply; a local copy goes once the stored message is there.
+ */
+function merged(current: Message[], loaded: Message[]): Message[] {
+  const ids = new Set(loaded.map((m) => m.id));
+  const kept = current.filter(
+    (m) => !ids.has(m.id) && !(m.id.startsWith("local-") && stored(loaded, m)),
+  );
+  return [...loaded, ...kept].sort(
+    (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+  );
 }
 
 function withMessages(existing: Message[], added: Message[]): Message[] {
@@ -113,8 +137,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "loaded":
       // The outgoing message may already be among them (a reload mid-turn);
-      // `visibleOutgoing` then hides the local copy.
-      return { ...state, messages: action.messages };
+      // `visibleOutgoing` then hides the local copy. Also used to refresh after a
+      // thread announcement; a local copy of a sent message is kept until replaced.
+      return { ...state, messages: merged(state.messages, action.messages) };
     case "send":
       return {
         ...state,
@@ -131,6 +156,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return { ...state, draft: null, connection: "idle", error: action.message };
     case "dismiss":
       return { ...state, error: null };
+    case "requests":
+      return {
+        ...state,
+        requests: Object.fromEntries(action.requests.map((r) => [r.id, r])),
+      };
+    case "request":
+      return { ...state, requests: { ...state.requests, [action.request.id]: action.request } };
   }
 }
 
@@ -148,4 +180,11 @@ export function visibleOutgoing(state: ChatState): ChatState["outgoing"] {
   return state.messages.some((m) => m.client_message_id === outgoing.clientMessageId)
     ? null
     : outgoing;
+}
+
+/** The proposal the customer can still answer: the latest one waiting for them. */
+export function answerable(state: ChatState): string | null {
+  const waiting = Object.values(state.requests).filter((r) => r.status === "proposed");
+  waiting.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return waiting.at(-1)?.id ?? null;
 }

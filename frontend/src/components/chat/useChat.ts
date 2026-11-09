@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
-import { ApiError, listMessages } from "@/lib/api";
+import { answerActionRequest, ApiError, listActionRequests, listMessages } from "@/lib/api";
 import { chatReducer, initialState } from "@/lib/chatState";
 import { loadPending, savePending, type PendingMessage, type StoredSession } from "@/lib/session";
+import { watchThread } from "@/lib/threadEvents";
 import { runTurn } from "@/lib/turnStream";
 
 function messageFor(error: unknown): string {
@@ -24,10 +25,30 @@ function messageFor(error: unknown): string {
  * The chat for one session: loads the transcript, sends messages and follows their
  * turns. A message is kept in sessionStorage until its turn completes; after a reload
  * it is sent again with the same ID, which attaches to the same turn.
+ *
+ * It also keeps the thread's event stream open (threadEvents.ts) and reloads the
+ * transcript and the action requests when something happens in the background: a
+ * confirmed request ran, an operator decided, a request expired.
  */
 export function useChat(session: StoredSession, onExpired: () => void) {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const running = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [messages, requests] = await Promise.all([
+        listMessages(session.token, session.threadId),
+        listActionRequests(session.token, session.threadId),
+      ]);
+      dispatch({ type: "loaded", messages });
+      dispatch({ type: "requests", requests });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onExpired();
+      }
+      // Otherwise the next announcement or reconnect refreshes again.
+    }
+  }, [session.token, session.threadId, onExpired]);
 
   const follow = useCallback(
     async (pending: PendingMessage) => {
@@ -51,6 +72,8 @@ export function useChat(session: StoredSession, onExpired: () => void) {
         );
         if (last.type === "turn.completed") {
           savePending(null);
+          // The reply may have proposed or settled a request.
+          void refresh();
         }
       } catch (error) {
         if (controller.signal.aborted) {
@@ -67,7 +90,7 @@ export function useChat(session: StoredSession, onExpired: () => void) {
         dispatch({ type: "failed", message: messageFor(error) });
       }
     },
-    [session.token, onExpired],
+    [session.token, onExpired, refresh],
   );
 
   // Once per session: the transcript, then a message still waiting for its reply.
@@ -77,9 +100,13 @@ export function useChat(session: StoredSession, onExpired: () => void) {
       return;
     }
     started.current = true;
-    listMessages(session.token, session.threadId)
-      .then((messages) => {
+    Promise.all([
+      listMessages(session.token, session.threadId),
+      listActionRequests(session.token, session.threadId),
+    ])
+      .then(([messages, requests]) => {
         dispatch({ type: "loaded", messages });
+        dispatch({ type: "requests", requests });
         const pending = loadPending(session.threadId);
         if (pending) {
           void follow(pending);
@@ -95,6 +122,43 @@ export function useChat(session: StoredSession, onExpired: () => void) {
   }, [session, follow, onExpired]);
 
   useEffect(() => () => running.current?.abort(), []);
+
+  // Live updates while the conversation is open.
+  useEffect(() => {
+    const controller = new AbortController();
+    watchThread(session.token, session.threadId, () => void refresh(), {
+      signal: controller.signal,
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) {
+        onExpired();
+      }
+    });
+    return () => controller.abort();
+  }, [session.token, session.threadId, refresh, onExpired]);
+
+  /** The Confirm or Decline button of a proposal. */
+  const answer = useCallback(
+    async (requestId: string, choice: "confirm" | "decline") => {
+      try {
+        const request = await answerActionRequest(
+          session.token,
+          session.threadId,
+          requestId,
+          choice,
+        );
+        dispatch({ type: "request", request });
+        await refresh();
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          onExpired();
+          return;
+        }
+        dispatch({ type: "failed", message: messageFor(error) });
+        await refresh();
+      }
+    },
+    [session.token, session.threadId, refresh, onExpired],
+  );
 
   const send = useCallback(
     (content: string) => {
@@ -120,5 +184,12 @@ export function useChat(session: StoredSession, onExpired: () => void) {
   }, [session.threadId, follow]);
 
   const canRetry = state.error !== null && loadPending(session.threadId) !== null;
-  return { state, send, retry, canRetry, dismiss: () => dispatch({ type: "dismiss" }) };
+  return {
+    state,
+    send,
+    retry,
+    canRetry,
+    answer,
+    dismiss: () => dispatch({ type: "dismiss" }),
+  };
 }

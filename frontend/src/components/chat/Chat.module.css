@@ -4,10 +4,13 @@
   min-height: 100dvh;
 }
 
-.header {
+.top {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+
+.header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -336,4 +339,121 @@
   .composer {
     padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
   }
+}
+
+/* Action requests: what the assistant offered to do, and where it stands. */
+.card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-left-width: 4px;
+  border-radius: var(--radius-small);
+}
+
+.cardWaiting {
+  border-left-color: var(--review-line);
+}
+
+.cardDone {
+  border-left-color: var(--brand);
+}
+
+.cardEnded {
+  border-left-color: var(--ink-faint);
+}
+
+.cardSummary {
+  font-weight: 600;
+}
+
+.cardStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.cardDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.cardWaiting .cardDot {
+  color: var(--review-line);
+}
+
+.cardDone .cardDot {
+  color: var(--brand);
+}
+
+.cardNote {
+  font-size: 0.875rem;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.confirm,
+.decline {
+  min-height: 40px;
+  padding: 8px 18px;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+.confirm {
+  color: var(--on-brand);
+  background: var(--brand);
+  border: 1px solid var(--brand);
+}
+
+.confirm:hover:not(:disabled) {
+  background: var(--brand-strong);
+}
+
+.decline {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+}
+
+.confirm:disabled,
+.decline:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.source summary {
+  display: grid;
+  cursor: pointer;
+  list-style: none;
+}
+
+.source summary::-webkit-details-marker {
+  display: none;
+}
+
+.source summary .sourceSection::after {
+  content: " · show excerpt";
+  color: var(--brand);
+}
+
+.source[open] summary .sourceSection::after {
+  content: " · hide excerpt";
+}
+
+.excerpt {
+  margin: 8px 0 0;
+  padding: 0 0 0 10px;
+  white-space: pre-line;
+  color: var(--ink-soft);
+  border-left: 3px solid var(--line-strong);
 }

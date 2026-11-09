@@ -25,7 +25,7 @@ describe("AssistantMessage", () => {
         <AssistantMessage content="I've passed it on." kind="approval_pending" citations={[]} />
       </ul>,
     );
-    expect(screen.getByText("A colleague needs to review this")).toBeTruthy();
+    expect(screen.getByText("Waiting for a colleague's review")).toBeTruthy();
   });
 
   it("shows sources folded, with title and section", () => {
@@ -39,7 +39,7 @@ describe("AssistantMessage", () => {
     expect(details?.open).toBe(false);
     expect(screen.getByText("Disconnects at the same time every evening")).toBeTruthy();
     expect(screen.getByText("Check the connection history")).toBeTruthy();
-    expect(screen.queryByText("A colleague needs to review this")).toBeNull();
+    expect(screen.queryByText("Waiting for a colleague's review")).toBeNull();
   });
 
   it("keeps paragraphs and line breaks from plain text", () => {

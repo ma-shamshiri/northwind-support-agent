@@ -54,6 +54,13 @@ describe("Chat after a reload mid-turn", () => {
         if (url.endsWith("/v1/config")) {
           return Response.json({ scripted_demo: false });
         }
+        if (url.endsWith("/action-requests")) {
+          return Response.json({ items: [] });
+        }
+        if (url.endsWith(`/threads/${THREAD}/events`)) {
+          // The thread's announcements: none in this test.
+          return Response.json({ error: { code: "not_found", message: "x" } }, { status: 404 });
+        }
         if (url.includes("/messages?")) {
           // The server had stored the message before the reload.
           return Response.json({

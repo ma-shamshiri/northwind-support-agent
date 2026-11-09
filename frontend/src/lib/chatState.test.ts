@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Message, TurnEvent } from "./api";
-import { chatReducer, initialState, visibleOutgoing, type ChatState } from "./chatState";
+import type { ActionRequest, Message, TurnEvent } from "./api";
+import { answerable, chatReducer, initialState, visibleOutgoing, type ChatState } from "./chatState";
 
 const base = { turn_id: "tu", attempt: 1 };
 
@@ -96,5 +96,45 @@ describe("chatReducer", () => {
   it("ends the turn with an error message", () => {
     const state = apply(sending, { type: "error", ...base, code: "x", message: "Reload, please." });
     expect(state).toMatchObject({ draft: null, connection: "idle", error: "Reload, please." });
+  });
+});
+
+function proposal(id: string, createdAt: string, status: ActionRequest["status"]): ActionRequest {
+  return {
+    id,
+    thread_id: "th",
+    action: "issue_credit",
+    summary: "A credit",
+    status,
+    expires_at: "2026-11-09T11:00:00Z",
+    created_at: createdAt,
+    updated_at: createdAt,
+    decision_note: null,
+  };
+}
+
+describe("action requests", () => {
+  it("only the newest proposal still waiting can be answered", () => {
+    let state = chatReducer(initialState, {
+      type: "requests",
+      requests: [
+        proposal("old", "2026-11-09T10:00:00Z", "cancelled"),
+        proposal("new", "2026-11-09T10:05:00Z", "proposed"),
+      ],
+    });
+    expect(answerable(state)).toBe("new");
+    state = chatReducer(state, {
+      type: "request",
+      request: proposal("new", "2026-11-09T10:05:00Z", "pending_approval"),
+    });
+    expect(answerable(state)).toBeNull();
+  });
+
+  it("a reload that left before the turn ended keeps the turn's reply", () => {
+    const shown = chatReducer(initialState, { type: "loaded", messages: [reply("First")] });
+    const later = { ...reply("Second"), created_at: "2026-11-09T10:00:05Z" };
+    const withReply = { ...shown, messages: [...shown.messages, later] };
+    const stale = chatReducer(withReply, { type: "loaded", messages: [reply("First")] });
+    expect(stale.messages.map((m) => m.content)).toEqual(["First", "Second"]);
   });
 });

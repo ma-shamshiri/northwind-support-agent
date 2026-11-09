@@ -16,6 +16,8 @@ export interface Citation {
   section_slug: string;
   title: string;
   section: string;
+  /** The cited text; empty for replies stored before milestone B. */
+  excerpt?: string;
 }
 
 export type ReplyKind =
@@ -25,7 +27,8 @@ export type ReplyKind =
   | "action_result"
   | "approval_pending"
   | "handoff"
-  | "apology";
+  | "apology"
+  | "confirmation_request";
 
 export interface Message {
   id: string;
@@ -36,6 +39,32 @@ export interface Message {
   created_at: string;
   kind: ReplyKind | null;
   citations: Citation[] | null;
+  /** The action request this message proposes or reports on. */
+  action_request_id?: string | null;
+}
+
+export type ActionStatus =
+  | "proposed"
+  | "confirmed"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "expired"
+  | "executed"
+  | "failed";
+
+/** Something the assistant offered to do, and where it stands (ActionRequestOut). */
+export interface ActionRequest {
+  id: string;
+  thread_id: string;
+  action: string;
+  summary: string;
+  status: ActionStatus;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  decision_note: string | null;
 }
 
 export interface ClientConfig {
@@ -198,6 +227,48 @@ export function openTurnStream(
   }
   return fetch(`${API_URL}/v1/threads/${request.threadId}/turns/${request.turnId}/events`, {
     headers: headers(token, extra),
+    signal,
+    cache: "no-store",
+  });
+}
+
+export async function listActionRequests(
+  token: string,
+  threadId: string,
+): Promise<ActionRequest[]> {
+  const body = await json<{ items: ActionRequest[] }>(
+    await fetch(`${API_URL}/v1/threads/${threadId}/action-requests`, { headers: headers(token) }),
+  );
+  return body.items;
+}
+
+/** The Confirm or Decline button: answers a proposal with a structured request. */
+export async function answerActionRequest(
+  token: string,
+  threadId: string,
+  requestId: string,
+  answer: "confirm" | "decline",
+): Promise<ActionRequest> {
+  return json(
+    await fetch(`${API_URL}/v1/threads/${threadId}/action-requests/${requestId}/${answer}`, {
+      method: "POST",
+      headers: headers(token),
+    }),
+  );
+}
+
+/** The thread's announcements: background turns and messages added by decisions. */
+export function openThreadEvents(
+  token: string,
+  threadId: string,
+  lastEventId: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(`${API_URL}/v1/threads/${threadId}/events`, {
+    headers: headers(token, {
+      Accept: "text/event-stream",
+      ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
+    }),
     signal,
     cache: "no-store",
   });

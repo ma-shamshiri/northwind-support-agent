@@ -14,12 +14,12 @@ import {
 
 import { Brand } from "@/components/Brand";
 import { DemoBanner } from "@/components/DemoBanner";
-import { endSession } from "@/lib/api";
-import { busy, type Draft, visibleOutgoing } from "@/lib/chatState";
+import { endSession, type Message } from "@/lib/api";
+import { answerable, busy, type Draft, visibleOutgoing } from "@/lib/chatState";
 import { clearAll, parseSession, sessionSnapshot, type StoredSession } from "@/lib/session";
 
 import styles from "./Chat.module.css";
-import { AssistantMessage, CustomerMessage, Sources } from "./MessageView";
+import { ActionCard, AssistantMessage, CustomerMessage, Sources } from "./MessageView";
 import { useChat } from "./useChat";
 
 const MAX_LENGTH = 8000;
@@ -58,9 +58,36 @@ function Conversation({ session }: { session: StoredSession }) {
     clearAll();
     router.replace("/?expired=1");
   }, [router]);
-  const { state, send, retry, canRetry, dismiss } = useChat(session, expired);
+  const { state, send, retry, canRetry, answer, dismiss } = useChat(session, expired);
   const outgoing = visibleOutgoing(state);
   const answering = busy(state);
+  const open = answerable(state);
+  // Each request's card sits on the newest message about it.
+  const cardOn = useMemo(() => {
+    const last = new Map<string, string>();
+    for (const message of state.messages) {
+      if (message.action_request_id) {
+        last.set(message.action_request_id, message.id);
+      }
+    }
+    return last;
+  }, [state.messages]);
+
+  function cardFor(message: Message) {
+    const id = message.action_request_id;
+    const request = id ? state.requests[id] : undefined;
+    if (!id || !request || cardOn.get(id) !== message.id) {
+      return null;
+    }
+    return (
+      <ActionCard
+        request={request}
+        answerable={open === id}
+        disabled={answering}
+        onAnswer={(choice) => answer(id, choice)}
+      />
+    );
+  }
   const end = useRef<HTMLDivElement>(null);
 
   // Keep the newest text in view while the reply streams in.
@@ -76,13 +103,17 @@ function Conversation({ session }: { session: StoredSession }) {
 
   return (
     <div className={styles.page}>
-      <DemoBanner />
-      <header className={styles.header}>
-        <Brand subtitle="Support" />
-        <button className={styles.leave} type="button" onClick={() => void leave()}>
-          End chat
-        </button>
-      </header>
+      {/* The banner sticks with the header: the mode must stay visible while the
+          conversation scrolls (milestone A finding 4). */}
+      <div className={styles.top}>
+        <DemoBanner />
+        <header className={styles.header}>
+          <Brand subtitle="Support" />
+          <button className={styles.leave} type="button" onClick={() => void leave()}>
+            End chat
+          </button>
+        </header>
+      </div>
 
       <main className={styles.main}>
         <ol className={styles.transcript} role="log" aria-live="polite" aria-label="Conversation">
@@ -100,6 +131,7 @@ function Conversation({ session }: { session: StoredSession }) {
                 content={message.content}
                 kind={message.kind}
                 citations={message.citations ?? []}
+                action={cardFor(message)}
               />
             ),
           )}
