@@ -24,10 +24,12 @@ cp .env.example .env                  # local-only values; edit if ports clash
 
 The API reads its configuration from environment variables and `.env` (see `.env.example`). `DATABASE_URL` must use the psycopg driver and the Postgres host port from `.env`, for example `postgresql+psycopg://northwind:<password>@127.0.0.1:5432/northwind`.
 
-Demo sessions need the backoffice running (see [Backoffice service](#backoffice-service)) at `BACKOFFICE_URL`, and `BACKOFFICE_PROVISIONER_TOKEN` set in `.env`; without it, `POST /v1/sessions/demo` returns 503.
+Demo sessions need the backoffice running (see [Backoffice service](#backoffice-service)) at `BACKOFFICE_URL`, and `BACKOFFICE_PROVISIONER_TOKEN` set in `.env`; without it, `POST /v1/sessions/demo` returns 503. The agent's tools use `BACKOFFICE_AGENT_TOKEN`. Agent replies need `OPENAI_API_KEY` (paid: every message calls the chat model and embeds the search queries) and an ingested knowledge base ([Ingestion](#ingestion)); without the key the API starts, but messages get 503 `agent_unavailable`.
 
 ```sh
 docker compose up -d                                              # Postgres and Redis
+uv run alembic upgrade head                                       # schema
+uv run northwind-api setup-checkpoints                            # the agent's checkpoint tables
 uv run uvicorn --factory northwind_api.main:create_app --reload   # http://127.0.0.1:8000
 curl http://127.0.0.1:8000/healthz                                # liveness
 curl http://127.0.0.1:8000/readyz                                 # readiness: Postgres and Redis
@@ -41,11 +43,21 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/sessions/demo -H 'Content-Type:
 THREAD=$(curl -s -X POST http://127.0.0.1:8000/v1/threads -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"title":"No connection"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 curl -s -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/messages" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"Router lights are red.\"}"
+  -H 'Content-Type: application/json' -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"My internet keeps dropping in the evenings.\"}"
 curl -s -X DELETE http://127.0.0.1:8000/v1/sessions/current -H "Authorization: Bearer $TOKEN"
 ```
 
 Leave out the body to get a random scenario. `curl -s http://127.0.0.1:8000/v1/me -H "Authorization: Bearer $TOKEN"` shows which one.
+
+The message response holds the customer message and the agent's replies, with their kind and citations. One such turn with `gpt-6.1-sol` cost $0.0153 (6,611 input and 210 output tokens, 2026-11-09). Sending the same body again (same `client_message_id`) returns the stored reply without calling the model. Agent settings (`AGENT_MODEL`, `AGENT_REASONING_EFFORT`, limits and timeouts) are listed in `.env.example`.
+
+### Agent smoke run
+
+```sh
+uv run northwind-api agent-smoke --model gpt-6-luna --repetitions 3   # PAID; needs approval
+```
+
+Runs the seven scripted conversations of [results/agent-smoke/criteria.md](../results/agent-smoke/criteria.md) through the API in process against a real model, with the backoffice running at `BACKOFFICE_URL`, and writes `results/agent-smoke/<timestamp>-<model>/` (config with commit and prices, every conversation with its transcript, verdict, tokens and cost, and a summary). It refuses to run with uncommitted changes. The M5 runs (21 conversations each) cost $0.0132 with `gpt-6-luna` and $0.2952 with `gpt-6.1-sol`. It is a smoke test, not an evaluation.
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
@@ -187,7 +199,10 @@ The schema is created and changed only by Alembic migrations in `services/api/mi
 | Show the current revision | `uv run alembic current` |
 | Roll back everything | `uv run alembic downgrade base` |
 | Check that models and migrations match | `uv run alembic check` |
+| Create or migrate the agent's checkpoint tables | `uv run northwind-api setup-checkpoints` (after `upgrade head`; safe to repeat) |
 | Draft a new migration from model changes | `uv run alembic revision --autogenerate --rev-id 0002 -m "<what changes>"` |
+
+The agent's checkpoint tables are the exception to Alembic: LangGraph's checkpointer creates and migrates them itself, in the schema `agent_checkpoints`, which Alembic does not manage (see architecture, "Checkpointer and durability").
 
 Autogenerate only drafts: always read and edit the generated file before committing it. It does not detect everything; for example, it does not compare CHECK constraints, and it does not create extensions. Revision IDs are sequential (`0001`, `0002`, ...). The test suite checks that the models match the migrated schema, and that the migrations upgrade, downgrade to base and upgrade again on an empty database.
 

@@ -63,8 +63,9 @@ class Settings(DatabaseSettings):
     # The agent (M5). Without an OpenAI key the API still starts, but posting a message
     # returns 503 agent_unavailable. Tests inject a scripted model instead.
     openai_api_key: SecretStr | None = None
-    # Provisional default until the M5 smoke run chooses (decision 9).
-    agent_model: str = "gpt-6-luna"
+    # Chosen by the M5 smoke run's pre-registered rule (decision 9, ADR 0004); M8
+    # revisits it with a proper evaluation.
+    agent_model: str = "gpt-6.1-sol"
     # Reasoning models: how much they think before answering; reasoning tokens are
     # billed as output. None leaves the provider's default.
     agent_reasoning_effort: Literal["none", "low", "medium", "high"] | None = "low"

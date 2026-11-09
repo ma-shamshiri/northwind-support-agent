@@ -6,10 +6,10 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
+| `services/api` | Exists (M2, agent turns M5) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn. |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | In progress (M5) | LangGraph agent graph with the Postgres checkpointer, typed backoffice client, tools, identity injection and the policy gate (see [Agent core](#agent-core)). Not yet called by the API. |
+| `packages/agent_core` | Exists (M5) | LangGraph agent graph with the Postgres checkpointer, typed backoffice client, tools, identity injection and the policy gate (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md) |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
@@ -250,7 +250,7 @@ flowchart LR
 
 The run context (`AgentContext`: thread ID, account ID, backoffice client, knowledge search, handoff recorder) is passed with LangGraph's `context=` argument to `ainvoke`: available to every node, never stored in the checkpoint. Verified against `langgraph` 1.2.20 (`StateGraph(state, context_schema=...)`, nodes taking `runtime: Runtime[AgentContext]`).
 
-**Limits.** At most 6 model calls per turn (5 tool rounds and a forced reply; `AgentLimits.max_model_calls`), LangGraph's `recursion_limit` as a backstop, and an output-token cap per call set on the model (M5 API settings). A model that ignores the forced reply ends the turn with `stop_reason="iteration_limit"` and no reply.
+**Limits.** At most 6 model calls per turn (5 tool rounds and a forced reply; `AgentLimits.max_model_calls`), LangGraph's `recursion_limit` as a backstop, and an output-token cap per call set on the model (`AGENT_MAX_OUTPUT_TOKENS`, default 2,000, reasoning included). A model that ignores the forced reply ends the turn with `stop_reason="iteration_limit"` and no reply.
 
 **Reply.** `respond` carries `reply` (text), `kind` (`answer`, `clarifying_question`, `no_information`, `action_result`, `approval_pending`, `handoff`) and `citations` (`document_id`, `section_slug`). Citations of sections not returned by `search_knowledge` in the same turn are dropped. `kind` makes the three ways a turn can end (answer, ask, say it does not know) testable without parsing text.
 
@@ -262,7 +262,7 @@ Every run uses durability `"sync"`: each step's checkpoint is committed before t
 
 ### History: checkpoint and messages
 
-The checkpoint holds the agent's working state: every message of the thread, including tool calls and results, plus per-turn bookkeeping. The API's `messages` table (from the M5 API work) is the user-visible record: what the customer said and was told, with citations and token usage. They are written separately: the checkpoint by LangGraph during the run, the messages table by the API after it.
+The checkpoint holds the agent's working state: every message of the thread, including tool calls and results, plus per-turn bookkeeping. The API's `messages` table is the user-visible record: what the customer said and was told, with citations and token usage. They are written separately: the checkpoint by LangGraph during the run, the messages table by the API after it.
 
 What the model receives is a bounded window over the checkpoint (`agent_core.history.window`): the current turn in full, the previous 6 turns in full, older turns reduced to the customer's message and the agent's reply (tool traffic dropped), then the oldest turns dropped while the estimate exceeds 24,000 tokens (four characters per token). Cuts fall only on turn boundaries, so a tool result never arrives without its call. No model writes summaries: the compaction is deterministic and free. A 40-turn scripted conversation tests it.
 
@@ -319,19 +319,22 @@ Example: a customer posts a message, `POST /v1/threads/{id}/messages`.
 2. **Routing and validation.** FastAPI matches the route (`routes/threads.py`) and validates the path and body against Pydantic models (`schemas.py`). Invalid input returns 422 in the standard error format before any of our code runs.
 3. **Dependencies.**
    - `db.py` opens one database session for the request.
-   - `auth.py` reads the bearer token, looks up its session by hash (`sessions.py`), and builds a `Principal`: user id and role.
+   - `auth.py` reads the bearer token, looks up its session by hash (`sessions.py`), and builds a `Principal`: user id, role and, for a demo customer, the backoffice account ID.
    - `require_role` rejects operators for this route (403).
-4. **Data access.** The route calls `threads.create_user_message`, which checks visibility (`Thread.owner_id = principal.user_id` for customers), inserts the message idempotently and bumps `threads.updated_at` if it was new, then commits. A thread the caller may not see returns `None`.
-5. **Response.** The route maps the result to a response model and status: 201 for a new message, 200 for a retry, 404 for an invisible thread, 409 for a conflicting retry. Errors raised anywhere become the standard error format (`errors.py`). The database session closes, rolling back anything uncommitted.
+4. **Data access.** The route calls `threads.create_user_message`, which checks visibility (`Thread.owner_id = principal.user_id` for customers), inserts the message and its running turn idempotently and bumps `threads.updated_at` if it was new, then commits. A thread the caller may not see returns `None`.
+5. **Agent turn.** For a new message, `turns.run` builds the run context from the `Principal` and runs the graph (see [Agent turns](#agent-turns)); for a retry, `turns.view` returns the stored replies.
+6. **Response.** The route maps the result to a response model and status: 201 for a new message, 200 for a retry, 404 for an invisible thread, 409 for a conflicting retry or a turn in progress. Errors raised anywhere become the standard error format (`errors.py`). The database session closes, rolling back anything uncommitted.
 
-Routes do HTTP only: parsing, status codes and response shapes. Queries and authorization rules live in the data-access modules (`sessions.py`, `threads.py`), which take the `Principal` explicitly.
+Routes do HTTP only: parsing, status codes and response shapes. Queries and authorization rules live in the data-access modules (`sessions.py`, `threads.py`, `turns.py`), which take the `Principal` explicitly.
 
 ## Data ownership
 
 | Data | Owner | Store | Notes |
 |---|---|---|---|
 | Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox; expired rows and their sandboxes are not yet deleted (M10). |
-| Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. |
+| Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. Agent messages carry kind, citations, model and tokens. |
+| Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message; handoff cases recorded by the agent, no routing yet. |
+| Agent checkpoints | `packages/agent_core`, written by the API process | Postgres (API database, schema `agent_checkpoints`) | LangGraph's working state per thread, including tool calls. Created by `setup-checkpoints`, outside Alembic. |
 | Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
 | Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
 | Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
@@ -339,14 +342,33 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 
 ## Threads and idempotent messages
 
-Customers create threads and post messages; operators can list and read every thread but cannot write (403) until operator actions arrive in M7. Messages are stored only; agent replies come in M5 and M6.
+Customers create threads and post messages; operators can list and read every thread but cannot write (403) until operator actions arrive in M7. Each new message runs one agent turn (see [Agent turns](#agent-turns)); streaming comes in M6.
 
 Each new message carries a `client_message_id`, a UUID the client generates once per message and reuses when it retries (for example after a timeout, when it cannot know whether the first attempt was stored). The unique constraint on `(thread_id, client_message_id)` makes the retry safe:
 
-- The insert uses `ON CONFLICT DO NOTHING`. A retry inserts nothing, and the API returns the stored original with status 200 instead of 201.
+- The insert uses `ON CONFLICT DO NOTHING`. A retry inserts nothing, and the API returns the stored original and its replies with status 200 instead of 201, without running the agent again.
 - If two identical requests arrive at the same moment, Postgres makes the second insert wait until the first transaction commits; the second then sees the conflict and returns the committed original. A test forces this race with two connections.
 - A reused `client_message_id` with different content is a client bug and returns 409 `idempotency_conflict`.
 - Only a newly stored message updates `threads.updated_at`; a retry leaves it unchanged.
+
+## Agent turns
+
+`POST /v1/threads/{id}/messages` (`northwind_api.turns`) returns `{"user_message": ..., "replies": [...]}`:
+
+1. The customer message and a `running` row in `agent_turns` are stored in one transaction. A partial unique index allows one running turn per thread: a second message meanwhile stores nothing and gets 409 `turn_in_progress` with `Retry-After`.
+2. The agent runs outside any database transaction, within `AGENT_TURN_TIMEOUT_SECONDS` (60). The run context gets the account from the session's user row. If an earlier run of the thread stopped mid-turn (a crash or a timeout), it is finished first, with the idempotency keys it already had; its reply is stored as a message of its own, prefixed "Before we continue, about your earlier message:", and shown before the new reply, so a side effect is never invisible to the customer.
+3. The replies are stored with their kind, citations, model and token counts, and the turn is marked `completed` or `failed`, in one transaction. A failure, a timeout or a model that ends without a valid reply stores the apology "Sorry, something went wrong while I was handling that. If I had started an action, I'll confirm its status in my next reply." and logs the exception type and message ID; the customer never sees a stack trace.
+
+| Request | Response |
+|---|---|
+| New message | 201 with the message and its replies |
+| Retry, turn finished | 200 with the stored message and replies; the agent does not run |
+| Retry, turn still running | 409 `turn_in_progress`, `Retry-After: 2` |
+| Retry or new message, turn `running` past its deadline plus 30 s (its process died) | The old turn is marked `failed` (`abandoned`) with an apology; nothing is re-run (M6 adds a lease for takeover) |
+| Demo session from before M5, without a sandbox | 409 `no_sandbox` |
+| No model configured (no `OPENAI_API_KEY`) | 503 `agent_unavailable`, nothing stored |
+
+The model is built from settings (`northwind_api.agent`): `AGENT_MODEL` (default `gpt-6.1-sol`, decision 9), `AGENT_REASONING_EFFORT` (`low`), `AGENT_MAX_OUTPUT_TOKENS`, `AGENT_MAX_MODEL_CALLS`, a 30-second timeout and one retry per model request. Query embeddings use the M4 default model. Customers see the reply text, kind and citations; tokens and model are stored for cost tracking (M9).
 
 ## Health versus readiness
 
@@ -361,14 +383,16 @@ A failing readiness response keeps the readiness shape (`{"status": "not_ready",
 
 ## Database
 
-The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component).
+The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component); `0003` links demo users to their sandbox; `0004` adds agent turns, reply fields on messages and handoff requests.
 
 | Table | Holds | Key constraints |
 |---|---|---|
 | `users` | Demo customers and operators | Role is `demo_customer` or `operator`. Operators have an email and password hash; demo customers have neither. Emails are lowercase and unique. A demo customer has a `backoffice_account_id` (unique) and `sandbox_scenario`, both set or both null; operators have neither. Demo users created before M5 have none. |
 | `sessions` | Login sessions | Stores only the 32-byte SHA-256 hash of the bearer token, unique. Expiry and revocation timestamps. |
 | `threads` | Conversations, each owned by one user | Title at most 200 characters. Indexed by owner and last update. |
-| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages (M5) have none. Content must not be empty. |
+| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages have none. Content must not be empty. Only assistant messages have `kind` (one of the reply kinds or `apology`), `citations` (JSONB), `model` and non-negative token counts. |
+| `agent_turns` | One agent run per customer message | `user_message_id` unique; status `running`, `completed` or `failed`, with `finished_at` set exactly when not running; at most one running turn per thread (partial unique index); links to the resumed-outcome and reply messages. |
+| `handoff_requests` | Requests for a human colleague | Reason from a fixed list; summary 1 to 1,000 characters; `(thread_id, tool_call_id)` unique, so a resumed run records one case. |
 
 Conventions: UUID primary keys generated in Python; `timestamptz` columns defaulting to the database clock; enumerations stored as strings with CHECK constraints (not native Postgres ENUM types, which are harder to change in migrations); deterministic constraint names. Deleting a user deletes their sessions, threads and messages. The schema stays compatible with Postgres 17 (decision 25).
 
