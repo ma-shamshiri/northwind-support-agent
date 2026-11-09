@@ -92,6 +92,23 @@ uv run northwind-knowledge compare results/retrieval/<run> results/retrieval/<ru
 
 `compare` pairs configurations from several runs on the same question set version and split; it refuses runs on different question sets.
 
+## Decision rule for the default configuration
+
+Fixed on 2026-11-09, before the held-out run.
+
+**Candidates.** All candidates use vector search with the contextual header:
+
+- `text-embedding-3-small` at 1536 dimensions (`vector`)
+- `text-embedding-3-large` at 3072 dimensions (`vector-large`)
+- `text-embedding-3-large` at 1536 dimensions (`vector-large-1536`)
+
+The decision uses MRR on the development split, compared with the paired 95% bootstrap intervals described above.
+
+1. **Does a large variant beat small?** A large variant beats small when the paired interval of (large variant minus small) lies entirely above 0. If neither large variant does, the default is `text-embedding-3-small` at 1536 dimensions.
+2. **Which large variant?** Otherwise, the default is `text-embedding-3-large` at the smallest tested dimensions whose MRR is not worse than the large model at 3072. Not worse means the paired interval of (that variant minus large at 3072) does not lie entirely below 0. The 3072 variant itself always qualifies.
+
+**The held-out run confirms; it does not choose.** It runs once, with keyword, vector, hybrid and the variant chosen above. Its results are reported whatever they show, and the default is not changed because of them. If the held-out results contradict the development results, ADR 0003 records that as an open question; it is not resolved by further runs on this question set version.
+
 ## Running an evaluation
 
 Prerequisites:
