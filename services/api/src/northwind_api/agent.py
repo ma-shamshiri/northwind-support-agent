@@ -35,6 +35,9 @@ def chat_model(settings: Settings) -> BaseChatModel | None:
         temperature=settings.agent_temperature,
         timeout=settings.agent_model_timeout_seconds,
         max_retries=settings.agent_model_max_retries,
+        # The graph streams every model call; without this, streamed responses from
+        # the Chat Completions API carry no token usage, and cost would go unrecorded.
+        stream_usage=True,
     )
 
 

@@ -17,37 +17,47 @@
 - finalize: validates the reply, keeps only citations of sections this turn actually
   retrieved, and closes every open tool call so the history stays valid.
 
+While a turn runs, the agent node streams the model's response and emits the growing
+reply text, and the tools node emits a customer-safe label for each call it runs
+(events.py); `Agent.stream` yields both, then the outcome.
+
 Every run uses durability "sync": the checkpoint holding the gate's decisions and keys
 is committed before the tools node starts, so a crash during a write resumes with the
 same key (crash-and-resume test). The LangGraph thread ID is the API thread ID.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
 
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     AnyMessage,
     BaseMessage,
     HumanMessage,
     SystemMessage,
     ToolMessage,
+    message_chunk_to_message,
 )
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import StreamWriter
 from pydantic import ValidationError
 
 from agent_core import gate
 from agent_core.context import AgentContext
+from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
 from agent_core.tools import (
     RESPOND,
@@ -189,7 +199,9 @@ def build_graph(
             full_turns=limits.history_turns,
             budget_tokens=limits.history_budget_tokens,
         )
-        response = await bound.ainvoke([SystemMessage(SYSTEM_PROMPT), *conversation])
+        response = await _call_model(
+            bound, [SystemMessage(SYSTEM_PROMPT), *conversation], get_stream_writer()
+        )
         usage = _usage(state)
         if response.usage_metadata:
             usage["input_tokens"] += response.usage_metadata["input_tokens"]
@@ -258,6 +270,7 @@ def build_graph(
         credited = state.get("thread_credits_cents", 0)
         counted = list(state.get("credited_keys", []))
         usage = _usage(state)
+        emit = get_stream_writer()
         results: list[ToolMessage] = []
         for call in response.tool_calls:
             call_id = call["id"] or ""
@@ -267,6 +280,7 @@ def build_graph(
             if isinstance(parsed, ToolResult):  # unreachable: the gate parsed it
                 results.append(_tool_message(parsed, call_id))
                 continue
+            emit(activity(call["name"]))
             key = pending[call_id]
             result = await execute_tool(call["name"], parsed, ctx, key)
             if result.credited_cents and key is not None and key not in counted:
@@ -344,6 +358,40 @@ def build_graph(
     return builder.compile(checkpointer=checkpointer)
 
 
+async def _call_model(
+    bound: Runnable[LanguageModelInput, AIMessage],
+    messages: list[BaseMessage],
+    emit: StreamWriter,
+) -> AIMessage:
+    """Streams one model call and returns the complete response, as `ainvoke` would.
+
+    While a `respond` call's arguments arrive, the growing reply text is emitted as
+    ReplyDelta events. Plain text content is not streamed: whether it becomes the
+    reply is only known at the end, so it reaches the customer with the final reply.
+    """
+    full: AIMessageChunk | None = None
+    names: dict[int, str] = {}
+    arguments: dict[int, str] = {}
+    replies: dict[int, ReplyStream] = {}
+    async for chunk in bound.astream(messages):
+        if not isinstance(chunk, AIMessageChunk):
+            # A model without streaming support returns the whole message at once.
+            return chunk
+        full = chunk if full is None else full + chunk
+        for part in chunk.tool_call_chunks:
+            index = part.get("index") or 0
+            if part.get("name"):
+                names[index] = part["name"] or ""
+            arguments[index] = arguments.get(index, "") + (part.get("args") or "")
+            if names.get(index) == RESPOND:
+                delta = replies.setdefault(index, ReplyStream()).feed(arguments[index])
+                if delta:
+                    emit(ReplyDelta(delta))
+    if full is None:
+        raise ValueError("the model returned no response")
+    return cast(AIMessage, message_chunk_to_message(full))
+
+
 def _reply(parsed: Respond, sources: dict[str, dict[str, str]]) -> dict[str, Any]:
     """The reply with citations limited to sections retrieved in this turn: a model
     cannot cite a section it never saw."""
@@ -391,14 +439,34 @@ class Agent:
             "recursion_limit": self.limits.recursion_limit,
         }
 
-    async def run(self, ctx: AgentContext, text: str) -> TurnOutcome:
-        state = await self.graph.ainvoke(
-            {"messages": [HumanMessage(content=text)]},
+    async def stream(
+        self, ctx: AgentContext, text: str | None
+    ) -> AsyncIterator[AgentEvent | TurnOutcome]:
+        """Runs a turn for `text`, or finishes the unfinished run when `text` is None.
+
+        Yields ToolActivity and ReplyDelta events as they happen, then the TurnOutcome
+        last. Checkpointing is the same as for `run`.
+        """
+        graph_input: AgentState | None = (
+            None if text is None else {"messages": [HumanMessage(content=text)]}
+        )
+        final: dict[str, Any] = {}
+        async for part in self.graph.astream(
+            graph_input,
             self._config(ctx),
             context=ctx,
             durability="sync",
-        )
-        return _outcome(cast(AgentState, state))
+            stream_mode=["custom", "values"],
+            version="v2",
+        ):
+            if part["type"] == "custom":
+                yield cast(AgentEvent, part["data"])
+            elif part["type"] == "values":
+                final = cast(dict[str, Any], part["data"])
+        yield _outcome(cast(AgentState, final))
+
+    async def run(self, ctx: AgentContext, text: str) -> TurnOutcome:
+        return await _last(self.stream(ctx, text))
 
     async def unfinished(self, ctx: AgentContext) -> bool:
         """True if an earlier run of this thread stopped mid-turn (crash or timeout)."""
@@ -408,8 +476,14 @@ class Agent:
     async def resume(self, ctx: AgentContext) -> TurnOutcome:
         """Finishes the unfinished run from its last checkpoint. Pending writes run with
         the keys assigned before the interruption, so nothing happens twice."""
-        state = await self.graph.ainvoke(None, self._config(ctx), context=ctx, durability="sync")
-        return _outcome(cast(AgentState, state))
+        return await _last(self.stream(ctx, None))
+
+
+async def _last(items: AsyncIterator[AgentEvent | TurnOutcome]) -> TurnOutcome:
+    async for item in items:
+        if isinstance(item, TurnOutcome):
+            return item
+    raise RuntimeError("the turn ended without an outcome")
 
 
 def _outcome(state: AgentState) -> TurnOutcome:

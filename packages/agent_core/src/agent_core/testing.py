@@ -7,22 +7,29 @@ model), or an exception (to simulate a failing provider). The model records what
 was asked and which tools were offered, so tests can check the forced reply and the
 history window.
 
+Streamed like a real provider: text and tool-call arguments arrive in chunks of
+`chunk_size` characters (arguments as JSON, as OpenAI sends them), with token usage on
+the last chunk, so the graph's partial-reply parsing runs in every test. `chunk_delay`
+makes the streaming visible in the scripted demo mode.
+
 It lives in the package, not in a conftest, because the API's tests use it too and
 test modules cannot import another member's conftest.
 """
 
+import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Sequence
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, ToolCall
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolCall, ToolCallChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr
 
 Step = (
     AIMessage
@@ -60,10 +67,54 @@ def respond(
     return call("respond", call_id, reply=reply, kind=kind, **extra)
 
 
+def _pieces(text: str, size: int) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)] or [""]
+
+
+def chunked(message: AIMessage, size: int) -> list[AIMessageChunk]:
+    """The message as a provider would stream it. Summing the chunks gives it back."""
+    chunks = [AIMessageChunk(content=piece) for piece in _pieces(message.text, size) if piece]
+    raw_calls: list[tuple[str | None, str | None, str]] = [
+        (c["name"], c["id"], json.dumps(c["args"])) for c in message.tool_calls
+    ]
+    raw_calls += [
+        (c.get("name"), c.get("id"), c.get("args") or "") for c in message.invalid_tool_calls
+    ]
+    for index, (name, call_id, arguments) in enumerate(raw_calls):
+        for position, piece in enumerate(_pieces(arguments, size)):
+            first = position == 0
+            chunks.append(
+                AIMessageChunk(
+                    content="",
+                    tool_call_chunks=[
+                        ToolCallChunk(
+                            name=name if first else None,
+                            args=piece,
+                            id=call_id if first else None,
+                            index=index,
+                        )
+                    ],
+                )
+            )
+    # Usage and metadata once, on a closing chunk: metadata strings are concatenated
+    # when chunks are summed.
+    chunks.append(
+        AIMessageChunk(
+            content="",
+            usage_metadata=message.usage_metadata,
+            response_metadata=message.response_metadata,
+            chunk_position="last",
+        )
+    )
+    return chunks
+
+
 class ScriptedChatModel(BaseChatModel):
     steps: list[Any]
     # Used whenever the script is empty, for tests that only need some valid reply.
     default: Any = None
+    chunk_size: int = Field(default=7, gt=0)
+    chunk_delay: float = Field(default=0.0, ge=0)
     _calls: list[ModelCall] = PrivateAttr(default_factory=list)
     _tools: list[str] = PrivateAttr(default_factory=list)
     _tool_choice: str | None = PrivateAttr(default=None)
@@ -105,6 +156,22 @@ class ScriptedChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=await self._next(messages))])
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        message = await self._next(messages)
+        for chunk in chunked(message, self.chunk_size):
+            yield ChatGenerationChunk(message=chunk)
+            if self.chunk_delay:
+                await asyncio.sleep(self.chunk_delay)
+
+    async def _next(self, messages: list[BaseMessage]) -> AIMessage:
         self._calls.append(ModelCall(list(messages), list(self._tools), self._tool_choice))
         if self.steps:
             step = self.steps.pop(0)
@@ -125,4 +192,4 @@ class ScriptedChatModel(BaseChatModel):
             "total_tokens": input_tokens + OUTPUT_TOKENS,
         }
         message.response_metadata = {"model_name": "scripted"}
-        return ChatResult(generations=[ChatGeneration(message=message)])
+        return message
