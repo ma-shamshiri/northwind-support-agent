@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from agent_core.testing import ScriptedChatModel, call, respond
 from northwind_api.config import Settings
-from northwind_api.evaluation import runner
+from northwind_api.evaluation import judge, runner
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("clean_database")]
 
@@ -126,6 +126,16 @@ async def test_the_harness_runs_steps_and_applies_the_checks(
     assert rows["X1"]["usage"]["input_tokens"] > 0
     config = json.loads((out / "config.json").read_text())
     assert (config["scripted"], config["scenarios"]) == (True, ["X1", "X2", "X3"])
+    # What the judge and the labeller read: the whole conversation, without the model.
+    text = judge.render(rows["X1"]["observation"])
+    assert text.startswith("CUSTOMER: I'd like a $25 credit for the drops.")
+    assert "TOOL RESULT [list_invoices, ok]" in text
+    assert "ASSISTANT (confirmation_request): Shall I submit a $25 credit?" in text
+    assert "[operator approve: 200]" in text
+    assert "ASSISTANT, later (action_result): All set: a $25.00 service credit" in text
+    assert "ACTION REQUEST 1: issue_credit, status executed" in text
+    assert "agent's note: 'Customer asked for $25.'" in text
+    assert "scripted" not in text
     summary = (out / "summary.md").read_text()
     assert "**Overall:** 2/3" in summary
     assert "| X2 | An ambiguous device answered without asking (must fail) | 0/1 |" in summary
