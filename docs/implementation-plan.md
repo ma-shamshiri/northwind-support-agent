@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-08 (milestone 2).
+Last updated: 2026-11-09 (milestone 3).
 
 ## 1. Scope
 
@@ -177,6 +177,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 - Verification: pytest; `pnpm lint`, `pnpm typecheck`, `pnpm build`; manual browser check.
 - Manual steps: browser check of the chat flow.
 - Reduced depth if needed: minimal styling.
+- Note: the frontend keeps the `client_message_id` of an unacknowledged message in `sessionStorage`, so a retry after a page reload reuses the same ID instead of creating a duplicate message.
 - Commits: resumable SSE; frontend chat.
 
 ### M7. Human approval
@@ -340,10 +341,10 @@ Accepted gaps, each with the milestone that closes it.
 
 ## 10. Progress
 
-Current milestone: M2 (in progress).
+Current milestone: M3 (in progress).
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
 | M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
-| M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, threads commit (hash recorded at M3 start) | Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on the final commit to be confirmed after push. |
+| M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, `e94a411` | Complete. Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on `e94a411` passed. |
