@@ -1,0 +1,16 @@
+{
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "max_output_tokens": 2000,
+  "max_model_calls": 6,
+  "prompt_version": "system_v1",
+  "repetitions": 3,
+  "commit": "308f46ee961bce34c1181028d2b63809135221b6",
+  "started": "2026-11-09T175801Z",
+  "prices_usd_per_1m": {
+    "input": 0.1,
+    "output": 0.5
+  },
+  "embedding_price_usd_per_1m": 0.13,
+  "criteria": "results/agent-smoke/criteria.md"
+}
