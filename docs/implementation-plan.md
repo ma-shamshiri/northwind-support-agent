@@ -339,7 +339,7 @@ Accepted gaps, each with the milestone that closes it.
 | ESLint stays on 9.x, which ESLint no longer supports, because three plugins of `eslint-config-next` 16.4.4 do not accept ESLint 10. | A development tool only; nothing of it ships. | When `eslint-config-next` supports ESLint 10 |
 | The combined-credit rule counts credits within one conversation only. | Covers split requests in one chat; credits across conversations are still capped by the backoffice's $100 per 30 days. | B (same problem across conversations within a window) |
 | The chat model client retries once; there is no retry policy or provider fallback. | A failed turn gets an apology and the next message resumes it. | D |
-| `regex` is constrained to its September release (root `pyproject.toml`): three releases came out 2026-11-07..09. | Supply-chain caution for a transitive dependency of `tiktoken`. Revisited in milestone A (2026-11-09) and kept: the new releases were 0-2 days old, below the one-week age the frontend now requires of every package. | Revisit in milestone B |
+| `regex` is constrained to its September release (root `pyproject.toml`): three releases came out 2026-11-07..09. | Supply-chain caution for a transitive dependency of `tiktoken`. Revisited in milestone A (2026-11-09) and kept: the new releases were 0-2 days old, below the one-week age the frontend now requires of every package. Revisited again in milestone B (2026-11-09): the newest releases (2026.11.7, .8, .9) were 0-3 days old; kept. | Revisit in milestone C |
 
 ## 10. Progress
 
