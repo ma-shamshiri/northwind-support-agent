@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 
 # A finished turn's events stay this long, for a client reconnecting right at the end.
 FINISHED_BUFFER_TTL_SECONDS = 120
+# Longer than the longest blocking read (turn_events.DEFAULT_TIMINGS.ping_seconds).
+REDIS_SOCKET_TIMEOUT_SECONDS = 30.0
+REDIS_CONNECT_TIMEOUT_SECONDS = 5.0
 
 
 def create_app(
@@ -60,7 +63,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings.database_url)
-        redis = Redis.from_url(settings.redis_url.get_secret_value())
+        redis = Redis.from_url(
+            settings.redis_url.get_secret_value(),
+            # Event readers block on XREAD for up to DEFAULT_TIMINGS.ping_seconds; the
+            # socket timeout must be longer, or the read fails first. redis-py 8 made
+            # 5 seconds the default (it was none before).
+            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+            socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        )
         backoffice_http = httpx.AsyncClient(
             base_url=settings.backoffice_url,
             timeout=httpx.Timeout(

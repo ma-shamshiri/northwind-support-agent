@@ -328,8 +328,8 @@ async def follow_thread(
                 yield PING
                 if on_idle is not None:
                     await on_idle()
-    except RedisError:
-        logger.warning("thread %s: event stream unavailable", thread_id)
+    except RedisError as exc:
+        logger.warning("thread %s: event stream unavailable (%s)", thread_id, type(exc).__name__)
         data = {
             "thread_id": str(thread_id),
             "code": "events_unavailable",
