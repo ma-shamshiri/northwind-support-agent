@@ -1,0 +1,31 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mark {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--brand);
+}
+
+.name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  font-weight: 450;
+  color: var(--ink-soft);
+}
+
+.subtitle::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--ink-faint);
+}

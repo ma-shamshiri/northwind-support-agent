@@ -1,0 +1,91 @@
+.form {
+  display: grid;
+  gap: 20px;
+}
+
+.choices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.choice:hover {
+  border-color: var(--line-strong);
+}
+
+.choice:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.choice input {
+  margin: 4px 0 0;
+  accent-color: var(--brand);
+}
+
+.choiceText {
+  display: grid;
+}
+
+.choiceLabel {
+  font-weight: 550;
+}
+
+.choiceDetail {
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.start {
+  justify-self: start;
+  padding: 12px 22px;
+  font-weight: 600;
+  color: var(--on-brand);
+  background: var(--brand);
+  border: 0;
+  border-radius: 999px;
+}
+
+.start:hover:not(:disabled) {
+  background: var(--brand-strong);
+}
+
+.start:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.error {
+  padding: 10px 14px;
+  color: var(--danger);
+  background: var(--danger-surface);
+  border-radius: var(--radius-small);
+}
+
+@media (max-width: 480px) {
+  .start {
+    justify-self: stretch;
+  }
+}
