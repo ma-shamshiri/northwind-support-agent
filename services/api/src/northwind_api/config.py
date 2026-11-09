@@ -1,9 +1,12 @@
 """Application settings, read from environment variables and `.env`."""
 
+import re
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 
 
 class DatabaseSettings(BaseSettings):
@@ -41,6 +44,23 @@ class Settings(DatabaseSettings):
     redis_url: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    demo_session_ttl_seconds: int = Field(default=2 * 60 * 60, gt=0)
+    operator_session_ttl_seconds: int = Field(default=8 * 60 * 60, gt=0)
+    # Browser origins allowed to call the API (the frontend's URL). Set as a JSON
+    # list, for example ["http://localhost:3000"]. Empty means no cross-origin access.
+    cors_allowed_origins: list[str] = []
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def _require_explicit_origins(cls, origins: list[str]) -> list[str]:
+        # An origin is scheme://host[:port] with no path. A wildcard is never allowed:
+        # every origin the API trusts must be named.
+        for origin in origins:
+            if not _ORIGIN.fullmatch(origin):
+                raise ValueError(
+                    f"{origin!r} is not an origin like https://app.example.com (no * or path)"
+                )
+        return origins
 
     @field_validator("redis_url")
     @classmethod

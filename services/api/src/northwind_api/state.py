@@ -5,7 +5,7 @@ from typing import cast
 
 from fastapi import Request
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from northwind_api.config import Settings
 
@@ -14,6 +14,7 @@ from northwind_api.config import Settings
 class AppState:
     settings: Settings
     engine: AsyncEngine
+    session_factory: async_sessionmaker[AsyncSession]
     redis: Redis
 
 

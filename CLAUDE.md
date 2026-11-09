@@ -38,7 +38,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, schema; M2 in progress)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, schema, sessions; M2 in progress)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (planned, M3)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
@@ -47,7 +47,7 @@ frontend/              Next.js + TypeScript: customer view, operator console    
 knowledge/             Knowledge base source documents                             (planned, M4)
 evals/                 Eval sets and harness                                       (planned, M4/M8)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, M12/M13)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, ADR 0001)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
@@ -71,6 +71,7 @@ git config core.hooksPath .githooks
 | Run the API locally | `uv run uvicorn --factory northwind_api.main:create_app --reload` (needs Compose and `.env`) |
 | Apply database migrations | `uv run alembic upgrade head` (roll back: `uv run alembic downgrade base`) |
 | Check models match migrations | `uv run alembic check` |
+| Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |

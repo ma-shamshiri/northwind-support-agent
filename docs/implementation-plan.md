@@ -51,7 +51,9 @@ Identity rule: the customer or operator identity always comes from the server-si
 | pytest | Standard Python test runner; async support via plugin. | Confirmed |
 | pre-commit | Runs the same checks locally before commit as CI does. | Confirmed |
 | gitleaks | Enforces "no secrets in source control" mechanically: staged changes before each commit, full history in CI. | Confirmed |
-| FastAPI | Async, typed request models, native streaming responses. | Proposed |
+| FastAPI | Async, typed request models, native streaming responses. | Confirmed |
+| SQLAlchemy 2 (async ORM), Alembic, psycopg 3 | Typed queries; versioned, reversible schema migrations; one Postgres driver shared with the LangGraph checkpointer (decision 26). | Confirmed |
+| argon2-cffi | Argon2id password hashing for operator accounts. | Confirmed |
 | LangGraph + Postgres checkpointer | Explicit state graph, human-in-the-loop interrupts and durable resume across restarts. | Proposed |
 | PostgreSQL + pgvector | One durable store for relational data, checkpoints and vectors; fewer moving parts than a separate vector DB. | Proposed |
 | Redis (Streams) | Low-latency counters and buffers; Streams give consumer groups without running Kafka. | Proposed |
@@ -78,7 +80,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 7 | Voice pipeline | LiveKit Agents, cascaded (STT, LLM, TTS) vs speech-to-speech | LiveKit Agents; pipeline type decided by voice ADR | Proposed | M11 |
 | 8 | Frontend | Next.js + TypeScript, two views; plain React SPA | Next.js, two views only | Proposed | M6 |
 | 9 | LLM providers, embeddings, reranker | Primary + fallback from different providers | None yet | Open | M4 (embeddings), M5 (LLMs) |
-| 10 | Authentication | Built-in demo sessions + operator role; third-party auth provider | Built-in | Proposed | M2 |
+| 10 | Authentication | Built-in demo sessions + operator role; third-party auth provider | Built-in: opaque session tokens (only the SHA-256 hash stored), demo and operator roles, Argon2id operator passwords. [ADR 0001](adr/0001-session-tokens-and-cross-origin-auth.md) | Confirmed | M2 |
 | 11 | Default branch | `main`, `master` | `main` | Confirmed | M0 |
 | 12 | Python version | 3.12, 3.13 | 3.12 | Confirmed | M1 |
 | 13 | Type checker | mypy strict, pyright | mypy strict | Confirmed | M1 |
@@ -86,7 +88,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 15 | Operator accounts | CLI command reading credentials from `.env`; signup endpoint | CLI command, no signup endpoint | Confirmed | M2 |
 | 16 | CI commit-message check | Run `.githooks/commit-msg` in CI; local hook only | Run in CI | Confirmed | M1 |
 | 17 | LLM spend before M13 | Allowed with a provider-side monthly cap; none until M13 | Allowed with cap | Confirmed | M4 |
-| 18 | Cross-origin design | Cookie (needs same-site domain) vs bearer token; CORS policy; SSE across origins (`EventSource` cannot send headers, so bearer needs fetch-based streaming or a short-lived stream token) | Decide with domain question | Open | M2 |
+| 18 | Cross-origin design | Cookie (needs same-site domain) vs bearer token; CORS policy; SSE across origins (`EventSource` cannot send headers, so bearer needs fetch-based streaming or a short-lived stream token) | Bearer token in the `Authorization` header, works with or without a domain; explicit CORS origin list, no wildcard, no credentials mode; SSE through `fetch` streaming (M6). [ADR 0001](adr/0001-session-tokens-and-cross-origin-auth.md) | Confirmed | M2 |
 | 19 | Langfuse hosting | Local (Docker Compose) vs Langfuse Cloud | None yet | Open | M9 |
 | 20 | LiveKit server | Local `livekit-server` vs LiveKit Cloud | None yet | Open | M11 |
 | 21 | STT and TTS providers | Depends on 7 and 9 | None yet | Open | M11 |
@@ -94,6 +96,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 23 | OpenTofu state backend | Local file (backed up manually) vs object storage (Hetzner Object Storage, DO Spaces) | None yet | Open | M13 |
 | 24 | Own a domain | Buy one vs provider subdomains | Optional; see trade-off below | Open | M13 |
 | 25 | Postgres version | Local Postgres 18 (pgvector image) vs 17 | Postgres 18 locally; schema and queries stay compatible with Postgres 17, avoiding PG18-only features such as built-in `uuidv7()`, until decision 4 confirms the cloud version | Confirmed | M13 |
+| 26 | Database access | SQLAlchemy 2 async ORM + Alembic with psycopg 3 or asyncpg; raw SQL | SQLAlchemy + Alembic with psycopg 3. Verified 2026-11-08 against the `langgraph-checkpoint-postgres` README (Context7): the LangGraph checkpointer depends on psycopg 3, but needs its own connection or pool (`autocommit=True`, `row_factory=dict_row`) and creates its tables with `.setup()`, outside Alembic. One driver, two pools from M5. | Confirmed | M2 |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -131,7 +134,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 
 - Goal: a running API with sessions, threads and messages persisted in Postgres.
 - Deliverables: FastAPI app with typed settings from environment; migrations (tool chosen in this milestone, proposed first); demo session endpoint creating an isolated sandbox customer; operator role and the operator-creation CLI; threads and messages endpoints; `/healthz` and `/readyz`; cross-origin design (decision 18) recorded as an ADR; session TTL design; `docs/architecture.md`.
-- Acceptance: migrations apply and roll back on an empty database; a demo session cannot read another session's threads (test); operator endpoints reject customer tokens (test); readiness fails when Postgres is down (test); mypy strict passes.
+- Acceptance: migrations apply and roll back on an empty database; a demo session cannot read another session's threads (test); role checks reject other roles, and customer-only writes reject operator tokens (tests; the first operator-only routes arrive in M7); readiness fails when Postgres is down (test); mypy strict passes.
 - Verification: pytest against Compose Postgres; curl transcript of the main flow.
 - Manual steps: put operator credentials in `.env` and run the CLI.
 - Reduced depth if needed: postpone session cleanup job to M10 (design still done here).
@@ -325,7 +328,17 @@ Notes from the fetch:
 - Neon Free suspends compute after 5 minutes idle and stays suspended for the rest of the month once the CU-hour or egress quota is used.
 - Vercel Hobby is for non-commercial use, which fits a personal portfolio demo.
 
-## 9. Progress
+## 9. Known gaps and risks
+
+Accepted gaps, each with the milestone that closes it.
+
+| Gap | Why acceptable now | Closed by |
+|---|---|---|
+| `POST /v1/sessions/demo` is unauthenticated and not rate-limited, so anyone who can reach the API can create users and sessions without limit. | Nothing is publicly reachable before M13. | M10 (rate limits) |
+| Expired demo users and sessions stay in the database; expiry is enforced on every request, but rows are not deleted. | Small data volumes before public deployment. | M10 (sandbox session cleanup in the worker) |
+| Bearer tokens are readable by frontend JavaScript (XSS exposure). | Short-lived, revocable tokens kept out of local storage; see ADR 0001. | Revisit if a domain is bought (decision 24) |
+
+## 10. Progress
 
 Current milestone: M2 (in progress).
 

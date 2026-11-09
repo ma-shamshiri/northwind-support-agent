@@ -94,7 +94,7 @@ class User(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
-class Session(Base):
+class LoginSession(Base):
     """A login session. Only the SHA-256 hash of the bearer token is stored."""
 
     __tablename__ = "sessions"

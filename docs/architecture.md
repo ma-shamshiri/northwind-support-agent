@@ -6,7 +6,7 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2) | FastAPI service. Health and readiness endpoints. |
+| `services/api` | Exists (M2) | FastAPI service. Health and readiness, sessions and authentication. |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
@@ -50,3 +50,21 @@ The schema is owned by Alembic migrations (`services/api/migrations`); the ORM m
 | `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages (M5) have none. Content must not be empty. |
 
 Conventions: UUID primary keys generated in Python; `timestamptz` columns defaulting to the database clock; enumerations stored as strings with CHECK constraints (not native Postgres ENUM types, which are harder to change in migrations); deterministic constraint names. Deleting a user deletes their sessions, threads and messages. The schema stays compatible with Postgres 17 (decision 25).
+
+## Authentication and authorization
+
+Decision and trade-offs: [ADR 0001](adr/0001-session-tokens-and-cross-origin-auth.md).
+
+| Role | How a session starts | Default lifetime |
+|---|---|---|
+| `demo_customer` | `POST /v1/sessions/demo`, no credentials: creates a new sandbox user each time | 2 hours |
+| `operator` | `POST /v1/sessions/operator` with email and password; accounts are created only by the CLI (`northwind-api create-operator`), there is no signup endpoint | 8 hours |
+
+- **Token.** The response to session creation contains a random token, shown only once. The client sends it as `Authorization: Bearer <token>`. The database stores only the token's SHA-256 hash.
+- **Every authenticated request.** One indexed query finds the session by token hash. It must be unrevoked and unexpired (compared with the database clock), and is joined to the user for the role. Any failure returns the same 401 with `WWW-Authenticate: Bearer`.
+- **Identity.** The customer or operator identity always comes from this server-side lookup, never from request bodies.
+- **Logout.** `DELETE /v1/sessions/current` revokes the session; the token stops working at once.
+- **Operator login.** Emails are compared lowercase. An unknown email still costs one Argon2 verification against a dummy hash, so response times do not reveal which accounts exist; unknown email and wrong password return the same 401. Argon2 runs in a worker thread so it does not block the event loop.
+- **Roles.** Route dependencies check roles (`require_role`) and return 403 for the wrong role. Ownership checks (which threads a customer may see) live in the data-access layer.
+- **CORS.** Only origins listed in `CORS_ALLOWED_ORIGINS` (validated, never `*`); no credentials mode.
+- **What is never logged.** Tokens, the `Authorization` header, passwords and secret settings. A test sends invalid tokens, a crashing authenticated request and a failed login with every logger at DEBUG, and checks that none of these values appear.

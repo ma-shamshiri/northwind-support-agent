@@ -33,6 +33,16 @@ curl http://127.0.0.1:8000/readyz                                 # readiness: P
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
+### Operator accounts
+
+Operators are created only from the command line, never through the API. Set `OPERATOR_EMAIL` and `OPERATOR_PASSWORD` (at least 12 characters) in `.env`, apply migrations, then:
+
+```sh
+uv run northwind-api create-operator
+```
+
+It prints `Created operator <email>.` (exit 0); if the account exists it exits 1, and with invalid settings it exits 2. The password is never printed. Log in with `POST /v1/sessions/operator`.
+
 ## Database migrations
 
 The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`.

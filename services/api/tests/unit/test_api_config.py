@@ -36,3 +36,29 @@ def test_rejects_out_of_range_readiness_timeout(timeout: float) -> None:
             redis_url=REDIS_URL,
             readiness_timeout_seconds=timeout,
         )
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [
+        ["http://localhost:3000", "https://app.example.com"],
+        [],
+    ],
+)
+def test_accepts_explicit_cors_origins(origins: list[str]) -> None:
+    settings = Settings(database_url=DB_URL, redis_url=REDIS_URL, cors_allowed_origins=origins)
+    assert settings.cors_allowed_origins == origins
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["*", "https://*.example.com", "https://app.example.com/", "app.example.com", "ftp://x.org"],
+)
+def test_rejects_wildcard_or_malformed_cors_origin(origin: str) -> None:
+    with pytest.raises(ValidationError, match="is not an origin"):
+        Settings(database_url=DB_URL, redis_url=REDIS_URL, cors_allowed_origins=[origin])
+
+
+def test_rejects_non_positive_session_ttl() -> None:
+    with pytest.raises(ValidationError):
+        Settings(database_url=DB_URL, redis_url=REDIS_URL, demo_session_ttl_seconds=0)
