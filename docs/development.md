@@ -20,6 +20,30 @@ uv sync                               # creates .venv with all workspace package
 cp .env.example .env                  # local-only values; edit if ports clash
 ```
 
+## API service
+
+The API reads its configuration from environment variables and `.env` (see `.env.example`). `DATABASE_URL` must use the psycopg driver and the Postgres host port from `.env`, for example `postgresql+psycopg://northwind:<password>@127.0.0.1:5432/northwind`.
+
+```sh
+docker compose up -d                                              # Postgres and Redis
+uv run uvicorn --factory northwind_api.main:create_app --reload   # http://127.0.0.1:8000
+curl http://127.0.0.1:8000/healthz                                # liveness
+curl http://127.0.0.1:8000/readyz                                 # readiness: Postgres and Redis
+```
+
+`--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
+
+## Tests
+
+| Tests | Needs | Command |
+|---|---|---|
+| All | Compose running, `TEST_DATABASE_URL` and `REDIS_URL` in `.env` | `uv run pytest` |
+| Unit only | Nothing | `uv run pytest -m "not integration"` |
+
+Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
+
+Each test builds its own app, connection pool and Redis client through the in-process HTTP client (`httpx.ASGITransport`), so no state is shared between tests through the app.
+
 ## Workspace layout
 
 The repository is a uv workspace: several Python packages in one repository, sharing one lockfile (`uv.lock`) and one virtual environment (`.venv`). Each member uses a `src/` layout, so tests import the installed package, not files from the working directory.

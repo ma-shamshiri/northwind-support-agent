@@ -3,7 +3,15 @@ name = "northwind-api"
 version = "0.1.0"
 description = "HTTP API: auth, threads, streaming, approvals and budgets."
 requires-python = "==3.12.*"
-dependencies = ["northwind-agent-core"]
+dependencies = [
+    "fastapi>=0.162.2",
+    "northwind-agent-core",
+    "psycopg[binary]>=3.3.8",
+    "pydantic-settings>=2.16.2",
+    "redis>=8.1.0",
+    "sqlalchemy[asyncio]>=2.1.8",
+    "uvicorn>=0.54.0",
+]
 
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }

@@ -18,11 +18,13 @@ northwind-api = { workspace = true }
 # package is installed for tests and type checks; dev tools never become runtime
 # dependencies of a member.
 dev = [
+    "httpx>=0.28.1",
     "mypy>=2.4.1",
     "northwind-agent-core",
     "northwind-api",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.4.1.post1",
     "ruff>=0.17.4",
 ]
 
@@ -49,13 +51,21 @@ select = [
     "RUF",   # ruff-specific rules
 ]
 
+[tool.ruff.lint.isort]
+# Workspace packages sort as first-party everywhere, including in tests.
+known-first-party = ["agent_core", "northwind_api"]
+
 [tool.ruff.lint.per-file-ignores]
 # pytest relies on plain assert statements.
-"**/tests/**" = ["S101"]
+# S105/S106: tests use literal throwaway passwords and tokens.
+"**/tests/**" = ["S101", "S105", "S106"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
+# Understands pydantic models, including that BaseSettings fields may come from the
+# environment, so `Settings()` type-checks without ignores.
+plugins = ["pydantic.mypy"]
 files = [
     "packages/agent_core/src",
     "packages/agent_core/tests",
@@ -69,3 +79,12 @@ testpaths = ["packages/agent_core/tests", "services/api/tests"]
 # clashing, and imports packages only from the installed environment.
 addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
+# Async tests and fixtures run without an explicit marker. Each test gets its own
+# event loop; the app, engine and Redis client are created per test, so nothing
+# is shared across loops.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+markers = [
+    "integration: needs Postgres and Redis (TEST_DATABASE_URL, REDIS_URL); skip with -m 'not integration'",
+]
