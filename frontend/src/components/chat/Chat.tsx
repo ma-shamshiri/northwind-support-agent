@@ -93,7 +93,7 @@ function Conversation({ session }: { session: StoredSession }) {
   // Keep the newest text in view while the reply streams in.
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [state.messages.length, state.draft?.text, outgoing]);
+  }, [state.messages.length, state.draft?.text, outgoing, state.requests]);
 
   async function leave() {
     clearAll();
@@ -173,7 +173,7 @@ function Conversation({ session }: { session: StoredSession }) {
             ))}
           </div>
         ) : null}
-        <div ref={end} />
+        <div ref={end} className={styles.end} />
       </main>
 
       <Composer disabled={answering} onSend={send} />

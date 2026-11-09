@@ -457,3 +457,8 @@
   color: var(--ink-soft);
   border-left: 3px solid var(--line-strong);
 }
+
+/* Scrolled into view as the conversation grows: kept clear of the sticky composer. */
+.end {
+  scroll-margin-bottom: 96px;
+}
