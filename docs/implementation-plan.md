@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-09 (milestone 3).
+Last updated: 2026-11-09 (milestone 4 start).
 
 ## 1. Scope
 
@@ -289,8 +289,8 @@ Documents are created only when there is real content.
 - [x] M0: approve the milestone 0 commit
 - [x] M1: push and confirm the first CI run
 - [x] M2: set operator credentials in `.env` and run the operator CLI
-- [ ] Before M4: choose the embedding provider and create the account
-- [ ] Before M4: set a monthly spending limit at the LLM provider
+- [x] Before M4: choose the embedding provider (OpenAI) and create the account (prepaid credit, auto-reload off)
+- [x] Before M4: set a monthly spending limit at the LLM provider
 - [ ] M4: add the embedding API key to `.env`
 - [ ] M5: choose primary and fallback LLM providers; keys in `.env`; spending limits on each
 - [ ] M8: label the judge calibration examples
@@ -348,11 +348,11 @@ Accepted gaps, each with the milestone that closes it.
 
 ## 10. Progress
 
-Current milestone: M3 (complete; push and CI pending). Next: M4.
+Current milestone: M4 (knowledge base and retrieval).
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
 | M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
 | M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, `e94a411` | Complete. Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on `e94a411` passed. |
-| M3 | 2026-11-09 | `0710df4`, `1a968c6`, `fd85673`, `fb2458d`, `609326b`, `ac05b99`, final commit (hash recorded at M4 start) | Local: ruff, format, mypy strict (79 files), `pre-commit run --all-files`, pytest 273 passed (all services; backoffice unit and integration against Compose Postgres and Redis). Migrations: upgrade, downgrade, upgrade on fresh scratch databases for both services (tests), `alembic check` clean for both, backoffice dev database downgraded and upgraded. Live on :8001: `evening_disconnects` sandbox, 82 events over 14 days, 41 disconnects all between 19:00 and 23:00 local (2-4 per evening); credit 201, identical retry 201 replayed with one row, same key with another amount 409; 5001 cents 422 `credit_exceeds_single_limit`; agent token on an admin route 403; with faults on, `commit_then_fail` 503 with the credit committed, retry 201 replayed, still one credit; with faults off, control routes 404. Mutation checks: claim committed apart from the side effect fails 5 tests; slot lock and seat index removed fails 2; a changed field limit fails the contract snapshot test. CI on `fd85673` passed; CI on the final commit to be confirmed after push. |
+| M3 | 2026-11-09 | `0710df4`, `1a968c6`, `fd85673`, `fb2458d`, `609326b`, `ac05b99`, `14081ab`, `28827f5` | Complete. Local: ruff, format, mypy strict (79 files), `pre-commit run --all-files`, pytest 273 passed (all services; backoffice unit and integration against Compose Postgres and Redis). Migrations: upgrade, downgrade, upgrade on fresh scratch databases for both services (tests), `alembic check` clean for both, backoffice dev database downgraded and upgraded. Live on :8001: `evening_disconnects` sandbox, 82 events over 14 days, 41 disconnects all between 19:00 and 23:00 local (2-4 per evening); credit 201, identical retry 201 replayed with one row, same key with another amount 409; 5001 cents 422 `credit_exceeds_single_limit`; agent token on an admin route 403; with faults on, `commit_then_fail` 503 with the credit committed, retry 201 replayed, still one credit; with faults off, control routes 404. Mutation checks: claim committed apart from the side effect fails 5 tests; slot lock and seat index removed fails 2; a changed field limit fails the contract snapshot test. CI on `fd85673` passed; CI on `14081ab` passed (run 42621089928). Follow-up `28827f5` restricts GitHub CLI use in `.claude/settings.json`: read-only `gh` commands are not restricted; `gh api`, `gh pr create`/`merge`/`close`, `gh workflow run` and `gh release` ask first; `gh auth token`/`login`/`logout`/`refresh`, token-printing `gh auth status`, `gh repo delete`/`edit`, `gh secret`, `gh variable`, SSH and GPG key commands, and `gh api` with a method, field or input flag are denied. |
