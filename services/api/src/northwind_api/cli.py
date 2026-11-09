@@ -10,6 +10,13 @@ reads OPERATOR_EMAIL, OPERATOR_PASSWORD and DATABASE_URL from the environment or
 creates or migrates the agent's checkpoint tables (schema agent_checkpoints) in the
 DATABASE_URL database. A deployment step after `alembic upgrade head`; safe to repeat.
 
+    uv run northwind-api expire-action-requests
+
+expires every action request whose confirmation or approval deadline has passed and
+tells each customer in their thread. Requests also expire lazily when read or
+decided; this command catches the ones nobody touches until the worker exists
+(milestone D). Safe to repeat.
+
     uv run northwind-api agent-smoke --model <model>
 
 runs the M5 smoke conversations against a real model: paid, run only with approval
@@ -24,7 +31,7 @@ from pydantic import SecretStr, ValidationError, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from agent_core.checkpoints import SCHEMA, setup_checkpoints
-from northwind_api import smoke
+from northwind_api import actions, smoke
 from northwind_api.config import DatabaseSettings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.security import hash_password
@@ -83,6 +90,27 @@ def _setup_checkpoints() -> int:
     return 0
 
 
+async def _expire(settings: DatabaseSettings) -> int:
+    engine = create_engine(settings.database_url)
+    try:
+        async with create_session_factory(engine)() as db:
+            expired = await actions.expire_overdue(db)
+            await db.commit()
+    finally:
+        await engine.dispose()
+    sys.stdout.write(f"Expired {len(expired)} action requests.\n")
+    return 0
+
+
+def _expire_action_requests() -> int:
+    try:
+        settings = DatabaseSettings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+    return asyncio.run(_expire(settings))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="northwind-api", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -93,6 +121,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "setup-checkpoints",
         help="create or migrate the agent's checkpoint tables (after alembic upgrade head)",
+    )
+    commands.add_parser(
+        "expire-action-requests",
+        help="expire action requests past their deadline and tell the customers",
     )
     smoke_cmd = commands.add_parser(
         "agent-smoke",
@@ -106,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "setup-checkpoints":
         return _setup_checkpoints()
+    if args.command == "expire-action-requests":
+        return _expire_action_requests()
     if args.command == "agent-smoke":
         out = asyncio.run(smoke.run(args.model, args.repetitions, args.scenario))
         sys.stdout.write(f"Results in {out}\n")

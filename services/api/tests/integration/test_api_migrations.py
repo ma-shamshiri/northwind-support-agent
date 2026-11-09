@@ -21,6 +21,8 @@ APP_TABLES = {
     "messages",
     "agent_turns",
     "handoff_requests",
+    "action_requests",
+    "audit_events",
     "kb_documents",
     "kb_chunks",
     "kb_embeddings",

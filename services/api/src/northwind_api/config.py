@@ -98,6 +98,13 @@ class Settings(DatabaseSettings):
     # limit (Kubernetes: terminationGracePeriodSeconds, 30 by default).
     shutdown_grace_seconds: float = Field(default=20.0, ge=0, le=300)
 
+    # Action requests (milestone B, actions.py). A proposal the customer has not
+    # confirmed expires after this: slots fill and the context goes stale.
+    action_confirmation_ttl_seconds: int = Field(default=1800, ge=60, le=86_400)
+    # A confirmed request waiting for an operator expires after this; the knowledge
+    # base tells customers a colleague reviews these within a few hours.
+    action_approval_ttl_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
+
     @field_validator("cors_allowed_origins")
     @classmethod
     def _require_explicit_origins(cls, origins: list[str]) -> list[str]:
