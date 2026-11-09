@@ -6,23 +6,29 @@ from northwind_api.config import Settings
 DB_URL = "postgresql+psycopg://user:s3cret-db-pass@127.0.0.1:5432/app"
 REDIS_URL = "redis://127.0.0.1:6379/0"
 PROVISIONER = "provisioner-token-not-real-0123456789"
+AGENT = "agent-token-not-real-0123456789"
 
 
 def _settings(**overrides: object) -> Settings:
-    """Valid settings with every required field, changed by `overrides`."""
+    """Valid settings with every required field, changed by `overrides`.
+
+    The local `.env` is not read, so a newly required field fails here as it does in
+    CI, where there is no `.env`.
+    """
     values: dict[str, object] = {
         "database_url": DB_URL,
         "redis_url": REDIS_URL,
         "backoffice_url": "http://127.0.0.1:8001",
         "backoffice_provisioner_token": PROVISIONER,
+        "backoffice_agent_token": AGENT,
     }
     values.update(overrides)
-    return Settings.model_validate(values)
+    return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
 
 def test_secrets_are_hidden_in_repr() -> None:
     settings = _settings()
-    for secret in ("s3cret-db-pass", PROVISIONER):
+    for secret in ("s3cret-db-pass", PROVISIONER, AGENT):
         assert secret not in repr(settings)
         assert secret not in str(settings.model_dump())
     assert settings.database_url.get_secret_value() == DB_URL
