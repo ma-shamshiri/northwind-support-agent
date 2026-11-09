@@ -9,6 +9,11 @@ reads OPERATOR_EMAIL, OPERATOR_PASSWORD and DATABASE_URL from the environment or
 
 creates or migrates the agent's checkpoint tables (schema agent_checkpoints) in the
 DATABASE_URL database. A deployment step after `alembic upgrade head`; safe to repeat.
+
+    uv run northwind-api agent-smoke --model <model>
+
+runs the M5 smoke conversations against a real model: paid, run only with approval
+(see northwind_api.smoke).
 """
 
 import argparse
@@ -19,6 +24,7 @@ from pydantic import SecretStr, ValidationError, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from agent_core.checkpoints import SCHEMA, setup_checkpoints
+from northwind_api import smoke
 from northwind_api.config import DatabaseSettings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.security import hash_password
@@ -88,9 +94,22 @@ def main(argv: list[str] | None = None) -> int:
         "setup-checkpoints",
         help="create or migrate the agent's checkpoint tables (after alembic upgrade head)",
     )
+    smoke_cmd = commands.add_parser(
+        "agent-smoke",
+        help="PAID: run the M5 smoke conversations against a real model (needs approval)",
+    )
+    smoke_cmd.add_argument("--model", required=True, choices=sorted(smoke.PRICES))
+    smoke_cmd.add_argument("--repetitions", type=int, default=3)
+    smoke_cmd.add_argument(
+        "--scenario", type=int, action="append", help="run only these scenarios (repeatable)"
+    )
     args = parser.parse_args(argv)
     if args.command == "setup-checkpoints":
         return _setup_checkpoints()
+    if args.command == "agent-smoke":
+        out = asyncio.run(smoke.run(args.model, args.repetitions, args.scenario))
+        sys.stdout.write(f"Results in {out}\n")
+        return 0
 
     try:
         settings = OperatorSettings()
