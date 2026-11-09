@@ -131,6 +131,18 @@ Modes are `latency` (needs `latency_ms`), `error`, `hang` and `commit_then_fail`
 uv run northwind-backoffice export-openapi
 ```
 
+## Knowledge base
+
+Support documents live in `knowledge_base/`, one Markdown file per document with YAML front matter. `knowledge_base/README.md` describes the format, how the corpus was written and the deliberately difficult content.
+
+After adding or changing a document, check it:
+
+```sh
+uv run northwind-knowledge validate
+```
+
+The command checks front matter and structure, then compares every stated fact (plan prices and speeds, credit limits, booking rules, device names) with the backoffice plan catalogue (`northwind_backoffice.catalogue`), the backoffice settings defaults and the agent policy (`agent_core.policy`). It opens no connection and calls no API. The same check runs as a unit test.
+
 ## Database migrations
 
 The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`.
@@ -167,6 +179,7 @@ The repository is a uv workspace: several Python packages in one repository, sha
 | Member | Path | Import name |
 |---|---|---|
 | `northwind-agent-core` | `packages/agent_core` | `agent_core` |
+| `northwind-knowledge` | `packages/knowledge` | `northwind_knowledge` |
 | `northwind-api` | `services/api` | `northwind_api` |
 | `northwind-backoffice` | `services/backoffice` | `northwind_backoffice` |
 

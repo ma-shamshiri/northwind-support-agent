@@ -1,0 +1,16 @@
+[project]
+name = "northwind-knowledge"
+version = "0.1.0"
+description = "Knowledge base loading, chunking, embeddings, ingestion, retrieval and retrieval evaluation."
+requires-python = "==3.12.*"
+dependencies = [
+    "pyyaml>=6.0.3",
+]
+
+[project.scripts]
+# For example `uv run northwind-knowledge validate`.
+northwind-knowledge = "northwind_knowledge.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"

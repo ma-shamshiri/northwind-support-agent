@@ -47,8 +47,8 @@ class Settings(DatabaseSettings):
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Hard business limits. They hold even if the agent is fooled or buggy, and sit
-    # well above the agent's own approval policy (credits over $10 need a human), so
-    # they only ever stop requests the agent should never have made.
+    # well above the agent's own approval policy (credits over $10 need a human;
+    # agent_core.policy), so they only ever stop requests the agent should never make.
     max_single_credit_cents: int = Field(default=5000, gt=0)
     max_credit_cents_per_30_days: int = Field(default=10000, gt=0)
     plan_change_cooldown_days: int = Field(default=30, ge=0)

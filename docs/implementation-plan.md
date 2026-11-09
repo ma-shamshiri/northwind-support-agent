@@ -186,8 +186,9 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 ### M7. Human approval
 
 - Goal: sensitive actions pause for an operator and resume safely.
-- Deliverables: policy limits; LangGraph interrupts for over-limit credits and plan changes; approval API; operator console view; append-only audit log.
-- Acceptance: an over-limit credit pauses and executes only after approval (test); rejection ends with a customer-facing explanation (test); a duplicate approval does not execute twice (test); every decision has an audit row with actor and timestamp.
+- Deliverables: policy limits (`agent_core.policy`, threshold defined in M4); LangGraph interrupts for over-limit credits and plan changes; approval API; operator console view; append-only audit log.
+- Requirement from the knowledge base (M4 review): the credit policy says split credits for the same problem count as one combined credit. The approval check must therefore compare the sum of the requested credit and the credits already issued for the same conversation or the same problem within a recent window (window length decided in M7) against the threshold, not only the single amount.
+- Acceptance: an over-limit credit pauses and executes only after approval (test); two credits that are each under the threshold but together exceed it for the same conversation or problem within the window pause for approval (test), while the same amounts for unrelated problems or outside the window do not (test); rejection ends with a customer-facing explanation (test); a duplicate approval does not execute twice (test); every decision has an audit row with actor and timestamp.
 - Verification: pytest; manual console walkthrough.
 - Reduced depth if needed: console shows pending approvals only, without conversation review.
 - Commits: interrupts and approval API; operator console; audit log.

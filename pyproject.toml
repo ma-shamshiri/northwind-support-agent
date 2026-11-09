@@ -7,12 +7,13 @@
 required-version = ">=0.13.7"
 
 [tool.uv.workspace]
-members = ["packages/agent_core", "services/api", "services/backoffice"]
+members = ["packages/agent_core", "packages/knowledge", "services/api", "services/backoffice"]
 
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }
 northwind-api = { workspace = true }
 northwind-backoffice = { workspace = true }
+northwind-knowledge = { workspace = true }
 
 [dependency-groups]
 # Installed by a plain `uv sync`. The members are listed so that every workspace
@@ -24,10 +25,12 @@ dev = [
     "northwind-agent-core",
     "northwind-api",
     "northwind-backoffice",
+    "northwind-knowledge",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
     "ruff>=0.17.4",
+    "types-pyyaml>=6.0.12.20261103",
 ]
 
 [tool.alembic]
@@ -64,7 +67,7 @@ select = [
 
 [tool.ruff.lint.isort]
 # Workspace packages sort as first-party everywhere, including in tests.
-known-first-party = ["agent_core", "northwind_api", "northwind_backoffice"]
+known-first-party = ["agent_core", "northwind_api", "northwind_backoffice", "northwind_knowledge"]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest relies on plain assert statements.
@@ -80,6 +83,8 @@ plugins = ["pydantic.mypy"]
 files = [
     "packages/agent_core/src",
     "packages/agent_core/tests",
+    "packages/knowledge/src",
+    "packages/knowledge/tests",
     "services/api/migrations",
     "services/api/src",
     "services/api/tests",
@@ -89,7 +94,12 @@ files = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["packages/agent_core/tests", "services/api/tests", "services/backoffice/tests"]
+testpaths = [
+    "packages/agent_core/tests",
+    "packages/knowledge/tests",
+    "services/api/tests",
+    "services/backoffice/tests",
+]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.
 addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config"]
