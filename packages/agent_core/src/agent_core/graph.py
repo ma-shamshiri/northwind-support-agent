@@ -282,6 +282,8 @@ def build_graph(
                 continue
             emit(activity(call["name"]))
             key = pending[call_id]
+            if key is not None and ctx.before_write is not None:
+                await ctx.before_write()
             result = await execute_tool(call["name"], parsed, ctx, key)
             if result.credited_cents and key is not None and key not in counted:
                 credited += result.credited_cents
@@ -440,15 +442,17 @@ class Agent:
         }
 
     async def stream(
-        self, ctx: AgentContext, text: str | None
+        self, ctx: AgentContext, text: str | None, message_id: str | None = None
     ) -> AsyncIterator[AgentEvent | TurnOutcome]:
         """Runs a turn for `text`, or finishes the unfinished run when `text` is None.
 
         Yields ToolActivity and ReplyDelta events as they happen, then the TurnOutcome
-        last. Checkpointing is the same as for `run`.
+        last. Checkpointing is the same as for `run`. `message_id` (the API's message
+        ID) is kept on the customer message in the checkpoint, so a later process can
+        tell which message the checkpointed run belongs to (`turn_message_id`).
         """
         graph_input: AgentState | None = (
-            None if text is None else {"messages": [HumanMessage(content=text)]}
+            None if text is None else {"messages": [HumanMessage(content=text, id=message_id)]}
         )
         final: dict[str, Any] = {}
         async for part in self.graph.astream(
@@ -472,6 +476,28 @@ class Agent:
         """True if an earlier run of this thread stopped mid-turn (crash or timeout)."""
         snapshot = await self.graph.aget_state(self._config(ctx))
         return bool(snapshot.next)
+
+    async def turn_message_id(self, ctx: AgentContext) -> str | None:
+        """The ID of the customer message the latest checkpointed run answers, finished
+        or not. None if the thread has no run yet."""
+        snapshot = await self.graph.aget_state(self._config(ctx))
+        messages: list[BaseMessage] = snapshot.values.get("messages", [])
+        start = snapshot.values.get("turn_start")
+        if start is None or "prepare" in snapshot.next:
+            # The run stopped before `prepare` set turn_start (which still points at
+            # the previous turn): the newest customer message is the run's.
+            start = max(
+                (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=None
+            )
+        if start is None or start >= len(messages):
+            return None
+        return messages[start].id
+
+    async def finished(self, ctx: AgentContext) -> TurnOutcome:
+        """The outcome of the latest run, which completed: for a process that died after
+        the run ended but before the API stored its reply."""
+        snapshot = await self.graph.aget_state(self._config(ctx))
+        return _outcome(cast(AgentState, snapshot.values))
 
     async def resume(self, ctx: AgentContext) -> TurnOutcome:
         """Finishes the unfinished run from its last checkpoint. Pending writes run with

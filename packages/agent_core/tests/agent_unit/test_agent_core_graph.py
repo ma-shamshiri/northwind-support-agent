@@ -7,6 +7,7 @@ backoffice in agent_integration.
 """
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -262,3 +263,31 @@ async def test_every_reply_kind_is_accepted(offline_context: ContextFactory, kin
     outcome = await agent.run(offline_context(), "Hi")
     assert outcome.reply is not None
     assert outcome.reply["kind"] == kind
+
+
+class _LostTurnError(Exception):
+    pass
+
+
+async def test_the_write_check_runs_before_every_write_and_can_stop_it(
+    offline_context: ContextFactory, knowledge: Any
+) -> None:
+    # The API's lease check: a run that may no longer act must not send its write.
+    checks: list[str] = []
+
+    async def lost() -> None:
+        checks.append("checked")
+        raise _LostTurnError
+
+    agent, _ = _agent(
+        [
+            call("search_knowledge", "s", query="evening drops"),
+            call("request_human_handoff", "h", reason="customer_request", summary="Wants a human."),
+        ]
+    )
+    ctx = replace(offline_context(), before_write=lost)
+    # NoHandoffs fails the test if the write is attempted; _LostTurnError shows it was not.
+    with pytest.raises(_LostTurnError):
+        await agent.run(ctx, "I want a human")
+    # Reads are not checked; the one write was, once.
+    assert checks == ["checked"]

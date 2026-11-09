@@ -85,6 +85,14 @@ class Settings(DatabaseSettings):
     # every event (milestone A). Shortened to two minutes once the turn has ended.
     # Without the buffer, a reconnecting client gets the stored reply from Postgres.
     stream_buffer_ttl_seconds: int = Field(default=600, ge=120, le=86_400)
+    # The lease on a running turn (runner.py): renewed every third of this; once it
+    # has run out, another process may take the turn over. Shorter means faster
+    # recovery after a crash, at the cost of more renewals.
+    turn_lease_seconds: float = Field(default=15.0, gt=0, le=120)
+    # At shutdown, how long running turns get to finish before they are stopped and
+    # their leases released for another process. Keep it below the platform's own
+    # limit (Kubernetes: terminationGracePeriodSeconds, 30 by default).
+    shutdown_grace_seconds: float = Field(default=20.0, ge=0, le=300)
 
     @field_validator("cors_allowed_origins")
     @classmethod

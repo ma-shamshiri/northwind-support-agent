@@ -8,6 +8,7 @@ the run's `context` (from checkpoint 4); it is not part of the checkpointed stat
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -55,3 +56,7 @@ class AgentContext:
     backoffice: BackofficeClient
     knowledge: KnowledgeSearch
     handoffs: HandoffRecorder
+    # Awaited before every write: raises if this run may no longer act, so a process
+    # that lost its turn to another one cannot send a write it decided on afterwards
+    # (the API's turn lease). None: no check.
+    before_write: Callable[[], Awaitable[None]] | None = None

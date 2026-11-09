@@ -18,7 +18,7 @@ from agent_core.checkpoints import open_pool
 from agent_core.context import KnowledgeSearch
 from agent_core.graph import Agent
 from agent_core.knowledge import KnowledgeRetriever
-from northwind_api import __version__, agent
+from northwind_api import __version__, agent, turns
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
@@ -94,7 +94,12 @@ def create_app(
                 agent=the_agent,
                 sessions=sessions,
                 buffer=turn_events,
+                # Resolved when a turn is taken over, after the state below exists.
+                context_for=lambda thread_id, account_id: turns.context_for_account(
+                    app.state.resources, account_id, thread_id
+                ),
                 timeout_seconds=settings.agent_turn_timeout_seconds,
+                lease_seconds=settings.turn_lease_seconds,
             )
             if the_agent is not None
             else None
@@ -115,8 +120,10 @@ def create_app(
         try:
             yield
         finally:
+            # Runs after uvicorn has stopped accepting connections and has waited for
+            # open responses (up to --timeout-graceful-shutdown).
             if runner is not None:
-                await runner.close()
+                await runner.shutdown(settings.shutdown_grace_seconds)
             if embeddings is not None:
                 await embeddings.close()
             await checkpoint_pool.close()

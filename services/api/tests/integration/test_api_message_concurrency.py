@@ -89,7 +89,15 @@ async def test_second_insert_waits_and_returns_the_committed_original(
             )
             # A has not committed. B's insert must now block on the unique index.
             racing = asyncio.create_task(
-                create_user_message(b, principal, thread_id, client_id, "same message")
+                create_user_message(
+                    b,
+                    principal,
+                    thread_id,
+                    client_id,
+                    "same message",
+                    lease_owner="test",
+                    lease_seconds=15,
+                )
             )
             await _wait_until_a_backend_waits_on_a_lock(db_engine)
             assert not racing.done()

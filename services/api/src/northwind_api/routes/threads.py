@@ -16,7 +16,8 @@ from northwind_api import threads, turns
 from northwind_api.auth import CurrentPrincipal, require_role
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
-from northwind_api.models import Role
+from northwind_api.models import Role, TurnStatus
+from northwind_api.runner import ShuttingDownError
 from northwind_api.schemas import (
     MessageCreateIn,
     MessageListOut,
@@ -134,11 +135,18 @@ async def create_message(
     runner = state.runner
     if runner is None or state.knowledge is None:
         raise ApiError(503, "agent_unavailable", "The assistant is not available right now.")
+    if runner.draining:
+        raise _shutting_down()
     streaming = "text/event-stream" in request.headers.get("accept", "")
-    await turns.expire_abandoned_turns(db, thread_id, state.settings.agent_turn_timeout_seconds)
     try:
         stored = await threads.create_user_message(
-            db, principal, thread_id, body.client_message_id, body.content
+            db,
+            principal,
+            thread_id,
+            body.client_message_id,
+            body.content,
+            lease_owner=runner.owner,
+            lease_seconds=runner.lease_seconds,
         )
     except threads.IdempotencyConflictError:
         raise ApiError(
@@ -147,21 +155,34 @@ async def create_message(
             "This client_message_id was already used with different content.",
         ) from None
     except threads.TurnInProgressError:
-        raise _turn_in_progress(await threads.running_turn_id(db, thread_id)) from None
+        running = await threads.running_turn_id(db, thread_id)
+        if running is not None:
+            # A turn whose process died would otherwise block the thread.
+            await runner.take_over_if_expired(running)
+        raise _turn_in_progress(running) from None
     if stored is None:
         raise _thread_not_found()
     if stored.created and stored.turn_id is not None:
         ctx = turns.context(state, principal, thread_id)
-        task = await runner.start(stored.turn_id, ctx, stored.message)
+        try:
+            task = await runner.start(stored.turn_id, ctx, stored.message)
+        except ShuttingDownError:
+            # Stored just as shutdown began: the lease runs out and a retry of this
+            # message, on another process, takes the turn over.
+            raise _shutting_down() from None
         if streaming:
             return _event_stream(state, stored.turn_id, None, status_code=201)
         # Shielded: a client that disconnects cancels this request, not the turn.
         result = await asyncio.shield(task)
     else:
-        if streaming and stored.turn_id is not None:
+        result = await turns.view(db, stored.message)
+        if result.running and result.turn_id is not None:
+            await runner.take_over_if_expired(result.turn_id)
+        if streaming and result.turn_id is not None:
             return _event_stream(
-                state, stored.turn_id, valid_last_event_id(last_event_id), status_code=200
+                state, result.turn_id, valid_last_event_id(last_event_id), status_code=200
             )
+        # Read again: an abandoned takeover may have just finished the turn.
         result = await turns.view(db, stored.message)
         if result.running:
             raise _turn_in_progress(result.turn_id)
@@ -192,6 +213,9 @@ async def turn_events(
     turn = await threads.get_turn(db, principal, thread_id, turn_id)
     if turn is None:
         raise ApiError(404, "not_found", "Turn not found.")
+    if turn.status == TurnStatus.RUNNING and state.runner is not None:
+        # Only after the visibility check: a stranger's request never moves a turn.
+        await state.runner.take_over_if_expired(turn.id)
     return _event_stream(state, turn.id, valid_last_event_id(last_event_id))
 
 
@@ -205,6 +229,15 @@ def _event_stream(
         # No caching, and no buffering by proxies such as nginx: events must arrive
         # as they happen.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _shutting_down() -> ApiError:
+    return ApiError(
+        503,
+        "shutting_down",
+        "This server is restarting. Retry in a moment.",
+        headers={"Retry-After": "2"},
     )
 
 

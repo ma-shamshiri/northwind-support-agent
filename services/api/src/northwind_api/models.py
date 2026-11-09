@@ -205,13 +205,15 @@ class Message(Base):
 
 class AgentTurn(Base):
     """One agent run for one customer message: what makes a retried request return the
-    stored reply instead of running the agent again. Minimal by design; M6 adds a
-    lease so a turn interrupted by a crash can be taken over."""
+    stored reply instead of running the agent again. A running turn has a lease: the
+    process running it renews `lease_expires_at`; once that has passed, another
+    process may take the turn over, as attempt + 1 (leases.py)."""
 
     __tablename__ = "agent_turns"
     __table_args__ = (
         CheckConstraint("status IN ('running', 'completed', 'failed')", name="status_valid"),
         CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="finished_when_done"),
+        CheckConstraint("attempt >= 1", name="attempt_positive"),
         # One running turn per thread, enforced by the database: two turns at once
         # would interleave in the same LangGraph thread.
         Index(
@@ -241,6 +243,13 @@ class AgentTurn(Base):
     error_code: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = _created_at()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Which process runs the turn and until when, by the database clock. NULL on turns
+    # from before leases existed: treated as expired.
+    lease_owner: Mapped[str | None] = mapped_column(Text)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 1 for the first run; each takeover adds one. Only the current attempt may store
+    # the turn's outcome.
+    attempt: Mapped[int] = mapped_column(Integer, server_default=text("1"))
 
 
 class HandoffRequest(Base):

@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from northwind_api import leases
 from northwind_api.models import AgentTurn, Message, MessageRole, Role, Thread, TurnStatus
 from northwind_api.sessions import Principal
 
@@ -116,9 +117,13 @@ async def create_user_message(
     thread_id: uuid.UUID,
     client_message_id: uuid.UUID,
     content: str,
+    *,
+    lease_owner: str,
+    lease_seconds: float,
 ) -> StoredMessage | None:
     """Stores a customer message exactly once per (thread, client_message_id), with
-    the running agent turn that will answer it, in one transaction.
+    the running agent turn that will answer it, in one transaction. The turn's lease
+    starts held by `lease_owner`, so no other process can take a new turn over.
 
     Returns None if the thread is not visible. Raises IdempotencyConflictError if
     the client_message_id was already used in this thread with different content,
@@ -154,6 +159,9 @@ async def create_user_message(
             thread_id=thread_id,
             user_message_id=inserted.id,
             status=TurnStatus.RUNNING,
+            lease_owner=lease_owner,
+            lease_expires_at=leases.expires(lease_seconds),
+            attempt=1,
         )
         db.add(turn)
         try:
