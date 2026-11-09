@@ -43,7 +43,7 @@ services/backoffice/   Simulated business systems, idempotent writes, faults    
 services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (skeleton and approval policy; graph in M5)
-packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion; retrieval in M4)
+packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval; eval in M4)
 frontend/              Next.js + TypeScript: customer view, operator console       (planned, M6)
 knowledge_base/        Knowledge base source documents                             (exists)
 evals/                 Eval sets and harness                                       (planned, M4/M8)
@@ -78,6 +78,7 @@ git config core.hooksPath .githooks
 | Regenerate the backoffice contract | `uv run northwind-backoffice export-openapi` (commit `openapi.json` with the change) |
 | Validate the knowledge base | `uv run northwind-knowledge validate` |
 | Ingest the knowledge base | `uv run northwind-knowledge ingest --dry-run` first; real run calls OpenAI (paid, needs approval); `--provider fake` offline |
+| Compare search methods | `uv run northwind-knowledge search "<query>"` (one small OpenAI call; `--provider fake` offline) |
 | Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |

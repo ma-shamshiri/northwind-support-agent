@@ -154,7 +154,15 @@ Ingestion loads the documents into the knowledge tables of the API database (`DA
 | Ingest with OpenAI (`text-embedding-3-small`, 1536 dimensions) | `uv run northwind-knowledge ingest` |
 | Another model, size or chunking profile | add `--model text-embedding-3-large`, `--dimensions 512`, `--profile sections-2000-plain` |
 
-**Cost.** Only real ingestion and evaluation runs call OpenAI, and only they need `OPENAI_API_KEY`. Tests and CI never call it: they use a deterministic fake provider, and the test fixtures blank the key. Each real run prints the token count the API reported; record it with the run. Run `--dry-run` first to see how many inputs and characters would be sent.
+### Searching
+
+```sh
+uv run northwind-knowledge search "my internet drops every evening"
+```
+
+prints the top results of keyword, vector and hybrid search side by side (`-k` sets how many, `--include-superseded` adds superseded documents). Vector and hybrid search embed the query, a single small OpenAI call. To experiment offline, ingest with `--provider fake` and search with `--provider fake`; fake embeddings only reflect shared words, so the vector column is not meaningful then.
+
+**Cost.** Only real ingestion, searches and evaluation runs call OpenAI, and only they need `OPENAI_API_KEY`. Tests and CI never call it: they use a deterministic fake provider, and the test fixtures blank the key. Each real run prints the token count the API reported; record it with the run. Run `--dry-run` first to see how many inputs and characters would be sent.
 
 ## Database migrations
 

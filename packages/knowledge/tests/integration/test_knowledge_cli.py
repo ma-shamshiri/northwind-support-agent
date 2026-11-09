@@ -45,3 +45,22 @@ def test_real_openai_run_without_a_key_stops(capsys: pytest.CaptureFixture[str])
     # The fixture blanks OPENAI_API_KEY, so this never reaches the network.
     assert _ingest() == 2
     assert "OPENAI_API_KEY is not set" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("database")
+def test_search_prints_all_three_methods(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _ingest("--provider", "fake") == 0
+    capsys.readouterr()
+    assert main(["search", "--provider", "fake", "-k", "3", "NW-G5e reset"]) == 0
+    out = capsys.readouterr().out
+    header = next(line for line in out.splitlines() if "keyword" in line)
+    assert header.split() == ["keyword", "|", "vector", "|", "hybrid"]
+    assert " 1. nw-g5e-reset" in out
+    assert " 3. " in out
+    assert "query embedding tokens: 3" in out
+
+
+@pytest.mark.usefixtures("database")
+def test_search_with_openai_needs_a_key(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["search", "anything"]) == 2
+    assert "OPENAI_API_KEY is not set" in capsys.readouterr().err

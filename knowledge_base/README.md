@@ -32,7 +32,9 @@ other_amounts: ["$1.50"]         # optional: example amounts that are not system
 ---
 ```
 
-The body has one `# ` heading (the title), then `## ` sections, with `###` used sparingly. Each `## ` section covers one procedure or topic. Section headings must be unique within a document.
+The body has one `# ` heading (the title), then `## ` sections, with `###` used sparingly. Each `## ` section covers one procedure or topic; retrieval splits documents on these boundaries. Section headings must be unique within a document, and `Introduction` is reserved for the text before the first section.
+
+Superseded documents are ingested but excluded from retrieval by default.
 
 ## Consistency with the backoffice
 

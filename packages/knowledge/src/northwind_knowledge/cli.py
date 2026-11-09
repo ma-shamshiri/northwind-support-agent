@@ -4,6 +4,7 @@
     uv run northwind-knowledge ingest --dry-run
     uv run northwind-knowledge ingest [--profile P] [--model M] [--dimensions N]
     uv run northwind-knowledge ingest --provider fake
+    uv run northwind-knowledge search "my internet drops every evening" [-k 5]
 
 `validate` checks every document's front matter and structure, then its consistency
 with the backoffice and the agent policy (facts.py). It prints every problem and
@@ -14,6 +15,10 @@ It needs DATABASE_URL. With the default OpenAI provider it needs OPENAI_API_KEY 
 makes paid API calls, but only for chunks that have no embedding yet; `--dry-run`
 reports how many inputs and characters would be embedded without calling anything.
 `--provider fake` uses the offline test embeddings.
+
+`search` prints keyword, vector and hybrid results side by side. Vector and hybrid
+search embed the query, which is one small paid call with the OpenAI provider; use
+`--provider fake` against a database ingested with `--provider fake` to stay offline.
 
 Paths are relative to the current directory; run commands from the repository root.
 """
@@ -40,6 +45,7 @@ from northwind_knowledge.embeddings import (
 )
 from northwind_knowledge.facts import check_documents
 from northwind_knowledge.ingest import IngestReport, ingest
+from northwind_knowledge.retrieval import Method, RetrievalConfig, RetrievedChunk, search
 
 DEFAULT_KNOWLEDGE_BASE = Path("knowledge_base")
 
@@ -140,6 +146,69 @@ def _format_report(report: IngestReport) -> str:
     return "\n".join(lines) + "\n"
 
 
+async def _search(args: argparse.Namespace) -> int:
+    try:
+        settings = KnowledgeSettings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+    provider = _provider(args, settings)
+    if provider is None:
+        return 2
+    model, dimensions = _space(args)
+    config = RetrievalConfig(profile=args.profile, model=model, dimensions=dimensions)
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        embedded = await provider.embed([args.query])
+        async with session_factory(engine)() as session:
+            results = {
+                method: await search(
+                    session,
+                    args.query,
+                    method=method,
+                    k=args.k,
+                    config=config,
+                    query_vector=embedded.vectors[0],
+                    include_superseded=args.include_superseded,
+                )
+                for method in Method
+            }
+    finally:
+        await engine.dispose()
+        if isinstance(provider, OpenAIEmbeddings):
+            await provider.close()
+    sys.stdout.write(
+        f"Query: {args.query}\n"
+        f"Profile {config.profile}; model {model}, {dimensions} dimensions;"
+        f" query embedding tokens: {embedded.tokens}\n\n"
+    )
+    sys.stdout.write(_side_by_side(results, args.k))
+    return 0
+
+
+_COLUMN = 40
+
+
+def _side_by_side(results: dict[Method, list[RetrievedChunk]], k: int) -> str:
+    def cell(text: str) -> str:
+        return text if len(text) <= _COLUMN else text[: _COLUMN - 3] + "..."
+
+    lines = ["    " + " | ".join(cell(m.value).ljust(_COLUMN) for m in Method).rstrip()]
+    lines.append("    " + "-+-".join("-" * _COLUMN for _ in Method))
+    for rank in range(k):
+        rows: list[list[str]] = [[], [], []]
+        for method in Method:
+            hits = results[method]
+            hit = hits[rank] if rank < len(hits) else None
+            rows[0].append(cell(hit.document_id if hit else ""))
+            rows[1].append(cell(f"  {hit.section}" if hit else ""))
+            rows[2].append(cell(f"  score {hit.score:.4f}" if hit else ""))
+        for index, row in enumerate(rows):
+            prefix = f"{rank + 1:>2}. " if index == 0 else "    "
+            lines.append(prefix + " | ".join(value.ljust(_COLUMN) for value in row).rstrip())
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="northwind-knowledge", description="Knowledge base commands."
@@ -160,12 +229,26 @@ def main(argv: list[str] | None = None) -> int:
     ingest_cmd.add_argument(
         "--dry-run", action="store_true", help="report what would be embedded; call nothing"
     )
+    search_cmd = commands.add_parser("search", help="compare keyword, vector and hybrid search")
+    search_cmd.add_argument("query")
+    search_cmd.add_argument("-k", type=int, default=5, help="results per method (default 5)")
+    search_cmd.add_argument("--profile", choices=sorted(PROFILES), default=DEFAULT_PROFILE.name)
+    search_cmd.add_argument("--provider", choices=["openai", "fake"], default="openai")
+    search_cmd.add_argument(
+        "--model", choices=sorted(OPENAI_DEFAULT_DIMENSIONS), default=DEFAULT_OPENAI_MODEL
+    )
+    search_cmd.add_argument("--dimensions", type=int, help="default: the model's full size")
+    search_cmd.add_argument(
+        "--include-superseded", action="store_true", help="also search superseded documents"
+    )
     args = parser.parse_args(argv)
 
     if args.command == "validate":
         return _validate(args.knowledge_base)
     if args.command == "ingest":
         return asyncio.run(_ingest(args))
+    if args.command == "search":
+        return asyncio.run(_search(args))
     raise AssertionError(f"unhandled command {args.command}")
 
 

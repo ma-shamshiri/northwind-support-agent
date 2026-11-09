@@ -10,7 +10,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). Holds the approval policy constant now. |
-| `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion. No HTTP code. |
+| `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
@@ -197,6 +197,18 @@ Embeddings are content-addressed: `kb_embeddings` is keyed by (model, dimensions
 A chunk's embedded input can start with a short contextual header (document title and section path) so that a step like "Release the button" still names its device and procedure. The original text is stored separately for display and citations. Whether the header is used is part of the chunking profile (`sections-2000-ctx`, `sections-2000-plain`), so both can be evaluated.
 
 Identifiers such as `NW-G5e` and `E-104` are indexed in compact form (`nwg5e`, `e104`) through Postgres's `simple` text-search configuration, because the default parser splits `E-104` into `e` and `-104` and gives `NW-G5` and `NW-G5e` the shared term `nw`.
+
+### Retrieval
+
+`northwind_knowledge.retrieval.search(session, query, method=..., k=..., config=..., query_vector=...)` is the single entry point, used by the evaluation runner and, from M5, by the agent. It returns chunks with document id, title, section, section path, text and a score, best first. The caller embeds the query, so it can batch queries and account for tokens.
+
+| Method | How it ranks | Notes |
+|---|---|---|
+| Keyword | Postgres full-text search, `ts_rank_cd` | The query's words are combined with OR (`plainto_tsquery` would require every word, which a long customer question rarely satisfies). Identifiers are removed from the text and matched in compact form, so `NW-G5` never matches the NW-G5e. Titles, headings and identifiers weigh most. |
+| Vector | Cosine distance (`<=>`) | Only embeddings of the configured model and dimensions are compared. Exact search. |
+| Hybrid | Reciprocal rank fusion of the top 50 of each | Score `sum(1 / (60 + rank))`. Ranks, not raw scores, are fused: `ts_rank_cd` values and cosine similarities are on unrelated scales whose spread changes per query, while a rank means the same in both lists. `rrf_k` and the candidate count are configurable. |
+
+Superseded documents are excluded unless `include_superseded=True`; the filter applies inside each method, before fusion. There is no reranker; ADR 0003 (end of M4) records whether one is worth evaluating.
 
 | Table | Holds | Key constraints |
 |---|---|---|
