@@ -10,9 +10,15 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.language_models.chat_models import BaseChatModel
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from redis.asyncio import Redis
 
-from northwind_api import __version__
+from agent_core.checkpoints import open_pool
+from agent_core.context import KnowledgeSearch
+from agent_core.graph import Agent
+from agent_core.knowledge import KnowledgeRetriever
+from northwind_api import __version__, agent
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
@@ -25,11 +31,15 @@ def create_app(
     settings: Settings | None = None,
     *,
     backoffice_transport: httpx.AsyncBaseTransport | None = None,
+    chat_model: BaseChatModel | None = None,
+    knowledge: KnowledgeSearch | None = None,
 ) -> FastAPI:
     """Builds the app. Settings are read from the environment unless given (tests).
 
-    `backoffice_transport` lets tests route backoffice calls to an in-process
-    backoffice app (httpx.ASGITransport) or a stub; by default calls go over HTTP.
+    Tests inject doubles: `backoffice_transport` routes backoffice calls to an
+    in-process backoffice app (httpx.ASGITransport) or a stub, `chat_model` replaces
+    the OpenAI model with a scripted one, and `knowledge` replaces the search that
+    would embed queries with OpenAI. By default all three are real.
     """
     settings = settings or Settings()
     # No-op if logging is already configured (for example by a test runner).
@@ -50,17 +60,39 @@ def create_app(
             ),
             transport=backoffice_transport,
         )
+        sessions = create_session_factory(engine)
+        # The checkpointer's own pool (agent_core.checkpoints); its tables must exist
+        # (`northwind-api setup-checkpoints`) before the first turn.
+        checkpoint_pool = open_pool(settings.database_url.get_secret_value())
+        await checkpoint_pool.open()
+        model = chat_model or agent.chat_model(settings)
+        embeddings = None if knowledge is not None else agent.embeddings(settings)
+        search = knowledge or (KnowledgeRetriever(sessions, embeddings) if embeddings else None)
         app.state.resources = AppState(
             settings=settings,
             engine=engine,
-            session_factory=create_session_factory(engine),
+            session_factory=sessions,
             redis=redis,
             backoffice_http=backoffice_http,
             sandboxes=SandboxProvisioner(backoffice_http, settings.backoffice_provisioner_token),
+            agent=Agent(
+                model,
+                model_name=settings.agent_model,
+                # The pool is typed for tuple rows; dict_row is set in its kwargs.
+                checkpointer=AsyncPostgresSaver(checkpoint_pool),  # type: ignore[arg-type]
+                limits=agent.limits(settings),
+            )
+            if model is not None
+            else None,
+            knowledge=search,
+            handoffs=agent.HandoffStore(sessions),
         )
         try:
             yield
         finally:
+            if embeddings is not None:
+                await embeddings.close()
+            await checkpoint_pool.close()
             await backoffice_http.aclose()
             await redis.aclose()
             await engine.dispose()

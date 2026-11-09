@@ -4,8 +4,10 @@ from datetime import datetime
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage
 from sqlalchemy import Engine, text
 
+from agent_core.testing import ScriptedChatModel, respond
 from northwind_api.security import hash_password
 
 pytestmark = pytest.mark.integration
@@ -97,9 +99,9 @@ async def test_customer_cannot_see_another_customers_thread(client: httpx.AsyncC
     posted = await client.post(f"/v1/threads/{thread_id}/messages", json=_message(), headers=other)
     assert posted.status_code == 404
     assert (await client.get("/v1/threads", headers=other)).json()["items"] == []
-    # The owner's thread is unaffected: still exactly one message.
+    # The owner's thread is unaffected: still one message and its reply.
     owner_view = await client.get(f"/v1/threads/{thread_id}/messages", headers=owner)
-    assert len(owner_view.json()["items"]) == 1
+    assert [m["role"] for m in owner_view.json()["items"]] == ["user", "assistant"]
 
 
 async def test_operator_reads_all_threads_but_cannot_write(
@@ -114,7 +116,9 @@ async def test_operator_reads_all_threads_but_cannot_write(
     assert {t["id"] for t in listing} == {first_thread, second_thread}
     assert (await client.get(f"/v1/threads/{first_thread}", headers=operator)).status_code == 200
     messages = await client.get(f"/v1/threads/{first_thread}/messages", headers=operator)
-    assert [m["content"] for m in messages.json()["items"]] == ["hi"]
+    items = messages.json()["items"]
+    assert [m["role"] for m in items] == ["user", "assistant"]
+    assert items[0]["content"] == "hi"
 
     create = await client.post("/v1/threads", json={}, headers=operator)
     post = await client.post(
@@ -152,11 +156,12 @@ async def test_retried_message_returns_the_original(client: httpx.AsyncClient) -
     assert first.status_code == 201
     assert retry.status_code == 200
     assert retry.json() == first.json()
-    assert first.json()["role"] == "user"
-    assert first.json()["client_message_id"] == body["client_message_id"]
+    user_message = first.json()["user_message"]
+    assert user_message["role"] == "user"
+    assert user_message["client_message_id"] == body["client_message_id"]
 
     listing = await client.get(f"/v1/threads/{thread_id}/messages", headers=auth)
-    assert listing.json()["items"] == [first.json()]
+    assert listing.json()["items"] == [user_message, *first.json()["replies"]]
 
 
 async def test_reused_client_message_id_with_other_content_conflicts(
@@ -174,7 +179,8 @@ async def test_reused_client_message_id_with_other_content_conflicts(
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "idempotency_conflict"
     listing = await client.get(f"/v1/threads/{thread_id}/messages", headers=auth)
-    assert [m["content"] for m in listing.json()["items"]] == ["first"]
+    items = listing.json()["items"]
+    assert [m["content"] for m in items if m["role"] == "user"] == ["first"]
 
 
 async def test_same_client_message_id_in_another_thread_is_a_new_message(
@@ -186,7 +192,7 @@ async def test_same_client_message_id_in_another_thread_is_a_new_message(
     one = await client.post(f"/v1/threads/{first}/messages", json=body, headers=auth)
     two = await client.post(f"/v1/threads/{second}/messages", json=body, headers=auth)
     assert (one.status_code, two.status_code) == (201, 201)
-    assert one.json()["id"] != two.json()["id"]
+    assert one.json()["user_message"]["id"] != two.json()["user_message"]["id"]
 
 
 async def test_only_new_messages_update_the_thread(client: httpx.AsyncClient) -> None:
@@ -202,7 +208,7 @@ async def test_only_new_messages_update_the_thread(client: httpx.AsyncClient) ->
     message = await client.post(f"/v1/threads/{thread_id}/messages", json=body, headers=auth)
     after_new = await updated_at()
     assert after_new > created
-    assert after_new == datetime.fromisoformat(message.json()["created_at"])
+    assert after_new >= datetime.fromisoformat(message.json()["user_message"]["created_at"])
 
     retry = await client.post(f"/v1/threads/{thread_id}/messages", json=body, headers=auth)
     assert retry.status_code == 200
@@ -214,8 +220,11 @@ async def test_messages_are_listed_oldest_first(client: httpx.AsyncClient) -> No
     thread_id = await _thread(client, auth)
     for content in ("one", "two", "three"):
         await client.post(f"/v1/threads/{thread_id}/messages", json=_message(content), headers=auth)
-    listing = await client.get(f"/v1/threads/{thread_id}/messages?limit=2", headers=auth)
-    assert [m["content"] for m in listing.json()["items"]] == ["one", "two"]
+    listing = await client.get(f"/v1/threads/{thread_id}/messages?limit=3", headers=auth)
+    items = listing.json()["items"]
+    # Each message is followed by its reply.
+    assert [m["role"] for m in items] == ["user", "assistant", "user"]
+    assert [items[0]["content"], items[2]["content"]] == ["one", "two"]
 
 
 @pytest.mark.parametrize(
@@ -237,19 +246,33 @@ async def test_invalid_message_is_rejected(client: httpx.AsyncClient, body: dict
 
 
 async def test_concurrent_identical_requests_store_one_message(
-    client: httpx.AsyncClient, db_engine: Engine
+    client: httpx.AsyncClient, db_engine: Engine, chat_model: ScriptedChatModel
 ) -> None:
     auth = await _customer(client)
     thread_id = await _thread(client, auth)
     body = _message("sent twice at once")
     path = f"/v1/threads/{thread_id}/messages"
 
+    async def slow(messages: object) -> AIMessage:
+        # Keeps the first turn running while the duplicate arrives.
+        await asyncio.sleep(0.5)
+        return respond("Answered once.")
+
+    chat_model.steps.append(slow)
     async with asyncio.timeout(10):
         responses = await asyncio.gather(
             client.post(path, json=body, headers=auth),
             client.post(path, json=body, headers=auth),
         )
-    assert sorted(r.status_code for r in responses) == [200, 201]
-    assert responses[0].json() == responses[1].json()
+    assert sorted(r.status_code for r in responses) == [201, 409]
+    busy = next(r for r in responses if r.status_code == 409)
+    assert busy.json()["error"]["code"] == "turn_in_progress"
+    assert busy.headers["Retry-After"] == "2"
+    retry = await client.post(path, json=body, headers=auth)
+    assert retry.status_code == 200
+    first = next(r for r in responses if r.status_code == 201)
+    assert retry.json() == first.json()
     with db_engine.connect() as conn:
-        assert conn.scalar(text("SELECT count(*) FROM messages")) == 1
+        assert conn.scalar(text("SELECT count(*) FROM messages WHERE role = 'user'")) == 1
+        assert conn.scalar(text("SELECT count(*) FROM agent_turns")) == 1
+    assert len(chat_model.calls) == 1

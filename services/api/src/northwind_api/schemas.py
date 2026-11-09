@@ -101,7 +101,17 @@ class MessageCreateIn(BaseModel):
         return value
 
 
+class CitationOut(BaseModel):
+    document_id: str
+    section_slug: str
+    title: str
+    section: str
+
+
 class MessageOut(BaseModel):
+    """A message as the customer sees it. Token usage and the model name are stored
+    for cost tracking but not shown here."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -110,7 +120,19 @@ class MessageOut(BaseModel):
     content: str
     client_message_id: uuid.UUID | None
     created_at: datetime
+    # The agent's messages only: what kind of reply it is ("apology" when the turn
+    # failed) and the knowledge-base sections it cites.
+    kind: str | None = None
+    citations: list[CitationOut] | None = None
 
 
 class MessageListOut(BaseModel):
     items: list[MessageOut]
+
+
+class TurnOut(BaseModel):
+    """The customer's message and the agent's replies to it, oldest first: usually one
+    reply; two when an interrupted earlier turn was finished first."""
+
+    user_message: MessageOut
+    replies: list[MessageOut]

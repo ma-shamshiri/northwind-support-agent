@@ -5,6 +5,10 @@
 [tool.uv]
 # Older uv versions may rewrite uv.lock differently; CI pins the same version.
 required-version = ">=0.13.7"
+# Supply-chain caution: regex (via tiktoken via langchain-openai) had three releases
+# on 2026-11-07..09; stay on the September release until newer ones have aged.
+# Revisit at M6.
+constraint-dependencies = ["regex<=2026.9.29"]
 
 [tool.uv.workspace]
 members = ["packages/agent_core", "packages/knowledge", "services/api", "services/backoffice"]

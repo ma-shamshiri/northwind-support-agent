@@ -13,6 +13,7 @@ for expiry checks.
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -20,12 +21,15 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
     LargeBinary,
     MetaData,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Deterministic constraint and index names, so migrations can refer to (and drop)
@@ -51,6 +55,12 @@ class Role(StrEnum):
 class MessageRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
+
+
+class TurnStatus(StrEnum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
 
 
 def _string_enum(enum: type[StrEnum]) -> Enum:
@@ -159,6 +169,22 @@ class Message(Base):
         # duplicate. NULLs are distinct in Postgres, so assistant rows never collide.
         UniqueConstraint("thread_id", "client_message_id"),
         Index(None, "thread_id", "created_at", "id"),
+        # Reply metadata exists only on the agent's messages (from M5).
+        CheckConstraint(
+            "role = 'assistant' OR (kind IS NULL AND citations IS NULL AND model IS NULL"
+            " AND input_tokens IS NULL AND output_tokens IS NULL"
+            " AND embedding_tokens IS NULL)",
+            name="reply_fields_only_on_assistant",
+        ),
+        CheckConstraint(
+            "kind IN ('answer', 'clarifying_question', 'no_information', 'action_result',"
+            " 'approval_pending', 'handoff', 'apology')",
+            name="kind_valid",
+        ),
+        CheckConstraint(
+            "input_tokens >= 0 AND output_tokens >= 0 AND embedding_tokens >= 0",
+            name="tokens_not_negative",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -166,4 +192,74 @@ class Message(Base):
     role: Mapped[MessageRole] = mapped_column(_string_enum(MessageRole))
     content: Mapped[str] = mapped_column(Text)
     client_message_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = _created_at()
+    # For the agent's messages: the reply kind ("apology" when the turn failed), the
+    # knowledge sections cited, and the model and tokens behind it (cost, M9).
+    kind: Mapped[str | None] = mapped_column(Text)
+    citations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    model: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    embedding_tokens: Mapped[int | None] = mapped_column(Integer)
+
+
+class AgentTurn(Base):
+    """One agent run for one customer message: what makes a retried request return the
+    stored reply instead of running the agent again. Minimal by design; M6 adds a
+    lease so a turn interrupted by a crash can be taken over."""
+
+    __tablename__ = "agent_turns"
+    __table_args__ = (
+        CheckConstraint("status IN ('running', 'completed', 'failed')", name="status_valid"),
+        CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="finished_when_done"),
+        # One running turn per thread, enforced by the database: two turns at once
+        # would interleave in the same LangGraph thread.
+        Index(
+            "uq_agent_turns_one_running_per_thread",
+            "thread_id",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("threads.id", ondelete="CASCADE"), index=True
+    )
+    user_message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), unique=True
+    )
+    status: Mapped[TurnStatus] = mapped_column(_string_enum(TurnStatus))
+    # The outcome of an earlier, interrupted run finished at the start of this turn,
+    # shown to the customer before this turn's reply.
+    resumed_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL")
+    )
+    assistant_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL")
+    )
+    error_code: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = _created_at()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HandoffRequest(Base):
+    """A request for a human colleague with the agent's case summary. No routing yet."""
+
+    __tablename__ = "handoff_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "reason IN ('customer_request', 'unresolved', 'policy', 'complaint')",
+            name="reason_valid",
+        ),
+        CheckConstraint("char_length(summary) BETWEEN 1 AND 1000", name="summary_length"),
+        # The same tool call recorded twice (a resumed run) is one case.
+        UniqueConstraint("thread_id", "tool_call_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    thread_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("threads.id", ondelete="CASCADE"))
+    tool_call_id: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()

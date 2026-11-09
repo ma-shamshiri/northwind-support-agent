@@ -58,6 +58,27 @@ class Settings(DatabaseSettings):
     # Timeout for each phase (read, write, pool) of a backoffice request; connecting
     # gets at most 2 seconds. There are no automatic retries (M10 adds a policy).
     backoffice_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    backoffice_agent_token: SecretStr
+
+    # The agent (M5). Without an OpenAI key the API still starts, but posting a message
+    # returns 503 agent_unavailable. Tests inject a scripted model instead.
+    openai_api_key: SecretStr | None = None
+    # Provisional default until the M5 smoke run chooses (decision 9).
+    agent_model: str = "gpt-6-luna"
+    # Reasoning models: how much they think before answering; reasoning tokens are
+    # billed as output. None leaves the provider's default.
+    agent_reasoning_effort: Literal["none", "low", "medium", "high"] | None = "low"
+    # Unset by default: reasoning models may reject a temperature.
+    agent_temperature: float | None = Field(default=None, ge=0, le=2)
+    # Caps every model call, so a confused model cannot run up cost.
+    agent_max_output_tokens: int = Field(default=2000, gt=0, le=32_000)
+    agent_max_model_calls: int = Field(default=6, ge=2, le=12)
+    # The whole turn, including resuming an unfinished one; then the customer gets an
+    # apology and the failure is logged.
+    agent_turn_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    # One model request. One retry only: the retry policy for providers is M10's.
+    agent_model_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    agent_model_max_retries: int = Field(default=1, ge=0, le=3)
 
     @field_validator("cors_allowed_origins")
     @classmethod
@@ -77,6 +98,12 @@ class Settings(DatabaseSettings):
         if not re.fullmatch(r"https?://[^\s/]+", value.rstrip("/")):
             raise ValueError("must be an http:// or https:// base URL without a path")
         return value.rstrip("/")
+
+    @field_validator("openai_api_key")
+    @classmethod
+    def _empty_key_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
+        # OPENAI_API_KEY= in .env means "no key", not an empty key.
+        return value if value is not None and value.get_secret_value() else None
 
     @field_validator("redis_url")
     @classmethod

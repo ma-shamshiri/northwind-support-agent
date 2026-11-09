@@ -11,14 +11,19 @@ from dataclasses import dataclass
 
 from sqlalchemy import ColumnElement, func, select, true, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from northwind_api.models import Message, MessageRole, Role, Thread
+from northwind_api.models import AgentTurn, Message, MessageRole, Role, Thread, TurnStatus
 from northwind_api.sessions import Principal
 
 
 class IdempotencyConflictError(Exception):
     """The client reused a client_message_id with different content."""
+
+
+class TurnInProgressError(Exception):
+    """The thread already has a running agent turn; nothing was stored."""
 
 
 def can_read_thread(principal: Principal, owner_id: uuid.UUID) -> bool:
@@ -87,10 +92,13 @@ async def create_user_message(
     client_message_id: uuid.UUID,
     content: str,
 ) -> StoredMessage | None:
-    """Stores a customer message exactly once per (thread, client_message_id).
+    """Stores a customer message exactly once per (thread, client_message_id), with
+    the running agent turn that will answer it, in one transaction.
 
     Returns None if the thread is not visible. Raises IdempotencyConflictError if
-    the client_message_id was already used in this thread with different content.
+    the client_message_id was already used in this thread with different content,
+    and TurnInProgressError (storing nothing) if another turn of the thread is still
+    running: the unique index on running turns per thread decides.
 
     How retries stay safe: the insert says ON CONFLICT DO NOTHING on the unique
     (thread_id, client_message_id) constraint. A retry inserts nothing, so the
@@ -116,7 +124,16 @@ async def create_user_message(
     if inserted is not None:
         # Only a new message changes the thread; a retry leaves updated_at alone.
         await db.execute(update(Thread).where(Thread.id == thread_id).values(updated_at=func.now()))
-        await db.commit()
+        db.add(
+            AgentTurn(thread_id=thread_id, user_message_id=inserted.id, status=TurnStatus.RUNNING)
+        )
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if "uq_agent_turns_one_running_per_thread" in str(exc.orig):
+                raise TurnInProgressError from None
+            raise
         return StoredMessage(message=inserted, created=True)
 
     # A new statement in READ COMMITTED sees rows committed by other transactions,

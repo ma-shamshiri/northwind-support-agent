@@ -39,7 +39,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads; agent in M5)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
@@ -84,6 +84,7 @@ git config core.hooksPath .githooks
 | Recompute or compare saved runs | `uv run northwind-knowledge report <run>`; `... compare <run> ... --out <file>` (no API calls) |
 | Compare search methods | `uv run northwind-knowledge search "<query>"` (one small OpenAI call; `--provider fake` offline) |
 | Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
+| Create the agent's checkpoint tables | `uv run northwind-api setup-checkpoints` (after `alembic upgrade head`; safe to repeat) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |

@@ -10,12 +10,18 @@ httpx.ASGITransport) on its own test database, so demo sessions get real sandbox
 The backoffice database has its own name because the backoffice's own tests drop and
 recreate theirs in the same pytest run.
 
+The agent never calls a real model or embeds with OpenAI here: every app gets a
+scripted chat model (agent_core.testing) and a stub knowledge search. A test that
+needs particular replies puts steps in the `chat_model` fixture's script.
+
 Only one conftest.py exists per member: mypy treats test files as top-level modules,
 so a second conftest.py would clash with this one.
 """
 
+import asyncio
 import re
 import secrets
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
@@ -30,6 +36,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.engine import URL
 
+from agent_core.checkpoints import setup_checkpoints
+from agent_core.context import KnowledgeHit, KnowledgeResult
+from agent_core.testing import ScriptedChatModel, respond
 from northwind_api.config import Settings
 from northwind_api.main import create_app
 from northwind_api.models import Base
@@ -77,6 +86,8 @@ def test_database_url(test_environment: _TestEnvironment) -> URL:
     url = make_url(test_environment.test_database_url.get_secret_value())
     recreate_database(url)
     migrate(url, "head")
+    # The agent's checkpoint tables, as the setup-checkpoints deployment step does.
+    asyncio.run(setup_checkpoints(url.render_as_string(hide_password=False)))
     return url
 
 
@@ -210,15 +221,52 @@ def settings(
         redis_url=test_environment.redis_url,
         backoffice_url=BACKOFFICE_TEST_URL,
         backoffice_provisioner_token=backoffice_settings.provisioner_token,
+        backoffice_agent_token=backoffice_settings.agent_token,
+        openai_api_key=None,
     )
+
+
+def _any_reply(messages: object) -> object:
+    # A fresh tool-call ID per reply, as a real model gives.
+    return respond("Thanks, I have noted that.", call_id=f"call_{uuid.uuid4().hex[:12]}")
+
+
+@pytest.fixture
+def chat_model() -> ScriptedChatModel:
+    """The scripted model every test app uses. Steps added to `steps` run first; after
+    that, every turn gets a plain answer."""
+    return ScriptedChatModel(steps=[], default=_any_reply)
+
+
+class StubKnowledge:
+    """Knowledge search without embeddings: returns `hits` for every query."""
+
+    def __init__(self) -> None:
+        self.hits: list[KnowledgeHit] = []
+
+    async def search(self, query: str) -> KnowledgeResult:
+        return KnowledgeResult(hits=list(self.hits), embedding_tokens=len(query.split()))
+
+
+@pytest.fixture
+def knowledge() -> StubKnowledge:
+    return StubKnowledge()
 
 
 @asynccontextmanager
 async def open_client(
-    settings: Settings, backoffice_transport: httpx.AsyncBaseTransport
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    chat_model: ScriptedChatModel,
+    knowledge: StubKnowledge,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """In-process HTTP client. Runs the app's lifespan, which ASGITransport does not."""
-    app = create_app(settings, backoffice_transport=backoffice_transport)
+    app = create_app(
+        settings,
+        backoffice_transport=backoffice_transport,
+        chat_model=chat_model,
+        knowledge=knowledge,
+    )
     async with app.router.lifespan_context(app):
         # raise_app_exceptions=False returns the app's own 500 response instead of
         # re-raising inside the test, as a real server would.
@@ -234,7 +282,11 @@ class ClientFactory(Protocol):
 
 
 @pytest.fixture
-def client_for(backoffice_transport: httpx.AsyncBaseTransport) -> ClientFactory:
+def client_for(
+    backoffice_transport: httpx.AsyncBaseTransport,
+    chat_model: ScriptedChatModel,
+    knowledge: StubKnowledge,
+) -> ClientFactory:
     """For tests that need an app with modified settings, or another backoffice
     transport (for example one that fails); by default the in-process backoffice."""
 
@@ -243,14 +295,17 @@ def client_for(backoffice_transport: httpx.AsyncBaseTransport) -> ClientFactory:
     def factory(
         settings: Settings, backoffice_transport: httpx.AsyncBaseTransport | None = None
     ) -> AbstractAsyncContextManager[httpx.AsyncClient]:
-        return open_client(settings, backoffice_transport or in_process)
+        return open_client(settings, backoffice_transport or in_process, chat_model, knowledge)
 
     return factory
 
 
 @pytest.fixture
 async def client(
-    settings: Settings, backoffice_transport: httpx.AsyncBaseTransport
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    chat_model: ScriptedChatModel,
+    knowledge: StubKnowledge,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    async with open_client(settings, backoffice_transport) as c:
+    async with open_client(settings, backoffice_transport, chat_model, knowledge) as c:
         yield c

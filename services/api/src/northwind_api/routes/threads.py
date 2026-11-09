@@ -1,8 +1,8 @@
 """Thread and message endpoints.
 
 Customers create threads and messages; operators may read every thread but not
-write (operator actions arrive in milestone 7). Messages are only stored here: the
-agent's reply comes in milestones 5 and 6.
+write (operator actions arrive in milestone 7). Each customer message runs one agent
+turn and returns its replies (turns.py); streaming comes in milestone 6.
 """
 
 import uuid
@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from northwind_api import threads
+from northwind_api import threads, turns
 from northwind_api.auth import CurrentPrincipal, require_role
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
@@ -22,8 +22,12 @@ from northwind_api.schemas import (
     ThreadCreateIn,
     ThreadListOut,
     ThreadOut,
+    TurnOut,
 )
 from northwind_api.sessions import Principal
+from northwind_api.state import AppState, get_state
+
+State = Annotated[AppState, Depends(get_state)]
 
 router = APIRouter(prefix="/v1/threads", tags=["threads"])
 
@@ -84,8 +88,9 @@ async def list_messages(
     status_code=201,
     responses={
         **_ERRORS,
-        200: {"model": MessageOut, "description": "Retry: the original message"},
+        200: {"model": TurnOut, "description": "Retry: the stored message and replies"},
         409: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
     },
 )
 async def create_message(
@@ -93,10 +98,23 @@ async def create_message(
     body: MessageCreateIn,
     principal: Customer,
     db: DbSession,
+    state: State,
     response: Response,
-) -> MessageOut:
-    """Stores a customer message. Safe to retry with the same client_message_id:
-    the first call returns 201, later ones return 200 with the same message."""
+) -> TurnOut:
+    """Stores a customer message and runs one agent turn to answer it (201).
+
+    Safe to retry with the same client_message_id: a retry returns the stored message
+    and replies (200) without running the agent again, or 409 `turn_in_progress`
+    while the first request is still running.
+    """
+    if principal.backoffice_account_id is None:
+        raise ApiError(
+            409, "no_sandbox", "This demo session has no sandbox. Start a new demo session."
+        )
+    agent = state.agent
+    if agent is None or state.knowledge is None:
+        raise ApiError(503, "agent_unavailable", "The assistant is not available right now.")
+    await turns.expire_abandoned_turns(db, thread_id, state.settings.agent_turn_timeout_seconds)
     try:
         stored = await threads.create_user_message(
             db, principal, thread_id, body.client_message_id, body.content
@@ -107,8 +125,28 @@ async def create_message(
             "idempotency_conflict",
             "This client_message_id was already used with different content.",
         ) from None
+    except threads.TurnInProgressError:
+        raise _turn_in_progress() from None
     if stored is None:
         raise _thread_not_found()
-    if not stored.created:
+    if stored.created:
+        ctx = turns.context(state, principal, thread_id)
+        result = await turns.run(db, state, agent, ctx, stored.message)
+    else:
+        result = await turns.view(db, stored.message)
+        if result.running:
+            raise _turn_in_progress()
         response.status_code = 200
-    return MessageOut.model_validate(stored.message)
+    return TurnOut(
+        user_message=MessageOut.model_validate(result.user_message),
+        replies=[MessageOut.model_validate(m) for m in result.replies],
+    )
+
+
+def _turn_in_progress() -> ApiError:
+    return ApiError(
+        409,
+        "turn_in_progress",
+        "The assistant is still answering a message in this conversation. Retry shortly.",
+        headers={"Retry-After": "2"},
+    )

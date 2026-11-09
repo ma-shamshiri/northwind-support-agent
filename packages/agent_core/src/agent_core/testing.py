@@ -62,6 +62,8 @@ def respond(
 
 class ScriptedChatModel(BaseChatModel):
     steps: list[Any]
+    # Used whenever the script is empty, for tests that only need some valid reply.
+    default: Any = None
     _calls: list[ModelCall] = PrivateAttr(default_factory=list)
     _tools: list[str] = PrivateAttr(default_factory=list)
     _tool_choice: str | None = PrivateAttr(default=None)
@@ -104,9 +106,12 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         self._calls.append(ModelCall(list(messages), list(self._tools), self._tool_choice))
-        if not self.steps:
+        if self.steps:
+            step = self.steps.pop(0)
+        elif self.default is not None:
+            step = self.default
+        else:
             raise AssertionError("the script has no more responses")
-        step = self.steps.pop(0)
         if isinstance(step, Exception):
             raise step
         if callable(step):

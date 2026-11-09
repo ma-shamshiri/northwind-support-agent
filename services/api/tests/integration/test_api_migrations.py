@@ -19,6 +19,8 @@ APP_TABLES = {
     "sessions",
     "threads",
     "messages",
+    "agent_turns",
+    "handoff_requests",
     "kb_documents",
     "kb_chunks",
     "kb_embeddings",

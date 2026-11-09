@@ -4,6 +4,11 @@
 
 reads OPERATOR_EMAIL, OPERATOR_PASSWORD and DATABASE_URL from the environment or
 `.env`. The password is never printed.
+
+    uv run northwind-api setup-checkpoints
+
+creates or migrates the agent's checkpoint tables (schema agent_checkpoints) in the
+DATABASE_URL database. A deployment step after `alembic upgrade head`; safe to repeat.
 """
 
 import argparse
@@ -13,6 +18,7 @@ import sys
 from pydantic import SecretStr, ValidationError, field_validator
 from sqlalchemy.exc import IntegrityError
 
+from agent_core.checkpoints import SCHEMA, setup_checkpoints
 from northwind_api.config import DatabaseSettings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.security import hash_password
@@ -60,6 +66,17 @@ async def _create_operator(settings: OperatorSettings) -> int:
     return 0
 
 
+def _setup_checkpoints() -> int:
+    try:
+        settings = DatabaseSettings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+    asyncio.run(setup_checkpoints(settings.database_url.get_secret_value()))
+    sys.stdout.write(f"Checkpoint tables ready in schema {SCHEMA}.\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="northwind-api", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -67,7 +84,13 @@ def main(argv: list[str] | None = None) -> int:
         "create-operator",
         help="create an operator account from OPERATOR_EMAIL and OPERATOR_PASSWORD",
     )
-    parser.parse_args(argv)
+    commands.add_parser(
+        "setup-checkpoints",
+        help="create or migrate the agent's checkpoint tables (after alembic upgrade head)",
+    )
+    args = parser.parse_args(argv)
+    if args.command == "setup-checkpoints":
+        return _setup_checkpoints()
 
     try:
         settings = OperatorSettings()
