@@ -15,7 +15,11 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      {/* Browser extensions add attributes to <body> before React hydrates (ColorZilla
+          adds cz-shortcut-listen), which the dev overlay reports as a hydration
+          mismatch. This ignores attribute differences on <body> itself only; its
+          children are still checked. */}
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }
