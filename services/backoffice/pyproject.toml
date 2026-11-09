@@ -4,12 +4,25 @@ version = "0.1.0"
 description = "Simulated business systems: accounts, billing, appointments and outages."
 requires-python = "==3.12.*"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.162.2",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "sqlalchemy[asyncio]>=2.1.8",
     "uvicorn>=0.54.0",
 ]
+
+[project.scripts]
+# Admin commands, for example `uv run northwind-backoffice create-database`.
+northwind-backoffice = "northwind_backoffice.cli:main"
+
+[tool.alembic]
+# Migrations for the backoffice database. The root pyproject.toml holds the API's
+# configuration, so this one is selected explicitly:
+#   uv run alembic -c services/backoffice/pyproject.toml upgrade head
+# The database URL comes from BACKOFFICE_DATABASE_URL through migrations/env.py.
+script_location = "%(here)s/migrations"
+file_template = "%%(rev)s_%%(slug)s"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

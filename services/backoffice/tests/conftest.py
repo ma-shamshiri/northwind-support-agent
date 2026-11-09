@@ -14,19 +14,25 @@ API's conftest is the top-level `conftest`, and two modules of the same name cla
 
 import re
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.engine import URL
 
 from northwind_backoffice.config import Settings
 from northwind_backoffice.main import create_app
+from northwind_backoffice.models import Base, Plan
+
+_PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 # The fixture drops and recreates this database, so it refuses any name that does
 # not look like a disposable test database.
@@ -50,10 +56,25 @@ def test_environment() -> _TestEnvironment:
 
 @pytest.fixture(scope="session")
 def test_database_url(test_environment: _TestEnvironment) -> URL:
-    """Creates an empty test database once per session."""
+    """Creates the test database once per session and migrates it to the latest schema."""
     url = make_url(test_environment.backoffice_test_database_url.get_secret_value())
     recreate_database(url)
+    migrate(url, "head")
     return url
+
+
+def alembic_config(url: URL) -> Config:
+    config = Config(toml_file=_PYPROJECT)
+    config.attributes["database_url"] = url.render_as_string(hide_password=False)
+    return config
+
+
+def migrate(url: URL, revision: str) -> None:
+    """Upgrades (or, for `base`, downgrades) the database at `url` to `revision`."""
+    if revision == "base":
+        command.downgrade(alembic_config(url), "base")
+    else:
+        command.upgrade(alembic_config(url), revision)
 
 
 def recreate_database(url: URL) -> None:
@@ -92,6 +113,49 @@ def make_settings(database_url: str, **overrides: object) -> Settings:
     return Settings.model_validate(values)
 
 
+MigrateFn = Callable[[URL, str], None]
+
+
+@pytest.fixture
+def run_migration() -> MigrateFn:
+    return migrate
+
+
+@pytest.fixture
+def empty_database_url(test_environment: _TestEnvironment) -> Iterator[URL]:
+    """A second, empty database next to the test database, dropped afterwards, for
+    tests that migrate up and down or create databases."""
+    base = make_url(test_environment.backoffice_test_database_url.get_secret_value())
+    url = base.set(database=(base.database or "").removesuffix("_test") + "_scratch_test")
+    recreate_database(url)
+    yield url
+    drop_database(url)
+
+
+@pytest.fixture(scope="session")
+def db_engine(test_database_url: URL) -> Iterator[Engine]:
+    """Synchronous engine on the test database, for setup and direct assertions."""
+    engine = create_engine(test_database_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def clean_database(db_engine: Engine) -> None:
+    """Empties every table except the plan catalogue before a test.
+
+    The catalogue is reference data seeded by the migration, so it stays, as it does
+    in a data reset. Truncation (not a rolled-back transaction) lets concurrency tests
+    commit on several connections; running before each test leaves a failed test's
+    data in place for inspection.
+    """
+    tables = ", ".join(
+        table.name for table in Base.metadata.sorted_tables if table is not Plan.__table__
+    )
+    with db_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
 # Nothing listens on port 1, so a connection is refused at once. Unit tests that
 # never touch the database use this URL; creating the engine does not connect.
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://nobody@127.0.0.1:1/nothing_test"
@@ -103,7 +167,7 @@ def offline_settings() -> Settings:
 
 
 @pytest.fixture
-def settings(test_database_url: URL) -> Settings:
+def settings(test_database_url: URL, clean_database: None) -> Settings:
     return make_settings(test_database_url.render_as_string(hide_password=False))
 
 

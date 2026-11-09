@@ -10,7 +10,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
-| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: health, readiness and token scopes so far. |
+| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: health, readiness, token scopes and schema so far. |
 | `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
@@ -40,6 +40,30 @@ Callers are other services, so authentication uses two static bearer tokens with
 
 A missing or unknown token returns 401; a valid token for the other scope returns 403. The presented token and both configured tokens are hashed with SHA-256 and compared with `hmac.compare_digest`, always against both, so response timing reveals neither the token nor which one matched. Tokens are `SecretStr` settings and never logged. `/healthz` and `/readyz` need no token; readiness checks Postgres.
 
+### Backoffice data
+
+The backoffice owns its own database, `northwind_backoffice`, on the same Postgres server locally. The API never connects to it; its only access path is the backoffice HTTP API (from M5). Migrations live in `services/backoffice/migrations`, with their own `alembic_version` table. Migration `0001` creates the tables below and seeds the plan catalogue, which is reference data: a data reset keeps it.
+
+| Table | Holds | Key constraints |
+|---|---|---|
+| `plans` | Fixed catalogue: `fiber-300`, `fiber-1000`, `fiber-2000` (fictional prices) | Text IDs; positive speeds and price |
+| `service_areas` | One network area, with an IANA time zone | Unique code. Each sandbox gets its own area, so outages and slots never leak between demos |
+| `accounts` | Customer name, area, plan, status, scenario | Status `active`, `suspended` or `cancelled` |
+| `devices` | Modems per account | Serial unique per account |
+| `connection_events` | `connected` / `disconnected` per device, timestamped | Indexed by device and time |
+| `outages` | Per area: summary, status, start, optional end | Resolved exactly when an end time is set; end after start |
+| `appointment_slots` | Technician windows per area | One slot per area and start time |
+| `appointment_slot_seats` | One row per technician in a slot; capacity = seat count | Seat numbers from 1 |
+| `appointments` | Booked, cancelled or completed visits | Composite foreign key to a seat; partial unique index: a seat holds one booked appointment; another: one booked appointment per account |
+| `invoices`, `invoice_lines` | Monthly invoices; recurring and one-off lines | One invoice per account and period; the total is the sum of the lines, never stored |
+| `credits` | Service credits linked to an invoice | Composite foreign key `(invoice_id, account_id)`: a credit can only attach to its own account's invoice; positive amount; reason code |
+| `plan_changes` | From plan, to plan, effective date | From and to differ |
+| `idempotency_keys` | Write requests seen and their stored responses | Primary key `(account_id, endpoint, key)`; 32-byte request hash |
+
+Money is stored as integer cents, never floats. Everything below an account or area is deleted with it (`ON DELETE CASCADE`), so a sandbox is removed in one statement.
+
+Slot capacity is modelled as seat rows rather than a counter so that the database itself rules out overbooking: an appointment must reference an existing seat, and the partial unique index lets a seat hold only one booked appointment. No code path, buggy or concurrent, can book more appointments than a slot has seats.
+
 ## Request flow
 
 Example: a customer posts a message, `POST /v1/threads/{id}/messages`.
@@ -62,6 +86,7 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 | Users, sessions | `services/api` | Postgres | Demo users are created per demo session; expired rows are not yet deleted (M10). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. |
 | Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
+| Accounts, plans, devices, outages, appointments, billing | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API. |
 
 ## Threads and idempotent messages
 

@@ -70,6 +70,17 @@ curl http://127.0.0.1:8001/healthz                                              
 curl http://127.0.0.1:8001/readyz                                                    # readiness: Postgres
 ```
 
+### Backoffice database
+
+The backoffice has its own database, `northwind_backoffice`, on the same local Postgres. The Postgres image creates databases only when its volume is first initialised, so this one is created with a command that is safe to repeat:
+
+```sh
+uv run northwind-backoffice create-database                       # creates it if missing
+uv run alembic -c services/backoffice/pyproject.toml upgrade head  # backoffice migrations
+```
+
+The backoffice migrations have their own Alembic configuration, `[tool.alembic]` in `services/backoffice/pyproject.toml`, selected with `-c`; every command in the migrations table below works for the backoffice with `-c services/backoffice/pyproject.toml` added (the connection comes from `BACKOFFICE_DATABASE_URL`). The test database (`BACKOFFICE_TEST_DATABASE_URL`) needs no command: the test setup creates it.
+
 Every `/v1` route requires `Authorization: Bearer <token>`. `BACKOFFICE_AGENT_TOKEN` opens the business routes the agent's tools use; `BACKOFFICE_ADMIN_TOKEN` opens the `/v1/admin` routes. Neither token opens the other's routes (403); a missing or unknown token gets 401.
 
 ## Database migrations
