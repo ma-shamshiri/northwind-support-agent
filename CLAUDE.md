@@ -39,7 +39,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 
 ```
 services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads; agent in M5)
-services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, idempotent writes, sandboxes; M3 in progress)
+services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (skeleton; graph in M5)
@@ -47,7 +47,7 @@ frontend/              Next.js + TypeScript: customer view, operator console    
 knowledge/             Knowledge base source documents                             (planned, M4)
 evals/                 Eval sets and harness                                       (planned, M4/M8)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, M12/M13)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, ADR 0001)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, ADR 0001-0002)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
@@ -74,6 +74,7 @@ git config core.hooksPath .githooks
 | Check models match migrations | `uv run alembic check` |
 | Create the backoffice database | `uv run northwind-backoffice create-database` (safe to repeat) |
 | Backoffice migrations | `uv run alembic -c services/backoffice/pyproject.toml upgrade head` (and `check`, `downgrade base`) |
+| Regenerate the backoffice contract | `uv run northwind-backoffice export-openapi` (commit `openapi.json` with the change) |
 | Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |

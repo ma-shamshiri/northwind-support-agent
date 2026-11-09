@@ -96,7 +96,40 @@ curl -s http://127.0.0.1:8001/v1/accounts/$ACCOUNT/devices -H "Authorization: Be
 curl -s -X DELETE http://127.0.0.1:8001/v1/admin/sandboxes/$ACCOUNT -H "Authorization: Bearer $ADMIN"
 ```
 
+Writes need an `Idempotency-Key`; reuse the same key to retry safely:
+
+```sh
+INVOICE=<an invoice id from GET /v1/accounts/$ACCOUNT/invoices>
+KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
+curl -s -X POST http://127.0.0.1:8001/v1/accounts/$ACCOUNT/credits -H "Authorization: Bearer $AGENT" \
+  -H "Idempotency-Key: $KEY" -H 'Content-Type: application/json' \
+  -d "{\"amount_cents\":1500,\"invoice_id\":\"$INVOICE\",\"reason_code\":\"outage\"}"
+```
+
 Scenarios: `area_outage`, `evening_disconnects`, `near_credit_limit`, `billing_question`. A scenario always produces the same data relative to the time it is provisioned. `POST /v1/admin/reset` deletes every sandbox (the plan catalogue stays); it exists only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`, otherwise it returns 404. Sandboxes are not deleted automatically yet (M10).
+
+### Fault injection locally
+
+Start the backoffice with fault injection on (Compose Redis must be running); values set on the command line override `.env`:
+
+```sh
+BACKOFFICE_FAULT_INJECTION_ENABLED=true BACKOFFICE_REDIS_URL=redis://127.0.0.1:6379/1 \
+  uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001
+curl -s -X PUT http://127.0.0.1:8001/v1/admin/faults/lost-credit -H "Authorization: Bearer $ADMIN" \
+  -H 'Content-Type: application/json' -d '{"target":"credits.issue","mode":"commit_then_fail","count":1}'
+curl -s http://127.0.0.1:8001/v1/admin/faults -H "Authorization: Bearer $ADMIN"            # rules and counters
+curl -s -X DELETE http://127.0.0.1:8001/v1/admin/faults -H "Authorization: Bearer $ADMIN"  # remove all
+```
+
+Modes are `latency` (needs `latency_ms`), `error`, `hang` and `commit_then_fail`; each rule has either `count` (the next N matching requests) or `rate` (0-1, with an optional `seed`). Rules persist in Redis until removed, including across restarts. Without the switch the control routes return 404.
+
+### Contract snapshot
+
+`services/backoffice/openapi.json` is the committed API contract; a test fails when the code's schema differs. After an intended contract change, regenerate and commit it with the change:
+
+```sh
+uv run northwind-backoffice export-openapi
+```
 
 ## Database migrations
 
@@ -116,7 +149,7 @@ Autogenerate only drafts: always read and edit the generated file before committ
 
 | Tests | Needs | Command |
 |---|---|---|
-| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL` and `BACKOFFICE_TEST_DATABASE_URL` in `.env` | `uv run pytest` |
+| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL`, `BACKOFFICE_TEST_DATABASE_URL` and `BACKOFFICE_TEST_REDIS_URL` in `.env` | `uv run pytest` |
 | Unit only | Nothing | `uv run pytest -m "not integration"` |
 
 Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
@@ -125,7 +158,7 @@ The test setup migrates the test database to the latest revision once per run. B
 
 Each test builds its own app, connection pool and Redis client through the in-process HTTP client (`httpx.ASGITransport`), so no state is shared between tests through the app.
 
-The backoffice tests have their own fixtures (`services/backoffice/tests/conftest.py`) and their own test database, `BACKOFFICE_TEST_DATABASE_URL`, recreated at the start of each run in the same way. They generate fresh service tokens for every run, so no token value is stored in any file, locally or in CI.
+The backoffice tests have their own fixtures (`services/backoffice/tests/conftest.py`) and their own test database, `BACKOFFICE_TEST_DATABASE_URL`, recreated at the start of each run in the same way. They generate fresh service tokens for every run, so no token value is stored in any file, locally or in CI. Fault-injection tests use `BACKOFFICE_TEST_REDIS_URL` (a Redis database of their own) and delete only `backoffice:faults:*` keys.
 
 ## Workspace layout
 

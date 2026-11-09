@@ -32,10 +32,10 @@ Phone/PSTN calling, multi-tenancy, SSO, payments, self-hosted models or vLLM, fi
 | `packages/agent_core` | LangGraph graph, tools, policy checks, prompts, retrieval client, model client with fallback. No HTTP code. Shared by api and voice. | LangGraph checkpoints (Postgres, via api/voice) |
 | `services/voice` | LiveKit Agents worker running `agent_core`. | None of its own |
 | `services/worker` | Document ingestion, transactional-outbox processing, online evaluation. | Knowledge chunks, eval results (Postgres) |
-| `services/backoffice` | Simulated accounts, billing, appointments, outage status. Idempotency keys, fault injection. | Its own database (separate schema or database) |
+| `services/backoffice` | Simulated accounts, billing, appointments, outage status. Idempotency keys, hard business limits, fault injection. | Its own database, `northwind_backoffice` ([ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md)); fault rules in Redis |
 | `frontend` | Next.js + TypeScript. Customer chat/voice view and operator console. | None |
 | PostgreSQL + pgvector | Source of truth for everything durable. | |
-| Redis | Rate limits, idempotency windows, stream buffers, Redis Streams job queues. | Nothing irreplaceable |
+| Redis | Rate limits, stream buffers, Redis Streams job queues, backoffice fault-injection rules. (Idempotency keys live in Postgres, in the same transaction as the write: ADR 0002.) | Nothing irreplaceable |
 
 Durability rule: Postgres is the record. Every queued job originates from an outbox row in Postgres, so Redis Streams can be rebuilt from the outbox. A lost stream buffer degrades resume to replaying persisted messages. Losing Redis loses rate-limit counters and in-flight buffers, never data.
 
@@ -97,6 +97,9 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 24 | Own a domain | Buy one vs provider subdomains | Optional; see trade-off below | Open | M13 |
 | 25 | Postgres version | Local Postgres 18 (pgvector image) vs 17 | Postgres 18 locally; schema and queries stay compatible with Postgres 17, avoiding PG18-only features such as built-in `uuidv7()`, until decision 4 confirms the cloud version | Confirmed | M13 |
 | 26 | Database access | SQLAlchemy 2 async ORM + Alembic with psycopg 3 or asyncpg; raw SQL | SQLAlchemy + Alembic with psycopg 3. Verified 2026-11-08 against the `langgraph-checkpoint-postgres` README (Context7): the LangGraph checkpointer depends on psycopg 3, but needs its own connection or pool (`autocommit=True`, `row_factory=dict_row`) and creates its tables with `.setup()`, outside Alembic. One driver, two pools from M5. | Confirmed | M2 |
+| 27 | Backoffice boundary and write contract | Tables in the API database; separate service sharing the database; separate service and database | Separate service with its own database, scoped service tokens, `Idempotency-Key` stored in the same transaction as the side effect, hard limits enforced by the backoffice. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) | Confirmed | M3 |
+| 28 | Fault-injection rule store | Process memory; Postgres; Redis | Redis: shared by all replicas, atomic counters, no extra load on the database under test. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) | Confirmed | M3 |
+| 29 | Demo session to sandbox account link | Which scenario a demo session gets (fixed, chosen by the customer, random); where the mapping lives (API session row, backoffice) | None yet | Open | M5 |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -147,7 +150,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 - Acceptance: repeating a write with the same key returns the original result and makes no second change (test); different payload with the same key is rejected (test); fault injection produces the configured error rate within tolerance over a fixed seed (test).
 - Verification: pytest; curl examples.
 - Reduced depth if needed: fault injection global rather than per endpoint.
-- Commits: domain and seed; idempotent writes; fault injection.
+- Commits (as made, one per checkpoint): housekeeping; service skeleton and CI; schema and migrations; reads and sandbox scenarios; idempotent writes; fault injection, contract snapshot and docs.
 
 ### M4. Knowledge base and retrieval
 
@@ -338,13 +341,18 @@ Accepted gaps, each with the milestone that closes it.
 | `POST /v1/sessions/demo` is unauthenticated and not rate-limited, so anyone who can reach the API can create users and sessions without limit. | Nothing is publicly reachable before M13. | M10 (rate limits) |
 | Expired demo users and sessions stay in the database; expiry is enforced on every request, but rows are not deleted. | Small data volumes before public deployment. | M10 (sandbox session cleanup in the worker) |
 | Bearer tokens are readable by frontend JavaScript (XSS exposure). | Short-lived, revocable tokens kept out of local storage; see ADR 0001. | Revisit if a domain is bought (decision 24) |
+| Backoffice sandbox accounts accumulate: nothing deletes them automatically. | Admin delete and (when enabled) reset exist; data volumes are small. | M10 (cleanup job in the worker) |
+| Backoffice idempotency keys are never deleted; the contract promises at least 7 days. | Keeping them longer only lengthens the protection. | M10 (cleanup job) |
+| Business-rule rejections are not stored under the idempotency key, so a retried 4xx is evaluated again and may succeed later. | Intended: nothing happened, so there is nothing to replay. | M10: the retry policy must never retry 4xx automatically, only timeouts and 5xx |
+| Settings, error format, readiness runner and test database helpers are duplicated between the API and the backoffice. | Cheaper than a premature shared package for two services. | Revisit when a third service needs them |
 
 ## 10. Progress
 
-Current milestone: M3 (in progress).
+Current milestone: M3 (complete; push and CI pending). Next: M4.
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
 | M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
 | M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, `e94a411` | Complete. Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on `e94a411` passed. |
+| M3 | 2026-11-09 | `0710df4`, `1a968c6`, `fd85673`, `fb2458d`, `609326b`, `ac05b99`, final commit (hash recorded at M4 start) | Local: ruff, format, mypy strict (79 files), `pre-commit run --all-files`, pytest 273 passed (all services; backoffice unit and integration against Compose Postgres and Redis). Migrations: upgrade, downgrade, upgrade on fresh scratch databases for both services (tests), `alembic check` clean for both, backoffice dev database downgraded and upgraded. Live on :8001: `evening_disconnects` sandbox, 82 events over 14 days, 41 disconnects all between 19:00 and 23:00 local (2-4 per evening); credit 201, identical retry 201 replayed with one row, same key with another amount 409; 5001 cents 422 `credit_exceeds_single_limit`; agent token on an admin route 403; with faults on, `commit_then_fail` 503 with the credit committed, retry 201 replayed, still one credit; with faults off, control routes 404. Mutation checks: claim committed apart from the side effect fails 5 tests; slot lock and seat index removed fails 2; a changed field limit fails the contract snapshot test. CI on `fd85673` passed; CI on the final commit to be confirmed after push. |

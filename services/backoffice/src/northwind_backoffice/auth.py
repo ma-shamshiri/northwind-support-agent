@@ -86,3 +86,9 @@ def require_scope(required: Scope) -> Callable[[Scope], Awaitable[None]]:
             raise ApiError(403, "forbidden", f"This route requires the {required} scope.")
 
     return dependency
+
+
+# Shared instances: FastAPI caches a dependency's result per request by identity, so
+# using the same object in a router and in another dependency runs the check once.
+agent_scope = require_scope(Scope.AGENT)
+admin_scope = require_scope(Scope.ADMIN)

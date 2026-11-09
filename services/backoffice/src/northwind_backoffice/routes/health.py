@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from northwind_backoffice.readiness import postgres_check, run_checks
+from northwind_backoffice.readiness import Check, postgres_check, redis_check, run_checks
 from northwind_backoffice.state import AppState, get_state
 
 router = APIRouter(tags=["health"])
@@ -33,10 +33,11 @@ async def healthz() -> LivenessResponse:
 
 @router.get("/readyz", responses={503: {"model": ReadinessResponse}})
 async def readyz(state: Annotated[AppState, Depends(get_state)]) -> JSONResponse:
-    results = await run_checks(
-        {"postgres": postgres_check(state.engine)},
-        state.settings.readiness_timeout_seconds,
-    )
+    checks: dict[str, Check] = {"postgres": postgres_check(state.engine)}
+    if state.redis is not None:
+        # Redis is a dependency only when fault injection is enabled.
+        checks["redis"] = redis_check(state.redis)
+    results = await run_checks(checks, state.settings.readiness_timeout_seconds)
     ready = all(results.values())
     body = ReadinessResponse(
         status="ready" if ready else "not_ready",

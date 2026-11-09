@@ -8,9 +8,9 @@ What exists now, how a request moves through it, and what is planned. The target
 |---|---|---|
 | `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
-| Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
+| Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
-| `services/backoffice` | In progress (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios; fault injection to follow. |
+| `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
@@ -70,7 +70,7 @@ Request bodies reject unknown fields; `amount_cents` must be a positive JSON int
 
 Admin scope: `GET /v1/admin/scenarios`, `POST /v1/admin/sandboxes`, `DELETE /v1/admin/sandboxes/{account_id}`, and `POST /v1/admin/reset`, which is mounted only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`.
 
-An unknown account returns 404 `account_not_found`. A device belonging to another account returns 404 like a missing one, because every query below an account filters by that account in SQL. Responses never expose the scenario name, so the agent sees a customer, not a test fixture. Route names are stable identifiers; fault-injection rules (M3, later checkpoint) target them.
+An unknown account returns 404 `account_not_found`. A device belonging to another account returns 404 like a missing one, because every query below an account filters by that account in SQL. Responses never expose the scenario name, so the agent sees a customer, not a test fixture. Route names are stable identifiers; fault-injection rules target them.
 
 ### Idempotent writes
 
@@ -109,6 +109,33 @@ The backoffice enforces hard limits on every write, whatever the caller sends. T
 | Unknown or other account's slot, appointment, invoice, plan | `slot_not_found`, `appointment_not_found`, `invoice_not_found`, `plan_not_found` | 404 |
 
 Booking also locks the slot row, so concurrent bookings of one slot take turns; the seat constraints remain the backstop.
+
+### Fault injection
+
+Off unless `BACKOFFICE_FAULT_INJECTION_ENABLED=true`. When off, the control routes are not mounted (404), no request runs the fault hook, and writes get no commit hook; a test stores a rule in Redis directly and shows it has no effect. When on, the admin token manages named rules:
+
+| Route | Effect |
+|---|---|
+| `PUT /v1/admin/faults/{name}` | Create or replace a rule; resets its counters |
+| `GET /v1/admin/faults` | List rules with `remaining` (count rules) and `fired` |
+| `DELETE /v1/admin/faults/{name}`, `DELETE /v1/admin/faults` | Remove one rule, or all |
+
+A rule is `{target, mode, latency_ms?, status_code?, count | rate, seed?}`. `target` is a route name (`credits.issue`), a group (`credits`), or `*` for every agent route; admin and health routes are never affected, so faults can always be removed.
+
+| Mode | Behaviour |
+|---|---|
+| `latency` | Waits `latency_ms`, then handles the request normally |
+| `error` | Returns `status_code` (500, 502, 503 or 504; default 503) with code `fault_injected`, without running the handler |
+| `hang` | Waits `BACKOFFICE_FAULT_MAX_HANG_SECONDS`, then 504; the client is expected to time out first |
+| `commit_then_fail` | Runs and commits a write, then returns the error instead of the response. Replays and reads are unaffected |
+
+`commit_then_fail` simulates the most dangerous real failure: the work is done but the response is lost (a timeout, a dropped connection, a proxy 502). A client cannot tell this from a write that never happened; only a retry with the same `Idempotency-Key` gets the stored success without a second side effect. Milestone 10 uses it to prove exactly-once writes end to end.
+
+`count: N` fires for the next N matching requests: an atomic Redis `DECR`, exact across replicas. `rate: r` fires for the n-th matching request when `sha256(seed:n)`, read as a number in [0, 1), is below r, with n from a shared Redis counter: a fixed seed gives the same failure sequence on every run. Rules live in Redis (`backoffice:faults:*`) rather than process memory because Kubernetes runs several replicas (M12): "fail the next request" must mean the next request to any of them. They are disposable test settings, so Redis fits; Postgres was rejected because load tests would add a query per request to the database under test. The hook runs after the token check, so unauthenticated requests never consume a rule. Each injected fault is logged at WARNING as `injected fault rule=<name> mode=<mode> route=<route>`, so game-day logs separate injected faults from real ones; tokens and bodies are never logged. With fault injection on, readiness also checks Redis.
+
+### Contract snapshot
+
+The OpenAPI document is committed as `services/backoffice/openapi.json`, built with every optional route mounted. A test fails if the live schema differs, so every contract change is deliberate and visible in review; regenerate with `uv run northwind-backoffice export-openapi`.
 
 ### Sandbox scenarios
 
@@ -167,7 +194,8 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 | Users, sessions | `services/api` | Postgres | Demo users are created per demo session; expired rows are not yet deleted (M10). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. |
 | Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
-| Accounts, plans, devices, outages, appointments, billing | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API. |
+| Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
+| Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
 
 ## Threads and idempotent messages
 

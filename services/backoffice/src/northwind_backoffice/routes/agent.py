@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from northwind_backoffice import reads, writes
-from northwind_backoffice.auth import Scope, require_scope
+from northwind_backoffice.auth import agent_scope
 from northwind_backoffice.db import DbSession, db_now
 from northwind_backoffice.errors import ApiError, ErrorResponse
 from northwind_backoffice.idempotency import (
@@ -56,7 +56,7 @@ OUTAGES_RESOLVED_LOOKBACK = timedelta(days=7)
 
 router = APIRouter(
     prefix="/v1",
-    dependencies=[Depends(require_scope(Scope.AGENT))],
+    dependencies=[Depends(agent_scope)],
     responses={
         401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
@@ -98,6 +98,7 @@ def _appointment_out(appointment: Appointment, slot: AppointmentSlot) -> Appoint
 
 async def _write(
     db: DbSession,
+    state: AppState,
     *,
     endpoint: str,
     account_id: uuid.UUID,
@@ -106,6 +107,12 @@ async def _write(
     key: str,
     action: Action,
 ) -> JSONResponse:
+    faults = state.faults
+
+    async def after_commit() -> None:
+        assert faults is not None  # noqa: S101 - only passed when set
+        await faults.after_commit(endpoint)
+
     result = await run_idempotent(
         db,
         account_id=account_id,
@@ -113,6 +120,7 @@ async def _write(
         key=key,
         fingerprint=request_hash(endpoint, path_params, body),
         action=action,
+        after_commit=after_commit if faults is not None else None,
     )
     headers = {REPLAYED_HEADER: "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)
@@ -240,6 +248,7 @@ async def book_appointment(
 
     return await _write(
         db,
+        state,
         endpoint="appointments.book",
         account_id=account_id,
         path_params={"account_id": str(account_id)},
@@ -272,6 +281,7 @@ async def reschedule_appointment(
 
     return await _write(
         db,
+        state,
         endpoint="appointments.reschedule",
         account_id=account_id,
         path_params={"account_id": str(account_id), "appointment_id": str(appointment_id)},
@@ -289,7 +299,11 @@ async def reschedule_appointment(
     responses=_WRITE_RESPONSES,
 )
 async def cancel_appointment(
-    db: DbSession, account_id: uuid.UUID, appointment_id: uuid.UUID, key: IdempotencyKey
+    db: DbSession,
+    state: State,
+    account_id: uuid.UUID,
+    appointment_id: uuid.UUID,
+    key: IdempotencyKey,
 ) -> JSONResponse:
     """A POST, not a DELETE, so it carries an Idempotency-Key and returns the record."""
 
@@ -299,6 +313,7 @@ async def cancel_appointment(
 
     return await _write(
         db,
+        state,
         endpoint="appointments.cancel",
         account_id=account_id,
         path_params={"account_id": str(account_id), "appointment_id": str(appointment_id)},
@@ -360,6 +375,7 @@ async def issue_credit(
 
     return await _write(
         db,
+        state,
         endpoint="credits.issue",
         account_id=account_id,
         path_params={"account_id": str(account_id)},
@@ -392,6 +408,7 @@ async def change_plan(
 
     return await _write(
         db,
+        state,
         endpoint="plans.change",
         account_id=account_id,
         path_params={"account_id": str(account_id)},

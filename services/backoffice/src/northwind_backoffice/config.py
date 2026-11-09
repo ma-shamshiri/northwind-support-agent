@@ -57,6 +57,13 @@ class Settings(DatabaseSettings):
     # POST /v1/admin/reset deletes every sandbox. It is mounted only when this is
     # true, so a production-like deployment cannot wipe data by mistake.
     admin_reset_enabled: bool = False
+    # Fault injection for reliability testing (faults.py). Off unless set to true;
+    # when off, no fault code is mounted or called. Rules live in Redis so that every
+    # replica applies the same rules, so Redis is needed only when this is on.
+    fault_injection_enabled: bool = False
+    redis_url: SecretStr | None = None
+    # Upper bound for the "hang" mode, so a hung request cannot hold a worker forever.
+    fault_max_hang_seconds: float = Field(default=60.0, gt=0, le=600)
 
     @field_validator("agent_token", "admin_token")
     @classmethod
@@ -64,6 +71,19 @@ class Settings(DatabaseSettings):
         if len(value.get_secret_value()) < MIN_TOKEN_LENGTH:
             raise ValueError(f"must be at least {MIN_TOKEN_LENGTH} characters")
         return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _require_redis_scheme(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().startswith(("redis://", "rediss://")):
+            raise ValueError("must start with redis:// or rediss://")
+        return value
+
+    @model_validator(mode="after")
+    def _redis_when_faults_enabled(self) -> Self:
+        if self.fault_injection_enabled and self.redis_url is None:
+            raise ValueError("BACKOFFICE_REDIS_URL is required when fault injection is enabled")
+        return self
 
     @model_validator(mode="after")
     def _tokens_differ(self) -> Self:

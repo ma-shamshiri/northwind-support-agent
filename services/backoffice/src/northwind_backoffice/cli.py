@@ -1,11 +1,15 @@
 """Backoffice admin command line.
 
     uv run northwind-backoffice create-database
+    uv run northwind-backoffice export-openapi
 
-creates the database named in BACKOFFICE_DATABASE_URL if it does not exist yet. The
-Postgres image runs its init scripts only on a fresh volume, so a database added after
-the volume was created (as this one was) needs an explicit step. The command is safe to
-repeat. Connection details and passwords are never printed.
+`create-database` creates the database named in BACKOFFICE_DATABASE_URL if it does not
+exist yet. The Postgres image runs its init scripts only on a fresh volume, so a
+database added after the volume was created (as this one was) needs an explicit step.
+The command is safe to repeat. Connection details and passwords are never printed.
+
+`export-openapi` writes the contract snapshot, services/backoffice/openapi.json (see
+contract.py). It needs no configuration and opens no connection.
 """
 
 import argparse
@@ -49,7 +53,16 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "create-database", help="create the database in BACKOFFICE_DATABASE_URL if missing"
     )
-    parser.parse_args(argv)
+    commands.add_parser("export-openapi", help="write services/backoffice/openapi.json")
+    args = parser.parse_args(argv)
+
+    if args.command == "export-openapi":
+        # Imported here: building the app is not needed for create-database.
+        from northwind_backoffice import contract
+
+        contract.SNAPSHOT.write_text(contract.render(contract.openapi()))
+        sys.stdout.write(f"Wrote {contract.SNAPSHOT.name}.\n")
+        return 0
 
     try:
         settings = DatabaseSettings()

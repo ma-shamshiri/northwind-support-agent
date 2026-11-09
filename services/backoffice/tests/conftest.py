@@ -1,9 +1,10 @@
 """Shared fixtures for the backoffice tests.
 
-Integration tests (marker `integration`) need the local Compose Postgres, or the CI
-service container, and read BACKOFFICE_TEST_DATABASE_URL from the environment or
-`.env`. Service tokens are generated fresh for every test session, so no token value
-exists in any file, here or in CI.
+Integration tests (marker `integration`) need the local Compose Postgres and Redis, or
+the CI service containers, and read BACKOFFICE_TEST_DATABASE_URL and
+BACKOFFICE_TEST_REDIS_URL from the environment or `.env`. Service tokens are
+generated fresh for every test session, so no token value exists in any file, here or
+in CI.
 
 The database helpers repeat the API's (services/api/tests/conftest.py) on purpose;
 see the note on duplication in northwind_backoffice.errors.
@@ -25,6 +26,7 @@ from alembic.config import Config
 from fastapi import FastAPI
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from redis.asyncio import Redis
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.engine import URL
 
@@ -43,6 +45,9 @@ class _TestEnvironment(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     backoffice_test_database_url: SecretStr
+    # Fault-injection tests only. A Redis database of its own, so test runs never
+    # touch the fault rules of a locally running backoffice.
+    backoffice_test_redis_url: SecretStr | None = None
 
 
 @pytest.fixture(scope="session")
@@ -189,6 +194,36 @@ ClientFactory = Callable[[FastAPI], AbstractAsyncContextManager[httpx.AsyncClien
 def client_for() -> ClientFactory:
     """For tests that build their own app (modified settings or extra routes)."""
     return open_client
+
+
+@pytest.fixture
+async def fault_settings(
+    settings: Settings, test_environment: _TestEnvironment
+) -> AsyncIterator[Settings]:
+    """Settings with fault injection on, against a Redis emptied of fault keys."""
+    redis_url = test_environment.backoffice_test_redis_url
+    if redis_url is None:
+        pytest.fail("fault-injection tests need BACKOFFICE_TEST_REDIS_URL")
+    await _delete_fault_keys(redis_url)
+    yield settings.model_copy(
+        update={
+            "fault_injection_enabled": True,
+            "redis_url": redis_url,
+            "fault_max_hang_seconds": 0.3,
+        }
+    )
+    await _delete_fault_keys(redis_url)
+
+
+async def _delete_fault_keys(redis_url: SecretStr) -> None:
+    # Only this service's keys, never FLUSHDB: the database may be shared.
+    redis = Redis.from_url(redis_url.get_secret_value())
+    try:
+        keys = [key async for key in redis.scan_iter(match="backoffice:faults:*")]
+        if keys:
+            await redis.delete(*keys)
+    finally:
+        await redis.aclose()
 
 
 @pytest.fixture

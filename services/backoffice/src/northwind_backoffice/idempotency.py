@@ -122,8 +122,13 @@ async def run_idempotent(
     key: str,
     fingerprint: bytes,
     action: Action,
+    after_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> WriteResult:
-    """Runs `action` at most once per (account, endpoint, key); see the module doc."""
+    """Runs `action` at most once per (account, endpoint, key); see the module doc.
+
+    `after_commit` runs only after a new write has committed; fault injection uses
+    it for commit_then_fail. A replay never calls it: nothing new was committed.
+    """
     try:
         account = await lock_account(db, account_id)
         claimed = await db.scalar(
@@ -153,13 +158,15 @@ async def run_idempotent(
             .values(response_status=status_code, response_body=body)
         )
         await db.commit()
-        return WriteResult(status_code=status_code, body=body, replayed=False)
     except Exception:
         # Business-rule rejections and unexpected errors alike: undo the claim and
         # any partial side effect, and release the account lock at once. (On
         # cancellation, closing the session rolls back instead.)
         await db.rollback()
         raise
+    if after_commit is not None:
+        await after_commit()
+    return WriteResult(status_code=status_code, body=body, replayed=False)
 
 
 async def _replay(

@@ -9,25 +9,25 @@ import uuid
 from fastapi import APIRouter, Depends, Response
 
 from northwind_backoffice import sandboxes
-from northwind_backoffice.auth import Scope, require_scope
+from northwind_backoffice.auth import admin_scope
 from northwind_backoffice.db import DbSession
 from northwind_backoffice.errors import ApiError, ErrorResponse
 from northwind_backoffice.scenarios import DESCRIPTIONS
 from northwind_backoffice.schemas import ProvisionSandboxRequest, SandboxOut, ScenarioOut
 
 
-def _admin_router() -> APIRouter:
+def admin_router() -> APIRouter:
     return APIRouter(
         prefix="/v1/admin",
         tags=["admin"],
-        dependencies=[Depends(require_scope(Scope.ADMIN))],
+        dependencies=[Depends(admin_scope)],
         responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
     )
 
 
-router = _admin_router()
+router = admin_router()
 # Mounted only when BACKOFFICE_ADMIN_RESET_ENABLED is true (see main.py).
-reset_router = _admin_router()
+reset_router = admin_router()
 
 
 @router.get("/scenarios", name="admin.scenarios")
