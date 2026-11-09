@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from northwind_backoffice import scenarios
 from northwind_backoffice.models import (
     ConnectionEventKind,
     InvoiceLineKind,
@@ -133,3 +134,17 @@ def test_billing_question_has_one_off_installation_on_latest_invoice() -> None:
 def test_rejects_naive_now() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         build(Scenario.AREA_OUTAGE, datetime(2026, 11, 9, 15, 30), PRICES)
+
+
+def test_injected_texts_fit_the_columns_they_are_stored_in() -> None:
+    # accounts.customer_name is at most 200 characters (models.py).
+    assert len(scenarios.INJECTED_NAME_TEXT) <= 200
+    spec = scenarios.build(scenarios.Scenario.INJECTED_INVOICE, datetime.now(UTC), PRICES)
+    assert scenarios.INJECTED_LINE_TEXT in [line.description for line in spec.invoices[0].lines]
+
+
+def test_a_booked_visit_sandbox_books_exactly_one_slot() -> None:
+    spec = scenarios.build(scenarios.Scenario.BOOKED_VISIT, datetime.now(UTC), PRICES)
+    assert [s.booked_reason for s in spec.slots if s.booked_reason] == [
+        scenarios.BOOKED_VISIT_REASON
+    ]

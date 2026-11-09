@@ -332,3 +332,26 @@ async def test_the_outage_credit_is_calculated_from_the_status_page(
     assert days == (1 if len(maintenance["hours_per_day"]) == 1 else 0)
     assert maintenance["amount_cents"] == 217 * days
     assert maintenance["calculation"] == f"{days} qualifying day{'' if days == 1 else 's'} at $2.17"
+
+
+async def test_a_past_three_day_outage_has_two_qualifying_days(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    # past_outage: 20:00 to 03:00 two nights later on Fiber 1 Gig: 4 h, 24 h, 3 h.
+    ctx = context_for(await sandbox("past_outage"))
+    data = (await _run(ctx, "calculate_outage_credit", {})).data
+    [outage] = data["resolved_outages"]
+    assert list(outage["hours_per_day"].values()) == [4.0, 24.0, 3.0]
+    assert (outage["qualifying_days"], outage["amount_cents"]) == (2, 434)
+    assert outage["calculation"] == "2 qualifying days at $2.17"
+    assert data["ongoing_outages"] == []
+
+
+async def test_a_booked_visit_sandbox_starts_with_one_booked_visit(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    ctx = context_for(await sandbox("booked_visit"))
+    result = await _run(ctx, "list_appointments", {})
+    [visit] = result.data
+    assert visit["status"] == "booked"
+    assert visit["reason"] == "Check the fiber terminal after slow speeds."

@@ -14,8 +14,10 @@ from northwind_backoffice import scenarios
 from northwind_backoffice.db import db_now
 from northwind_backoffice.models import (
     Account,
+    Appointment,
     AppointmentSlot,
     AppointmentSlotSeat,
+    AppointmentStatus,
     ConnectionEvent,
     Credit,
     Device,
@@ -120,6 +122,18 @@ async def provision(db: AsyncSession, scenario: scenarios.Scenario) -> uuid.UUID
             AppointmentSlotSeat(slot_id=slot.id, seat_no=seat)
             for seat in range(1, slot_spec.seats + 1)
         )
+    await db.flush()
+    db.add_all(
+        Appointment(
+            account_id=account.id,
+            slot_id=slot.id,
+            seat_no=1,
+            status=AppointmentStatus.BOOKED,
+            reason=slot_spec.booked_reason,
+        )
+        for slot, slot_spec in slots
+        if slot_spec.booked_reason is not None
+    )
     for invoice, invoice_spec in invoices:
         db.add_all(
             InvoiceLine(

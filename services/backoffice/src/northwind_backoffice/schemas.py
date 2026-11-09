@@ -148,6 +148,8 @@ class ChangePlanRequest(_Request):
 class ScenarioOut(BaseModel):
     name: Scenario
     description: str
+    # False for evaluation-only scenarios: provisioned only when asked for by name.
+    random_choice: bool
 
 
 class ProvisionSandboxRequest(BaseModel):

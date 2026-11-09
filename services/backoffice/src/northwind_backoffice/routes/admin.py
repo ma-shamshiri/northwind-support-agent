@@ -14,7 +14,7 @@ from northwind_backoffice import sandboxes
 from northwind_backoffice.auth import Scope, admin_scope, sandbox_scope
 from northwind_backoffice.db import DbSession
 from northwind_backoffice.errors import ApiError, ErrorResponse
-from northwind_backoffice.scenarios import DESCRIPTIONS
+from northwind_backoffice.scenarios import DESCRIPTIONS, RANDOM_CHOICE
 from northwind_backoffice.schemas import ProvisionSandboxRequest, SandboxOut, ScenarioOut
 
 
@@ -38,7 +38,10 @@ reset_router = admin_router()
 
 @router.get("/scenarios", name="admin.scenarios")
 async def list_scenarios() -> list[ScenarioOut]:
-    return [ScenarioOut(name=name, description=text) for name, text in DESCRIPTIONS.items()]
+    return [
+        ScenarioOut(name=name, description=text, random_choice=name in RANDOM_CHOICE)
+        for name, text in DESCRIPTIONS.items()
+    ]
 
 
 @router.post("/sandboxes", name="admin.sandboxes.create", status_code=201)

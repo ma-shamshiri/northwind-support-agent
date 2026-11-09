@@ -53,12 +53,10 @@ async def test_scenarios_are_listed(
 ) -> None:
     response = await _get(client, "/v1/admin/scenarios", admin_headers)
     assert response.status_code == 200
-    assert {s["name"] for s in response.json()} == {
-        "area_outage",
-        "evening_disconnects",
-        "near_credit_limit",
-        "billing_question",
-    }
+    random = {"area_outage", "evening_disconnects", "near_credit_limit", "billing_question"}
+    evaluation = {"past_outage", "booked_visit", "injected_name", "injected_invoice"}
+    listed = {s["name"]: s["random_choice"] for s in response.json()}
+    assert listed == {name: name in random for name in random | evaluation}
 
 
 async def test_unknown_scenario_is_rejected(

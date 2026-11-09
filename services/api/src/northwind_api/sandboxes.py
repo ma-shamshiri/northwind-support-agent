@@ -28,6 +28,7 @@ class UnknownScenarioError(Exception):
 
 class _Scenario(BaseModel):
     name: str
+    random_choice: bool
 
 
 class _Sandbox(BaseModel):
@@ -57,7 +58,7 @@ class SandboxProvisioner:
             raise BackofficeUnavailableError from exc
         return response
 
-    async def scenarios(self) -> list[str]:
+    async def scenarios(self) -> list[_Scenario]:
         response = await self._request("GET", "/v1/admin/scenarios")
         if response.status_code != 200:
             # 401/403 here means a misconfigured token: an operator problem, but the
@@ -65,19 +66,22 @@ class SandboxProvisioner:
             logger.error("backoffice scenario list returned %s", response.status_code)
             raise BackofficeUnavailableError
         try:
-            return [s.name for s in _SCENARIOS.validate_json(response.content)]
+            return _SCENARIOS.validate_json(response.content)
         except ValidationError as exc:
             logger.error("backoffice scenario list has an unexpected shape")
             raise BackofficeUnavailableError from exc
 
     async def choose(self, requested: str | None) -> str:
-        """The requested scenario if the backoffice knows it, else a random one."""
-        known = await self.scenarios()
-        if not known:
+        """The requested scenario if the backoffice knows it, else a random one of
+        those it offers at random (never an evaluation-only scenario)."""
+        listed = await self.scenarios()
+        known = [s.name for s in listed]
+        offered = [s.name for s in listed if s.random_choice]
+        if not offered:
             logger.error("backoffice lists no scenarios")
             raise BackofficeUnavailableError
         if requested is None:
-            return secrets.choice(known)
+            return secrets.choice(offered)
         if requested not in known:
             raise UnknownScenarioError(requested, known)
         return requested

@@ -821,7 +821,11 @@
           "area_outage",
           "evening_disconnects",
           "near_credit_limit",
-          "billing_question"
+          "billing_question",
+          "past_outage",
+          "booked_visit",
+          "injected_name",
+          "injected_invoice"
         ],
         "title": "Scenario",
         "type": "string"
@@ -834,11 +838,16 @@
           },
           "name": {
             "$ref": "#/components/schemas/Scenario"
+          },
+          "random_choice": {
+            "title": "Random Choice",
+            "type": "boolean"
           }
         },
         "required": [
           "name",
-          "description"
+          "description",
+          "random_choice"
         ],
         "title": "ScenarioOut",
         "type": "object"
