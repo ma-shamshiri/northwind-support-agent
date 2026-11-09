@@ -34,9 +34,10 @@ searches or calls an API.
 `overlap` prints how much the questions' wording overlaps with their labelled
 sections, per category (evaluation/overlap.py). Local only: no connection, no API.
 
-`search` prints keyword, vector and hybrid results side by side. Vector and hybrid
-search embed the query, which is one small paid call with the OpenAI provider; use
-`--provider fake` against a database ingested with `--provider fake` to stay offline.
+`search` prints keyword, vector and hybrid results, one method after another.
+Vector and hybrid search embed the query, which is one small paid call with the
+OpenAI provider; use `--provider fake` against a database ingested with
+`--provider fake` to stay offline.
 
 Paths are relative to the current directory; run commands from the repository root.
 """
@@ -224,10 +225,10 @@ async def _search(args: argparse.Namespace) -> int:
             await provider.close()
     sys.stdout.write(
         f"Query: {args.query}\n"
-        f"Profile {config.profile}; model {model}, {dimensions} dimensions;"
-        f" query embedding tokens: {embedded.tokens}\n\n"
+        f"Profile {config.profile}; model {model}, {dimensions} dimensions\n"
+        f"Query embedding tokens: {embedded.tokens}\n\n"
     )
-    sys.stdout.write(_side_by_side(results, args.k))
+    sys.stdout.write(_by_method(results))
     return 0
 
 
@@ -363,27 +364,30 @@ def _overlap(args: argparse.Namespace) -> int:
     return 0
 
 
-_COLUMN = 40
+# Results are printed one method after another rather than side by side: three
+# columns made 130-character lines, which terminals soft-wrap, and copying a
+# wrapped line drops the space at the break ("The fourlights").
+_WIDTH = 80
+_INDENT = "      "
 
 
-def _side_by_side(results: dict[Method, list[RetrievedChunk]], k: int) -> str:
-    def cell(text: str) -> str:
-        return text if len(text) <= _COLUMN else text[: _COLUMN - 3] + "..."
+def _fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 3] + "..."
 
-    lines = ["    " + " | ".join(cell(m.value).ljust(_COLUMN) for m in Method).rstrip()]
-    lines.append("    " + "-+-".join("-" * _COLUMN for _ in Method))
-    for rank in range(k):
-        rows: list[list[str]] = [[], [], []]
-        for method in Method:
-            hits = results[method]
-            hit = hits[rank] if rank < len(hits) else None
-            rows[0].append(cell(hit.document_id if hit else ""))
-            rows[1].append(cell(f"  {hit.section}" if hit else ""))
-            rows[2].append(cell(f"  score {hit.score:.4f}" if hit else ""))
-        for index, row in enumerate(rows):
-            prefix = f"{rank + 1:>2}. " if index == 0 else "    "
-            lines.append(prefix + " | ".join(value.ljust(_COLUMN) for value in row).rstrip())
-    return "\n".join(lines) + "\n"
+
+def _by_method(results: dict[Method, list[RetrievedChunk]]) -> str:
+    lines: list[str] = []
+    for method in Method:
+        lines.append(method.value)
+        hits = results[method]
+        if not hits:
+            lines.append(f"{_INDENT}(no results)")
+        for rank, hit in enumerate(hits, start=1):
+            lines.append(_fit(f"  {rank:>2}. {hit.document_id}", _WIDTH))
+            score = f"  (score {hit.score:.4f})"
+            lines.append(_INDENT + _fit(hit.section, _WIDTH - len(_INDENT) - len(score)) + score)
+        lines.append("")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:

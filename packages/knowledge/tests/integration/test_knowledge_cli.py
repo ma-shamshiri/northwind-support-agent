@@ -58,11 +58,16 @@ def test_search_prints_all_three_methods(capsys: pytest.CaptureFixture[str]) -> 
     capsys.readouterr()
     assert main(["search", "--provider", "fake", "-k", "3", "NW-G5e reset"]) == 0
     out = capsys.readouterr().out
-    header = next(line for line in out.splitlines() if "keyword" in line)
-    assert header.split() == ["keyword", "|", "vector", "|", "hybrid"]
-    assert " 1. nw-g5e-reset" in out
-    assert " 3. " in out
-    assert "query embedding tokens: 3" in out
+    lines = out.splitlines()
+    assert [line for line in lines if line in {"keyword", "vector", "hybrid"}] == [
+        "keyword",
+        "vector",
+        "hybrid",
+    ]
+    assert "   1. nw-g5e-reset" in lines
+    assert sum(line.startswith("   3. ") for line in lines) == 3
+    assert max(len(line) for line in lines) <= 80
+    assert "Query embedding tokens: 3" in out
 
 
 @pytest.mark.usefixtures("database")

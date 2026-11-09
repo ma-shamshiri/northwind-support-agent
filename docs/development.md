@@ -160,7 +160,7 @@ Ingestion loads the documents into the knowledge tables of the API database (`DA
 uv run northwind-knowledge search "my internet drops every evening"
 ```
 
-prints the top results of keyword, vector and hybrid search side by side (`-k` sets how many, `--include-superseded` adds superseded documents). Vector and hybrid search embed the query, a single small OpenAI call. To experiment offline, ingest with `--provider fake` and search with `--provider fake`; fake embeddings only reflect shared words, so the vector column is not meaningful then.
+prints the top results of keyword, vector and hybrid search, one method after another (`-k` sets how many, `--include-superseded` adds superseded documents). Vector and hybrid search embed the query, a single small OpenAI call. To experiment offline, ingest with `--provider fake` and search with `--provider fake`; fake embeddings only reflect shared words, so the vector results are not meaningful then.
 
 ### Evaluating retrieval
 
