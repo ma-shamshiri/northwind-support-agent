@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-08 (milestone 1).
+Last updated: 2026-11-08 (milestone 2 started).
 
 ## 1. Scope
 
@@ -278,9 +278,9 @@ Documents are created only when there is real content.
 
 ## 7. Manual steps checklist
 
-- [ ] M0: create the GitHub repository and add the remote
+- [x] M0: create the GitHub repository and add the remote
 - [x] M0: approve the milestone 0 commit
-- [ ] M1: push and confirm the first CI run
+- [x] M1: push and confirm the first CI run
 - [ ] M2: set operator credentials in `.env` and run the operator CLI
 - [ ] Before M4: choose the embedding provider and create the account
 - [ ] Before M4: set a monthly spending limit at the LLM provider
@@ -327,9 +327,10 @@ Notes from the fetch:
 
 ## 9. Progress
 
-Current milestone: M1 (in progress).
+Current milestone: M2 (in progress).
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
-| M1 | 2026-11-08 | pending approval | Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run to be confirmed after push. |
+| M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
+| M2 | | in progress | |
