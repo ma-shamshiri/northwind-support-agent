@@ -23,8 +23,13 @@ from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
 from northwind_api.routes import health, sessions, threads
+from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
+from northwind_api.turn_events import TurnEventBuffer
+
+# A finished turn's events stay this long, for a client reconnecting right at the end.
+FINISHED_BUFFER_TTL_SECONDS = 120
 
 
 def create_app(
@@ -68,14 +73,8 @@ def create_app(
         model = chat_model or agent.chat_model(settings)
         embeddings = None if knowledge is not None else agent.embeddings(settings)
         search = knowledge or (KnowledgeRetriever(sessions, embeddings) if embeddings else None)
-        app.state.resources = AppState(
-            settings=settings,
-            engine=engine,
-            session_factory=sessions,
-            redis=redis,
-            backoffice_http=backoffice_http,
-            sandboxes=SandboxProvisioner(backoffice_http, settings.backoffice_provisioner_token),
-            agent=Agent(
+        the_agent = (
+            Agent(
                 model,
                 model_name=settings.agent_model,
                 # The pool is typed for tuple rows; dict_row is set in its kwargs.
@@ -83,13 +82,41 @@ def create_app(
                 limits=agent.limits(settings),
             )
             if model is not None
-            else None,
+            else None
+        )
+        turn_events = TurnEventBuffer(
+            redis,
+            ttl_seconds=settings.stream_buffer_ttl_seconds,
+            finished_ttl_seconds=FINISHED_BUFFER_TTL_SECONDS,
+        )
+        runner = (
+            TurnRunner(
+                agent=the_agent,
+                sessions=sessions,
+                buffer=turn_events,
+                timeout_seconds=settings.agent_turn_timeout_seconds,
+            )
+            if the_agent is not None
+            else None
+        )
+        app.state.resources = AppState(
+            settings=settings,
+            engine=engine,
+            session_factory=sessions,
+            redis=redis,
+            backoffice_http=backoffice_http,
+            sandboxes=SandboxProvisioner(backoffice_http, settings.backoffice_provisioner_token),
+            agent=the_agent,
             knowledge=search,
             handoffs=agent.HandoffStore(sessions),
+            turn_events=turn_events,
+            runner=runner,
         )
         try:
             yield
         finally:
+            if runner is not None:
+                await runner.close()
             if embeddings is not None:
                 await embeddings.close()
             await checkpoint_pool.close()
@@ -105,7 +132,9 @@ def create_app(
         CORSMiddleware,
         allow_origins=settings.cors_allowed_origins,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        # Last-Event-ID is not a CORS-safelisted header: without it here, the
+        # browser could not resume an event stream across origins.
+        allow_headers=["Authorization", "Content-Type", "Accept", "Last-Event-ID"],
         allow_credentials=False,
     )
     app.include_router(health.router)

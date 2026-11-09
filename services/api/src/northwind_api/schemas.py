@@ -136,3 +136,6 @@ class TurnOut(BaseModel):
 
     user_message: MessageOut
     replies: list[MessageOut]
+    # The turn's events: GET /v1/threads/{thread_id}/turns/{turn_id}/events. None for
+    # a message stored before M5, which no agent answered.
+    turn_id: uuid.UUID | None = None

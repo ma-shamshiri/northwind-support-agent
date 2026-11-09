@@ -79,10 +79,35 @@ async def list_messages(
     return list(result)
 
 
+async def get_turn(
+    db: AsyncSession, principal: Principal, thread_id: uuid.UUID, turn_id: uuid.UUID
+) -> AgentTurn | None:
+    """The turn if it belongs to this thread and the principal may see the thread.
+    None otherwise, exactly as for a missing turn."""
+    result: AgentTurn | None = await db.scalar(
+        select(AgentTurn)
+        .join(Thread, Thread.id == AgentTurn.thread_id)
+        .where(AgentTurn.id == turn_id, AgentTurn.thread_id == thread_id, _visible_to(principal))
+    )
+    return result
+
+
+async def running_turn_id(db: AsyncSession, thread_id: uuid.UUID) -> uuid.UUID | None:
+    """The thread's running turn, if any. Callers have checked the thread's visibility."""
+    result: uuid.UUID | None = await db.scalar(
+        select(AgentTurn.id).where(
+            AgentTurn.thread_id == thread_id, AgentTurn.status == TurnStatus.RUNNING
+        )
+    )
+    return result
+
+
 @dataclass(frozen=True)
 class StoredMessage:
     message: Message
     created: bool  # False when this was a retry and the original was returned
+    # The turn answering the message; None for a message stored before M5.
+    turn_id: uuid.UUID | None
 
 
 async def create_user_message(
@@ -124,9 +149,13 @@ async def create_user_message(
     if inserted is not None:
         # Only a new message changes the thread; a retry leaves updated_at alone.
         await db.execute(update(Thread).where(Thread.id == thread_id).values(updated_at=func.now()))
-        db.add(
-            AgentTurn(thread_id=thread_id, user_message_id=inserted.id, status=TurnStatus.RUNNING)
+        turn = AgentTurn(
+            id=uuid.uuid4(),
+            thread_id=thread_id,
+            user_message_id=inserted.id,
+            status=TurnStatus.RUNNING,
         )
+        db.add(turn)
         try:
             await db.commit()
         except IntegrityError as exc:
@@ -134,7 +163,7 @@ async def create_user_message(
             if "uq_agent_turns_one_running_per_thread" in str(exc.orig):
                 raise TurnInProgressError from None
             raise
-        return StoredMessage(message=inserted, created=True)
+        return StoredMessage(message=inserted, created=True, turn_id=turn.id)
 
     # A new statement in READ COMMITTED sees rows committed by other transactions,
     # including a concurrent request that won the insert.
@@ -146,7 +175,8 @@ async def create_user_message(
             )
         )
     ).one()
+    turn_id = await db.scalar(select(AgentTurn.id).where(AgentTurn.user_message_id == existing.id))
     await db.commit()
     if existing.content != content:
         raise IdempotencyConflictError
-    return StoredMessage(message=existing, created=False)
+    return StoredMessage(message=existing, created=False, turn_id=turn_id)

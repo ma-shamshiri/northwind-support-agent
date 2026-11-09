@@ -1,6 +1,7 @@
 """One agent turn per customer message: run it, store its replies, answer retries.
 
-Flow of POST /v1/threads/{id}/messages:
+Flow of POST /v1/threads/{id}/messages (the runner in runner.py calls `run` in the
+background and publishes its events; see turn_events.py):
 
 1. The customer message and a `running` turn are stored in one transaction
    (threads.create_user_message). A second message while a turn of the thread is
@@ -23,19 +24,24 @@ process can take such a turn over.
 import asyncio
 import logging
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
+from agent_core.events import AgentEvent, ReplyDelta
 from agent_core.graph import Agent, TurnOutcome
 from northwind_api.models import AgentTurn, Message, MessageRole, Thread, TurnStatus
 from northwind_api.sessions import Principal
-from northwind_api.state import AppState
+
+if TYPE_CHECKING:
+    # Type only: state.py imports the runner, which imports this module.
+    from northwind_api.state import AppState
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +64,17 @@ STALE_MARGIN = timedelta(seconds=30)
 class TurnView:
     user_message: Message
     replies: list[Message]
-    running: bool
+    # None for a message stored before M5, which no agent answered.
+    turn_id: uuid.UUID | None
+    status: TurnStatus | None
+
+    @property
+    def running(self) -> bool:
+        return self.status == TurnStatus.RUNNING
+
+
+# Receives a running turn's events, to publish them (runner.py).
+Emit = Callable[[AgentEvent], Awaitable[None]]
 
 
 def _stale_before(deadline_seconds: float) -> ColumnElement[Any]:
@@ -120,18 +136,17 @@ async def view(db: AsyncSession, user_message: Message) -> TurnView:
     """The stored replies to a customer message, for a retried request."""
     turn = await db.scalar(select(AgentTurn).where(AgentTurn.user_message_id == user_message.id))
     if turn is None:
-        # A message stored before M5, which no agent answered.
-        return TurnView(user_message, [], running=False)
+        return TurnView(user_message, [], None, None)
     ids = [i for i in (turn.resumed_message_id, turn.assistant_message_id) if i is not None]
     replies = list(
         await db.scalars(
             select(Message).where(Message.id.in_(ids)).order_by(Message.created_at, Message.id)
         )
     )
-    return TurnView(user_message, replies, running=turn.status == TurnStatus.RUNNING)
+    return TurnView(user_message, replies, turn.id, turn.status)
 
 
-def context(state: AppState, principal: Principal, thread_id: uuid.UUID) -> AgentContext:
+def context(state: "AppState", principal: Principal, thread_id: uuid.UUID) -> AgentContext:
     """The run context. The account comes from the authenticated session only."""
     if principal.backoffice_account_id is None or state.knowledge is None:
         raise RuntimeError("callers check the sandbox and the agent first")
@@ -144,17 +159,37 @@ def context(state: AppState, principal: Principal, thread_id: uuid.UUID) -> Agen
     )
 
 
+async def _consume(
+    items: AsyncIterator[AgentEvent | TurnOutcome], emit: Emit, *, reply_text: bool
+) -> TurnOutcome:
+    async for item in items:
+        if isinstance(item, TurnOutcome):
+            return item
+        if isinstance(item, ReplyDelta) and not reply_text:
+            continue
+        await emit(item)
+    raise RuntimeError("the turn ended without an outcome")
+
+
 async def run(
-    db: AsyncSession, state: AppState, agent: Agent, ctx: AgentContext, user_message: Message
+    db: AsyncSession,
+    agent: Agent,
+    ctx: AgentContext,
+    user_message: Message,
+    *,
+    timeout_seconds: float,
+    emit: Emit,
 ) -> TurnView:
     resumed: TurnOutcome | None = None
     outcome: TurnOutcome | None = None
     error: str | None = None
     try:
-        async with asyncio.timeout(state.settings.agent_turn_timeout_seconds):
+        async with asyncio.timeout(timeout_seconds):
             if await agent.unfinished(ctx):
-                resumed = await agent.resume(ctx)
-            outcome = await agent.run(ctx, user_message.content)
+                # Its activity is shown, its text is not: that reply becomes a
+                # message of its own and arrives with the turn's final messages.
+                resumed = await _consume(agent.stream(ctx, None), emit, reply_text=False)
+            outcome = await _consume(agent.stream(ctx, user_message.content), emit, reply_text=True)
     except TimeoutError:
         error = "timeout"
         logger.warning("agent turn for message %s timed out", user_message.id)
@@ -224,4 +259,7 @@ async def _store(
     await db.commit()
     for message in replies:
         await db.refresh(message)
-    return TurnView(user_message, replies, running=False)
+    turn_id = await db.scalar(
+        select(AgentTurn.id).where(AgentTurn.user_message_id == user_message.id)
+    )
+    return TurnView(user_message, replies, turn_id, status)

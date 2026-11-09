@@ -1,8 +1,9 @@
 """One JSON error format for every error response.
 
 Shape: {"error": {"code": str, "message": str, "details": list | null}}. `code` is
-stable and meant for clients; `message` is for humans. `details` is set only for
-validation errors.
+stable and meant for clients; `message` is for humans. `details` is set for
+validation errors, and for `turn_in_progress` (the running turn, so a client can
+follow its events).
 """
 
 import logging
@@ -49,12 +50,14 @@ class ApiError(Exception):
         code: str,
         message: str,
         headers: dict[str, str] | None = None,
+        details: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.headers = headers
+        self.details = details
 
 
 def _response(
@@ -70,7 +73,7 @@ def _response(
 
 async def _handle_api_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)  # noqa: S101 - narrows the type for mypy
-    return _response(exc.status_code, exc.code, exc.message, headers=exc.headers)
+    return _response(exc.status_code, exc.code, exc.message, exc.details, exc.headers)
 
 
 async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:

@@ -81,6 +81,11 @@ class Settings(DatabaseSettings):
     agent_model_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     agent_model_max_retries: int = Field(default=1, ge=0, le=3)
 
+    # How long a turn's events stay in Redis for clients that reconnect, renewed with
+    # every event (milestone A). Shortened to two minutes once the turn has ended.
+    # Without the buffer, a reconnecting client gets the stored reply from Postgres.
+    stream_buffer_ttl_seconds: int = Field(default=600, ge=120, le=86_400)
+
     @field_validator("cors_allowed_origins")
     @classmethod
     def _require_explicit_origins(cls, origins: list[str]) -> list[str]:
