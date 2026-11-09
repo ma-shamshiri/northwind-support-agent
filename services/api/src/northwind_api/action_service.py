@@ -118,11 +118,9 @@ def _done_text(request: ActionRequest) -> str:
     data = (request.result or {}).get("data") or {}
     window = data.get("window") if isinstance(data, dict) else None
     if request.action == "issue_credit":
-        # credits-on-invoice: a credit shows as its own line on the next invoice.
-        return (
-            f"All set: {_lower_first(request.summary)} has been added to your account. It"
-            " will show as its own line on your next invoice."
-        )
+        # The summary already says it appears on the next invoice (credits-on-invoice).
+        return f"All set: {_lower_first(request.summary)}. It has been added to your account."
+
     if request.action == "book_appointment" and window:
         return (
             f"All set: your technician visit is booked for {window}, your local time. If"

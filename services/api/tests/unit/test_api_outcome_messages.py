@@ -23,12 +23,12 @@ def _executed(action: str, summary: str, data: dict[str, Any] | None) -> ActionR
     [
         (
             "issue_credit",
-            "A $5.00 service credit on your invoice for October 1 to October 31, 2026"
-            " (reason: service issue; the amount you asked for)",
+            "A $5.00 service credit for your October 1 to October 31, 2026 billing period,"
+            " shown on your next invoice (reason: service issue; the amount you asked for)",
             {"amount": "$5.00"},
-            "All set: a $5.00 service credit on your invoice for October 1 to October 31,"
-            " 2026 (reason: service issue; the amount you asked for) has been added to your"
-            " account. It will show as its own line on your next invoice.",
+            "All set: a $5.00 service credit for your October 1 to October 31, 2026 billing"
+            " period, shown on your next invoice (reason: service issue; the amount you asked"
+            " for). It has been added to your account.",
         ),
         (
             "book_appointment",

@@ -187,7 +187,7 @@ async def test_the_confirm_button_runs_a_small_credit_in_a_background_turn(app: 
     assert await app.credits(auth) == [500]
     last = (await app.messages(auth, thread_id))[-1]
     assert (last["kind"], last["action_request_id"]) == ("action_result", request_id)
-    assert last["content"].startswith("All set: a $5.00 service credit on your invoice for")
+    assert last["content"].startswith("All set: a $5.00 service credit for your")
     assert app.audit(request_id) == [
         ("proposed", "agent"),
         ("confirmed", "customer"),

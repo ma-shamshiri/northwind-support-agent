@@ -153,12 +153,12 @@ async def test_credits_above_the_threshold_are_flagged_for_approval(
     )
     described = await actions.describe(parsed, ctx)
     assert (described.approval_rule, described.credit_cents) == (rule, amount)
-    assert described.summary.startswith(f"A ${amount / 100:.2f} service credit on your invoice for")
+    assert described.summary.startswith(f"A ${amount / 100:.2f} service credit for your")
     assert "(reason: goodwill; the amount you asked for)" in described.summary
     # The operator's version: third person, with the account holder's name.
     assert described.customer_name == "Elena Fischer"
     assert described.operator_summary.startswith(
-        f"${amount / 100:.2f} service credit for Elena Fischer on the invoice for"
+        f"${amount / 100:.2f} service credit for Elena Fischer for the"
     )
 
 

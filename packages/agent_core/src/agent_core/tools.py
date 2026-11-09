@@ -204,9 +204,11 @@ class CancelAppointment(ToolArgs):
 
 
 class IssueCredit(ToolArgs):
-    """Propose a service credit on one of the customer's invoices. Nothing is credited
-    until the customer confirms. Credits above $10, or that bring the account's credits
-    of the last 7 days above $10, also need a colleague's approval after that."""
+    """Propose a service credit for the billing period of one of the customer's invoices
+    (invoice_id names the period it compensates); it appears on the next invoice issued.
+    Nothing is credited until the customer confirms. Credits above $10, or that bring
+    the account's credits of the last 7 days above $10, also need a colleague's approval
+    after that."""
 
     invoice_id: uuid.UUID
     amount_cents: int = Field(gt=0, le=5000, strict=True, description="Whole cents, e.g. 500.")

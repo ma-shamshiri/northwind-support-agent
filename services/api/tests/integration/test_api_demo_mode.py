@@ -121,7 +121,7 @@ async def test_a_large_credit_is_confirmed_and_then_waits_for_a_colleague(
     proposal = _reply(await _say(demo_client, auth, thread_id, "Can I get a credit for last week?"))
     assert proposal["kind"] == "confirmation_request"
     assert proposal["action_request_id"] is not None
-    assert "A $25.00 service credit on your invoice for" in proposal["content"]
+    assert "A $25.00 service credit for your" in proposal["content"]
     assert "Shall I go ahead?" in proposal["content"]
 
     events = await _say(demo_client, auth, thread_id, "Yes, please")

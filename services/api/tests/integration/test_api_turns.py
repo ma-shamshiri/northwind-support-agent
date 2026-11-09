@@ -397,7 +397,7 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
             "action_result",
             "answer",
         ]
-        assert items[4]["content"].startswith("All set: a $5.00 service credit on your invoice")
+        assert items[4]["content"].startswith("All set: a $5.00 service credit for your")
         assert items[4]["action_request_id"] == request_id
         me = (await client.get("/v1/me", headers=auth)).json()
     # One credit, sent with the request's key both times.

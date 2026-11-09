@@ -14,6 +14,7 @@ A service credit lowers the amount the customer pays on a future invoice. It is 
 
 ## When a credit appears
 
+- A credit is recorded for the billing period it compensates, for example the October period for an outage in October, and is at most that period's invoice total.
 - A credit is applied to the next invoice issued after it was granted. A credit granted on 20 October appears on the invoice issued on 1 November.
 - A credit is never added to an invoice that has already been issued, even if that invoice is still open.
 - A credit above $10 appears only after an operator has approved it. Until then it is pending and is not on any invoice. See "Credit approval process".

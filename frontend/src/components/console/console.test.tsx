@@ -16,9 +16,9 @@ const queued = {
   id: "ar-1",
   thread_id: "th-1",
   action: "issue_credit",
-  summary: "A $25.00 service credit on your invoice for October 1 to October 31, 2026",
+  summary: "A $25.00 service credit for your October 1 to October 31, 2026 billing period, shown on your next invoice",
   operator_summary:
-    "$25.00 service credit for Dana Reyes on the invoice for October 1 to October 31, 2026",
+    "$25.00 service credit for Dana Reyes for the October 1 to October 31, 2026 billing period, shown on the next invoice",
   customer_name: "Dana Reyes",
   status: "pending_approval" as const,
   credit_cents: 2500,

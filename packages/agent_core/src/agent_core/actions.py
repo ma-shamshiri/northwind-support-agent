@@ -137,12 +137,15 @@ async def _describe(
             basis = theirs = "the amount overcharged"
         else:
             basis, theirs = "the amount you asked for", "the amount the customer asked for"
+        # A credit is recorded against the billing period it compensates and appears
+        # on the next invoice issued (credits-on-invoice), never on the period's own.
         return Description(
-            f"A {amount} service credit on your invoice for {period} (reason: {reason}; {basis})",
+            f"A {amount} service credit for your {period} billing period, shown on your"
+            f" next invoice (reason: {reason}; {basis})",
             args.amount_cents,
             decision.rule,
-            f"{amount} service credit for {name} on the invoice for {period}"
-            f" (reason: {reason}; {theirs})",
+            f"{amount} service credit for {name} for the {period} billing period, shown on"
+            f" the next invoice (reason: {reason}; {theirs})",
             name,
         )
     if isinstance(args, ChangePlan):

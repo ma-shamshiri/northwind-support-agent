@@ -227,7 +227,7 @@ async def test_the_queue_lists_waiting_requests_newest_first(console: Console) -
     # Written for the operator, with the account holder's name (billing_question).
     assert items[0]["customer_name"] == "Elena Fischer"
     assert items[0]["operator_summary"].startswith(
-        "$15.00 service credit for Elena Fischer on the invoice for"
+        "$15.00 service credit for Elena Fischer for the"
     )
     assert "your" not in items[0]["operator_summary"]
 
@@ -242,7 +242,7 @@ async def test_the_record_shows_the_action_the_reason_the_conversation_and_the_a
     )
     assert detail.status_code == 200
     body = detail.json()
-    assert body["summary"].startswith("A $25.00 service credit on your invoice for")
+    assert body["summary"].startswith("A $25.00 service credit for your")
     assert body["arguments"]["amount_cents"] == 2500
     assert body["arguments"]["note"] == "Evening drops for a week."
     assert body["agent_note"] == "Evening drops for a week."
@@ -287,7 +287,7 @@ async def test_an_approved_request_runs_once_and_the_customer_sees_it(console: C
     assert await console.credits(auth) == [2500]
     last = await console.last_message(auth, thread_id)
     assert (last["kind"], last["action_request_id"]) == ("action_result", request_id)
-    assert last["content"].startswith("All set: a $25.00 service credit on your invoice for")
+    assert last["content"].startswith("All set: a $25.00 service credit for your")
     again = await console.decide(operator, request_id, "approve")
     assert again.status_code == 409
     await console.settled(thread_id)
