@@ -1,0 +1,348 @@
+{
+  "created_at": "2026-11-09T14:47:51+00:00",
+  "command": "uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid",
+  "git": {
+    "commit": "368dbd8f8931d13ff4b03d0e7bbf50d1d64787c4",
+    "dirty": false
+  },
+  "split": "dev",
+  "dataset": {
+    "path": "evals/retrieval/questions.yaml",
+    "version": 1,
+    "sha256": "b844095f9b7434a6f0b108d2d287cadd396b01aca567f8151ffd115e26b980a2",
+    "built_how": "All questions and labels were AI-drafted, from the list of documents and sections; none were written by a person. Questions are phrased like customer chat messages (vague, wrong terms, typos, very short). The project author reviews and corrects every question and label; reviewed, reviewed_by and reviewed_on below record that review.",
+    "reviewed": true,
+    "reviewed_by": "Mohammad Shamshiri",
+    "reviewed_on": "2026-11-09",
+    "questions": 73,
+    "scored_questions": 62,
+    "unanswerable_questions": 11
+  },
+  "knowledge_base": {
+    "documents": 62,
+    "sha256": "c5284abb33f4fe2ec9bf3a51ab3f595ffe3da60db100f5a958dedbbd09ad1205"
+  },
+  "embedding_usage": [
+    {
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "provider": "OpenAIEmbeddings",
+      "calls": 1,
+      "inputs": 73,
+      "tokens": 806
+    }
+  ],
+  "configs": [
+    {
+      "name": "keyword",
+      "method": "keyword",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "overall": {
+        "questions": 62,
+        "recall@1": 0.2097,
+        "recall@3": 0.3306,
+        "recall@5": 0.4758,
+        "recall@10": 0.5565,
+        "mrr": 0.3558,
+        "ndcg@10": 0.3859
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 22,
+          "recall@1": 0.2273,
+          "recall@3": 0.2727,
+          "recall@5": 0.3636,
+          "recall@10": 0.4091,
+          "mrr": 0.2758,
+          "ndcg@10": 0.3073
+        },
+        "multi_document": {
+          "questions": 11,
+          "recall@1": 0.2273,
+          "recall@3": 0.4545,
+          "recall@5": 0.5455,
+          "recall@10": 0.6364,
+          "mrr": 0.5712,
+          "ndcg@10": 0.5129
+        },
+        "identifier": {
+          "questions": 11,
+          "recall@1": 0.3182,
+          "recall@3": 0.5,
+          "recall@5": 0.8636,
+          "recall@10": 0.8636,
+          "mrr": 0.5318,
+          "ndcg@10": 0.5878
+        },
+        "paraphrase": {
+          "questions": 18,
+          "recall@1": 0.1111,
+          "recall@3": 0.2222,
+          "recall@5": 0.3333,
+          "recall@10": 0.5,
+          "mrr": 0.2145,
+          "ndcg@10": 0.2808
+        }
+      },
+      "search_latency_ms": {
+        "p50": 3.894818015396595,
+        "p95": 8.653118013171479,
+        "max": 20.180647989036515
+      }
+    },
+    {
+      "name": "vector",
+      "method": "vector",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "overall": {
+        "questions": 62,
+        "recall@1": 0.4355,
+        "recall@3": 0.6532,
+        "recall@5": 0.7903,
+        "recall@10": 0.9113,
+        "mrr": 0.6326,
+        "ndcg@10": 0.6762
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 22,
+          "recall@1": 0.4091,
+          "recall@3": 0.7273,
+          "recall@5": 0.8636,
+          "recall@10": 0.9545,
+          "mrr": 0.5848,
+          "ndcg@10": 0.6752
+        },
+        "multi_document": {
+          "questions": 11,
+          "recall@1": 0.3182,
+          "recall@3": 0.5455,
+          "recall@5": 0.5909,
+          "recall@10": 0.7727,
+          "mrr": 0.7525,
+          "ndcg@10": 0.6434
+        },
+        "identifier": {
+          "questions": 11,
+          "recall@1": 0.6818,
+          "recall@3": 0.7727,
+          "recall@5": 0.8636,
+          "recall@10": 1.0,
+          "mrr": 0.7904,
+          "ndcg@10": 0.8217
+        },
+        "paraphrase": {
+          "questions": 18,
+          "recall@1": 0.3889,
+          "recall@3": 0.5556,
+          "recall@5": 0.7778,
+          "recall@10": 0.8889,
+          "mrr": 0.5213,
+          "ndcg@10": 0.6086
+        }
+      },
+      "search_latency_ms": {
+        "p50": 5.378029978601262,
+        "p95": 8.138769975630566,
+        "max": 9.069892985280603
+      }
+    },
+    {
+      "name": "hybrid",
+      "method": "hybrid",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "rrf_k": 60,
+      "candidates": 50,
+      "overall": {
+        "questions": 62,
+        "recall@1": 0.2419,
+        "recall@3": 0.5242,
+        "recall@5": 0.629,
+        "recall@10": 0.8065,
+        "mrr": 0.4738,
+        "ndcg@10": 0.5293
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 22,
+          "recall@1": 0.2273,
+          "recall@3": 0.4545,
+          "recall@5": 0.5455,
+          "recall@10": 0.7727,
+          "mrr": 0.3744,
+          "ndcg@10": 0.4675
+        },
+        "multi_document": {
+          "questions": 11,
+          "recall@1": 0.3182,
+          "recall@3": 0.4545,
+          "recall@5": 0.5,
+          "recall@10": 0.6364,
+          "mrr": 0.7078,
+          "ndcg@10": 0.5743
+        },
+        "identifier": {
+          "questions": 11,
+          "recall@1": 0.4091,
+          "recall@3": 0.8636,
+          "recall@5": 0.8636,
+          "recall@10": 1.0,
+          "mrr": 0.6818,
+          "ndcg@10": 0.7428
+        },
+        "paraphrase": {
+          "questions": 18,
+          "recall@1": 0.1111,
+          "recall@3": 0.4444,
+          "recall@5": 0.6667,
+          "recall@10": 0.8333,
+          "mrr": 0.3252,
+          "ndcg@10": 0.4469
+        }
+      },
+      "search_latency_ms": {
+        "p50": 5.86856302106753,
+        "p95": 8.990225003799424,
+        "max": 10.39225299609825
+      }
+    }
+  ],
+  "statistics": {
+    "method": "percentile bootstrap over questions; paired for comparisons",
+    "confidence": 0.95,
+    "resamples": 2000,
+    "seed": 20261109,
+    "intervals": {
+      "keyword": {
+        "recall@5": {
+          "mean": 0.47580645161290325,
+          "low": 0.3548387096774194,
+          "high": 0.5967741935483871
+        },
+        "mrr": {
+          "mean": 0.35582419354838707,
+          "low": 0.2573032258064516,
+          "high": 0.4656354838709677
+        }
+      },
+      "vector": {
+        "recall@5": {
+          "mean": 0.7903225806451613,
+          "low": 0.6935483870967742,
+          "high": 0.8790322580645161
+        },
+        "mrr": {
+          "mean": 0.6326129032258064,
+          "low": 0.5387983870967742,
+          "high": 0.7304629032258064
+        }
+      },
+      "hybrid": {
+        "recall@5": {
+          "mean": 0.6290322580645161,
+          "low": 0.5161290322580645,
+          "high": 0.7419354838709677
+        },
+        "mrr": {
+          "mean": 0.47378387096774194,
+          "low": 0.3813580645161291,
+          "high": 0.569666129032258
+        }
+      }
+    },
+    "comparisons": [
+      {
+        "a": "keyword",
+        "b": "vector",
+        "questions": 62,
+        "recall@5": {
+          "wins": 5,
+          "losses": 24,
+          "ties": 33,
+          "difference": {
+            "mean": -0.31451612903225806,
+            "low": -0.46774193548387094,
+            "high": -0.1693548387096774
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 10,
+          "losses": 35,
+          "ties": 17,
+          "difference": {
+            "mean": -0.2767887096774193,
+            "low": -0.40080645161290324,
+            "high": -0.15443387096774192
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "keyword",
+        "b": "hybrid",
+        "questions": 62,
+        "recall@5": {
+          "wins": 2,
+          "losses": 11,
+          "ties": 49,
+          "difference": {
+            "mean": -0.1532258064516129,
+            "low": -0.25806451612903225,
+            "high": -0.056451612903225805
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 3,
+          "losses": 28,
+          "ties": 31,
+          "difference": {
+            "mean": -0.11795967741935483,
+            "low": -0.18543225806451613,
+            "high": -0.05306451612903225
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "vector",
+        "b": "hybrid",
+        "questions": 62,
+        "recall@5": {
+          "wins": 13,
+          "losses": 3,
+          "ties": 46,
+          "difference": {
+            "mean": 0.16129032258064516,
+            "low": 0.04838709677419355,
+            "high": 0.27419354838709675
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 25,
+          "losses": 13,
+          "ties": 24,
+          "difference": {
+            "mean": 0.15882903225806452,
+            "low": 0.06413870967741936,
+            "high": 0.2604258064516129
+          },
+          "supported": true
+        }
+      }
+    ],
+    "computed_by": "uv run northwind-knowledge report results/retrieval/2026-11-09T144751Z_dev_368dbd8 results/retrieval/2026-11-09T145121Z_dev_368dbd8 results/retrieval/2026-11-09T145134Z_dev_368dbd8 results/retrieval/2026-11-09T145150Z_dev_368dbd8"
+  }
+}

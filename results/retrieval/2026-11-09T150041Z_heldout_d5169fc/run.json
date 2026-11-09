@@ -1,0 +1,509 @@
+{
+  "created_at": "2026-11-09T15:00:41+00:00",
+  "command": "uv run northwind-knowledge eval --split heldout --confirm-heldout --config keyword --config vector --config hybrid --config vector-large-1536",
+  "git": {
+    "commit": "d5169fc4f820b566f9ab6466bcdca7932a82408a",
+    "dirty": false
+  },
+  "split": "heldout",
+  "dataset": {
+    "path": "evals/retrieval/questions.yaml",
+    "version": 1,
+    "sha256": "b844095f9b7434a6f0b108d2d287cadd396b01aca567f8151ffd115e26b980a2",
+    "built_how": "All questions and labels were AI-drafted, from the list of documents and sections; none were written by a person. Questions are phrased like customer chat messages (vague, wrong terms, typos, very short). The project author reviews and corrects every question and label; reviewed, reviewed_by and reviewed_on below record that review.",
+    "reviewed": true,
+    "reviewed_by": "Mohammad Shamshiri",
+    "reviewed_on": "2026-11-09",
+    "questions": 30,
+    "scored_questions": 26,
+    "unanswerable_questions": 4
+  },
+  "knowledge_base": {
+    "documents": 62,
+    "sha256": "c5284abb33f4fe2ec9bf3a51ab3f595ffe3da60db100f5a958dedbbd09ad1205"
+  },
+  "embedding_usage": [
+    {
+      "model": "text-embedding-3-large",
+      "dimensions": 1536,
+      "provider": "OpenAIEmbeddings",
+      "calls": 1,
+      "inputs": 30,
+      "tokens": 358
+    },
+    {
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "provider": "OpenAIEmbeddings",
+      "calls": 1,
+      "inputs": 30,
+      "tokens": 358
+    }
+  ],
+  "configs": [
+    {
+      "name": "keyword",
+      "method": "keyword",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "overall": {
+        "questions": 26,
+        "recall@1": 0.2115,
+        "recall@3": 0.4808,
+        "recall@5": 0.5385,
+        "recall@10": 0.6154,
+        "mrr": 0.3696,
+        "ndcg@10": 0.4189
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 9,
+          "recall@1": 0.2222,
+          "recall@3": 0.4444,
+          "recall@5": 0.4444,
+          "recall@10": 0.5556,
+          "mrr": 0.3307,
+          "ndcg@10": 0.3849
+        },
+        "multi_document": {
+          "questions": 4,
+          "recall@1": 0.125,
+          "recall@3": 0.375,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr": 0.4167,
+          "ndcg@10": 0.3726
+        },
+        "identifier": {
+          "questions": 5,
+          "recall@1": 0.6,
+          "recall@3": 0.8,
+          "recall@5": 0.8,
+          "recall@10": 1.0,
+          "mrr": 0.6867,
+          "ndcg@10": 0.7578
+        },
+        "paraphrase": {
+          "questions": 8,
+          "recall@1": 0.0,
+          "recall@3": 0.375,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr": 0.1917,
+          "ndcg@10": 0.2686
+        }
+      },
+      "search_latency_ms": {
+        "p50": 4.117285483516753,
+        "p95": 5.9541320079006255,
+        "max": 21.766346995718777
+      }
+    },
+    {
+      "name": "vector",
+      "method": "vector",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "overall": {
+        "questions": 26,
+        "recall@1": 0.5962,
+        "recall@3": 0.7692,
+        "recall@5": 0.8462,
+        "recall@10": 0.9038,
+        "mrr": 0.7532,
+        "ndcg@10": 0.7697
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 9,
+          "recall@1": 0.7778,
+          "recall@3": 0.8889,
+          "recall@5": 0.8889,
+          "recall@10": 1.0,
+          "mrr": 0.8519,
+          "ndcg@10": 0.8875
+        },
+        "multi_document": {
+          "questions": 4,
+          "recall@1": 0.375,
+          "recall@3": 0.5,
+          "recall@5": 0.75,
+          "recall@10": 0.875,
+          "mrr": 0.8333,
+          "ndcg@10": 0.708
+        },
+        "identifier": {
+          "questions": 5,
+          "recall@1": 0.8,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr": 0.9,
+          "ndcg@10": 0.9262
+        },
+        "paraphrase": {
+          "questions": 8,
+          "recall@1": 0.375,
+          "recall@3": 0.625,
+          "recall@5": 0.75,
+          "recall@10": 0.75,
+          "mrr": 0.5104,
+          "ndcg@10": 0.5702
+        }
+      },
+      "search_latency_ms": {
+        "p50": 6.454122994909994,
+        "p95": 10.44414599891752,
+        "max": 10.727415006840602
+      }
+    },
+    {
+      "name": "hybrid",
+      "method": "hybrid",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "rrf_k": 60,
+      "candidates": 50,
+      "overall": {
+        "questions": 26,
+        "recall@1": 0.4038,
+        "recall@3": 0.6154,
+        "recall@5": 0.7692,
+        "recall@10": 0.8269,
+        "mrr": 0.5686,
+        "ndcg@10": 0.6239
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 9,
+          "recall@1": 0.4444,
+          "recall@3": 0.5556,
+          "recall@5": 0.8889,
+          "recall@10": 0.8889,
+          "mrr": 0.5778,
+          "ndcg@10": 0.6532
+        },
+        "multi_document": {
+          "questions": 4,
+          "recall@1": 0.125,
+          "recall@3": 0.25,
+          "recall@5": 0.5,
+          "recall@10": 0.875,
+          "mrr": 0.4792,
+          "ndcg@10": 0.5204
+        },
+        "identifier": {
+          "questions": 5,
+          "recall@1": 0.8,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr": 0.8667,
+          "ndcg@10": 0.9
+        },
+        "paraphrase": {
+          "questions": 8,
+          "recall@1": 0.25,
+          "recall@3": 0.625,
+          "recall@5": 0.625,
+          "recall@10": 0.625,
+          "mrr": 0.4167,
+          "ndcg@10": 0.4702
+        }
+      },
+      "search_latency_ms": {
+        "p50": 7.415327010676265,
+        "p95": 11.361059994669631,
+        "max": 12.040579982567579
+      }
+    },
+    {
+      "name": "vector-large-1536",
+      "method": "vector",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-large",
+      "dimensions": 1536,
+      "overall": {
+        "questions": 26,
+        "recall@1": 0.4615,
+        "recall@3": 0.6923,
+        "recall@5": 0.8269,
+        "recall@10": 0.8654,
+        "mrr": 0.6401,
+        "ndcg@10": 0.6789
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 9,
+          "recall@1": 0.6667,
+          "recall@3": 0.7778,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr": 0.7778,
+          "ndcg@10": 0.8325
+        },
+        "multi_document": {
+          "questions": 4,
+          "recall@1": 0.25,
+          "recall@3": 0.5,
+          "recall@5": 0.625,
+          "recall@10": 0.625,
+          "mrr": 0.6875,
+          "ndcg@10": 0.566
+        },
+        "identifier": {
+          "questions": 5,
+          "recall@1": 0.4,
+          "recall@3": 0.6,
+          "recall@5": 0.6,
+          "recall@10": 0.8,
+          "mrr": 0.5286,
+          "ndcg@10": 0.5929
+        },
+        "paraphrase": {
+          "questions": 8,
+          "recall@1": 0.375,
+          "recall@3": 0.75,
+          "recall@5": 0.875,
+          "recall@10": 0.875,
+          "mrr": 0.5312,
+          "ndcg@10": 0.6163
+        }
+      },
+      "search_latency_ms": {
+        "p50": 3.635073488112539,
+        "p95": 4.474253015359864,
+        "max": 4.90178499603644
+      }
+    }
+  ],
+  "statistics": {
+    "method": "percentile bootstrap over questions; paired for comparisons",
+    "confidence": 0.95,
+    "resamples": 2000,
+    "seed": 20261109,
+    "intervals": {
+      "keyword": {
+        "recall@5": {
+          "mean": 0.5384615384615384,
+          "low": 0.36538461538461536,
+          "high": 0.7307692307692307
+        },
+        "mrr": {
+          "mean": 0.3695923076923077,
+          "low": 0.22380769230769232,
+          "high": 0.5212384615384615
+        }
+      },
+      "vector": {
+        "recall@5": {
+          "mean": 0.8461538461538461,
+          "low": 0.7115384615384616,
+          "high": 0.9615384615384616
+        },
+        "mrr": {
+          "mean": 0.7532038461538462,
+          "low": 0.6153807692307692,
+          "high": 0.8782038461538462
+        }
+      },
+      "hybrid": {
+        "recall@5": {
+          "mean": 0.7692307692307693,
+          "low": 0.6153846153846154,
+          "high": 0.9038461538461539
+        },
+        "mrr": {
+          "mean": 0.5685884615384615,
+          "low": 0.4096153846153846,
+          "high": 0.72115
+        }
+      },
+      "vector-large-1536": {
+        "recall@5": {
+          "mean": 0.8269230769230769,
+          "low": 0.6923076923076923,
+          "high": 0.9423076923076923
+        },
+        "mrr": {
+          "mean": 0.6401076923076924,
+          "low": 0.48855,
+          "high": 0.7756384615384615
+        }
+      }
+    },
+    "comparisons": [
+      {
+        "a": "keyword",
+        "b": "vector",
+        "questions": 26,
+        "recall@5": {
+          "wins": 1,
+          "losses": 9,
+          "ties": 16,
+          "difference": {
+            "mean": -0.3076923076923077,
+            "low": -0.5,
+            "high": -0.11538461538461539
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 2,
+          "losses": 16,
+          "ties": 8,
+          "difference": {
+            "mean": -0.3836115384615385,
+            "low": -0.5468038461538461,
+            "high": -0.20961538461538462
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "keyword",
+        "b": "hybrid",
+        "questions": 26,
+        "recall@5": {
+          "wins": 0,
+          "losses": 6,
+          "ties": 20,
+          "difference": {
+            "mean": -0.23076923076923078,
+            "low": -0.38461538461538464,
+            "high": -0.07692307692307693
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 2,
+          "losses": 15,
+          "ties": 9,
+          "difference": {
+            "mean": -0.19899615384615382,
+            "low": -0.3278461538461539,
+            "high": -0.06410769230769232
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "keyword",
+        "b": "vector-large-1536",
+        "questions": 26,
+        "recall@5": {
+          "wins": 2,
+          "losses": 9,
+          "ties": 15,
+          "difference": {
+            "mean": -0.28846153846153844,
+            "low": -0.5,
+            "high": -0.057692307692307696
+          },
+          "supported": true
+        },
+        "mrr": {
+          "wins": 6,
+          "losses": 15,
+          "ties": 5,
+          "difference": {
+            "mean": -0.2705153846153846,
+            "low": -0.4480807692307692,
+            "high": -0.08342692307692309
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "vector",
+        "b": "hybrid",
+        "questions": 26,
+        "recall@5": {
+          "wins": 3,
+          "losses": 1,
+          "ties": 22,
+          "difference": {
+            "mean": 0.07692307692307693,
+            "low": -0.019230769230769232,
+            "high": 0.19230769230769232
+          },
+          "supported": false
+        },
+        "mrr": {
+          "wins": 12,
+          "losses": 1,
+          "ties": 13,
+          "difference": {
+            "mean": 0.1846153846153846,
+            "low": 0.06731153846153846,
+            "high": 0.3
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "vector",
+        "b": "vector-large-1536",
+        "questions": 26,
+        "recall@5": {
+          "wins": 3,
+          "losses": 2,
+          "ties": 21,
+          "difference": {
+            "mean": 0.019230769230769232,
+            "low": -0.1346153846153846,
+            "high": 0.17307692307692307
+          },
+          "supported": false
+        },
+        "mrr": {
+          "wins": 7,
+          "losses": 4,
+          "ties": 15,
+          "difference": {
+            "mean": 0.11309615384615385,
+            "low": 0.013738461538461536,
+            "high": 0.22436153846153847
+          },
+          "supported": true
+        }
+      },
+      {
+        "a": "hybrid",
+        "b": "vector-large-1536",
+        "questions": 26,
+        "recall@5": {
+          "wins": 3,
+          "losses": 4,
+          "ties": 19,
+          "difference": {
+            "mean": -0.057692307692307696,
+            "low": -0.25,
+            "high": 0.1346153846153846
+          },
+          "supported": false
+        },
+        "mrr": {
+          "wins": 6,
+          "losses": 10,
+          "ties": 10,
+          "difference": {
+            "mean": -0.07151923076923078,
+            "low": -0.22985,
+            "high": 0.09706538461538461
+          },
+          "supported": false
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "created_at": "2026-11-09T14:51:34+00:00",
+  "command": "uv run northwind-knowledge eval --split dev --config vector-small-512",
+  "git": {
+    "commit": "368dbd8f8931d13ff4b03d0e7bbf50d1d64787c4",
+    "dirty": false
+  },
+  "split": "dev",
+  "dataset": {
+    "path": "evals/retrieval/questions.yaml",
+    "version": 1,
+    "sha256": "b844095f9b7434a6f0b108d2d287cadd396b01aca567f8151ffd115e26b980a2",
+    "built_how": "All questions and labels were AI-drafted, from the list of documents and sections; none were written by a person. Questions are phrased like customer chat messages (vague, wrong terms, typos, very short). The project author reviews and corrects every question and label; reviewed, reviewed_by and reviewed_on below record that review.",
+    "reviewed": true,
+    "reviewed_by": "Mohammad Shamshiri",
+    "reviewed_on": "2026-11-09",
+    "questions": 73,
+    "scored_questions": 62,
+    "unanswerable_questions": 11
+  },
+  "knowledge_base": {
+    "documents": 62,
+    "sha256": "c5284abb33f4fe2ec9bf3a51ab3f595ffe3da60db100f5a958dedbbd09ad1205"
+  },
+  "embedding_usage": [
+    {
+      "model": "text-embedding-3-small",
+      "dimensions": 512,
+      "provider": "OpenAIEmbeddings",
+      "calls": 1,
+      "inputs": 73,
+      "tokens": 806
+    }
+  ],
+  "configs": [
+    {
+      "name": "vector-small-512",
+      "method": "vector",
+      "profile": "sections-2000-ctx",
+      "context_header": true,
+      "max_chars": 2000,
+      "model": "text-embedding-3-small",
+      "dimensions": 512,
+      "overall": {
+        "questions": 62,
+        "recall@1": 0.3952,
+        "recall@3": 0.621,
+        "recall@5": 0.75,
+        "recall@10": 0.8952,
+        "mrr": 0.5984,
+        "ndcg@10": 0.6449
+      },
+      "by_category": {
+        "single_document": {
+          "questions": 22,
+          "recall@1": 0.4091,
+          "recall@3": 0.7727,
+          "recall@5": 0.8636,
+          "recall@10": 0.9545,
+          "mrr": 0.6004,
+          "ndcg@10": 0.6872
+        },
+        "multi_document": {
+          "questions": 11,
+          "recall@1": 0.2727,
+          "recall@3": 0.4545,
+          "recall@5": 0.5455,
+          "recall@10": 0.7727,
+          "mrr": 0.6843,
+          "ndcg@10": 0.5846
+        },
+        "identifier": {
+          "questions": 11,
+          "recall@1": 0.6818,
+          "recall@3": 0.6818,
+          "recall@5": 0.7727,
+          "recall@10": 1.0,
+          "mrr": 0.7646,
+          "ndcg@10": 0.7985
+        },
+        "paraphrase": {
+          "questions": 18,
+          "recall@1": 0.2778,
+          "recall@3": 0.5,
+          "recall@5": 0.7222,
+          "recall@10": 0.8333,
+          "mrr": 0.4417,
+          "ndcg@10": 0.5363
+        }
+      },
+      "search_latency_ms": {
+        "p50": 8.038620988372713,
+        "p95": 11.76567398943007,
+        "max": 27.462298021418974
+      }
+    }
+  ],
+  "statistics": {
+    "method": "percentile bootstrap over questions; paired for comparisons",
+    "confidence": 0.95,
+    "resamples": 2000,
+    "seed": 20261109,
+    "intervals": {
+      "vector-small-512": {
+        "recall@5": {
+          "mean": 0.75,
+          "low": 0.6451612903225806,
+          "high": 0.8467741935483871
+        },
+        "mrr": {
+          "mean": 0.5983596774193549,
+          "low": 0.505708064516129,
+          "high": 0.695491935483871
+        }
+      }
+    },
+    "comparisons": [],
+    "computed_by": "uv run northwind-knowledge report results/retrieval/2026-11-09T144751Z_dev_368dbd8 results/retrieval/2026-11-09T145121Z_dev_368dbd8 results/retrieval/2026-11-09T145134Z_dev_368dbd8 results/retrieval/2026-11-09T145150Z_dev_368dbd8"
+  }
+}

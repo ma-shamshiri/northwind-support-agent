@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-09 (milestone 4 start).
+Last updated: 2026-11-09 (milestone 4).
 
 ## 1. Scope
 
@@ -79,7 +79,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 6 | Observability | OpenTelemetry + Grafana Cloud + Langfuse; self-hosted Prometheus/Grafana | OTel + Grafana Cloud + Langfuse | Proposed | M9 |
 | 7 | Voice pipeline | LiveKit Agents, cascaded (STT, LLM, TTS) vs speech-to-speech | LiveKit Agents; pipeline type decided by voice ADR | Proposed | M11 |
 | 8 | Frontend | Next.js + TypeScript, two views; plain React SPA | Next.js, two views only | Proposed | M6 |
-| 9 | LLM providers, embeddings, reranker | Primary + fallback from different providers | None yet | Open | M4 (embeddings), M5 (LLMs) |
+| 9 | LLM providers, embeddings, reranker | Primary + fallback from different providers; embeddings: OpenAI `text-embedding-3-small` or `-large` at several sizes; reranker or none | Embeddings: OpenAI `text-embedding-3-large` at 1536 dimensions, chosen by the pre-registered rule from dev MRR (+0.083 [+0.005, +0.160] over small); held-out did not confirm it (small +0.113 MRR), recorded as an open question. No reranker in M4. LLMs: none yet. [ADR 0003](adr/0003-retrieval-design.md) | Confirmed (embeddings); Open (LLMs, reranker) | M5 (LLMs) |
 | 10 | Authentication | Built-in demo sessions + operator role; third-party auth provider | Built-in: opaque session tokens (only the SHA-256 hash stored), demo and operator roles, Argon2id operator passwords. [ADR 0001](adr/0001-session-tokens-and-cross-origin-auth.md) | Confirmed | M2 |
 | 11 | Default branch | `main`, `master` | `main` | Confirmed | M0 |
 | 12 | Python version | 3.12, 3.13 | 3.12 | Confirmed | M1 |
@@ -100,6 +100,7 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 27 | Backoffice boundary and write contract | Tables in the API database; separate service sharing the database; separate service and database | Separate service with its own database, scoped service tokens, `Idempotency-Key` stored in the same transaction as the side effect, hard limits enforced by the backoffice. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) | Confirmed | M3 |
 | 28 | Fault-injection rule store | Process memory; Postgres; Redis | Redis: shared by all replicas, atomic counters, no extra load on the database under test. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) | Confirmed | M3 |
 | 29 | Demo session to sandbox account link | Which scenario a demo session gets (fixed, chosen by the customer, random); where the mapping lives (API session row, backoffice) | None yet | Open | M5 |
+| 30 | Retrieval method and default | Keyword (Postgres full-text), vector (pgvector), hybrid (rank fusion); chunk header on or off | Vector search with contextual header, exact search, no index. Dev: vector beats hybrid (MRR +0.159 [+0.064, +0.260]) and keyword (+0.277); header on beats off (+0.111). Held-out confirms vector over hybrid and keyword. Hybrid, recommended in the brief, did not win. [ADR 0003](adr/0003-retrieval-design.md) | Confirmed | M4 |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -155,12 +156,12 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 ### M4. Knowledge base and retrieval
 
 - Goal: grounded retrieval with a measured baseline.
-- Deliverables: knowledge documents in `knowledge/`; ingestion (chunking, embeddings, pgvector); hybrid search (vector + full-text); retrieval eval set with labelled relevant chunks; metrics script (recall@k, MRR); first ablation (vector vs hybrid, optional reranker); `docs/evaluation.md`.
+- Deliverables: 62 knowledge documents in `knowledge_base/` with a consistency check against the backoffice; package `packages/knowledge` with incremental ingestion (section chunking, OpenAI embeddings, pgvector), keyword, vector and hybrid retrieval and a search command; a reviewed retrieval set of 103 questions labelled by document section (dev and held-out splits); metrics (recall@k, MRR, nDCG@10) with bootstrap intervals and paired comparisons; recorded comparisons of methods, chunk header, models and sizes; `docs/evaluation.md`; ADR 0003. No reranker (out of scope; recorded as a candidate).
 - Acceptance: re-running ingestion is idempotent (same chunk count, no duplicates); eval runs with one command and writes results with date and config; ablation numbers recorded with the exact command.
 - Verification: eval command output; pytest for chunking and ingestion.
 - Manual steps: choose embedding provider (decision 9); create the account; set a monthly spending limit at the provider; add the key to `.env`.
 - Reduced depth if needed: skip reranker ablation.
-- Commits: ingestion; hybrid search; retrieval eval and baseline.
+- Commits (as made): housekeeping; backoffice constants; knowledge base and consistency check; schema, chunking and ingestion; retrieval; evaluation set, metrics and runner; statistics; decision rule; results and ADR 0003; retrieval default.
 
 ### M5. Agent core
 
@@ -196,7 +197,7 @@ Every milestone ends the same way: verification output shown, docs and Progress 
 ### M8. Evaluation harness
 
 - Goal: repeatable quality measurement locally and in CI.
-- Deliverables: agent scenario suite; LLM judge with a calibration set and agreement measured against human labels; prompt-injection suite; deterministic subset in CI using the fake LLM; `docs/evaluation.md` updated.
+- Deliverables: agent scenario suite; LLM judge with a calibration set and agreement measured against human labels; prompt-injection suite; deterministic subset in CI using the fake LLM; retrieval question set version 2 (larger, reviewed, with its own held-out split) to revisit the open embedding-model question from ADR 0003; `docs/evaluation.md` updated.
 - Acceptance: one command runs each suite and stores results with date, commit and config; judge agreement reported with the label count; CI runs the deterministic subset and fails on regression.
 - Verification: suite outputs; CI run.
 - Manual steps: label the judge calibration examples.
@@ -292,7 +293,7 @@ Documents are created only when there is real content.
 - [x] M2: set operator credentials in `.env` and run the operator CLI
 - [x] Before M4: choose the embedding provider (OpenAI) and create the account (prepaid credit, auto-reload off)
 - [x] Before M4: set a monthly spending limit at the LLM provider
-- [ ] M4: add the embedding API key to `.env`
+- [x] M4: add the embedding API key to `.env`
 - [ ] M5: choose primary and fallback LLM providers; keys in `.env`; spending limits on each
 - [ ] M8: label the judge calibration examples
 - [ ] M9: create Grafana Cloud account; Langfuse Cloud account if chosen; keys in `.env`
@@ -349,7 +350,7 @@ Accepted gaps, each with the milestone that closes it.
 
 ## 10. Progress
 
-Current milestone: M4 (knowledge base and retrieval).
+Current milestone: M4 (complete; push and CI pending). Next: M5.
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
@@ -357,3 +358,4 @@ Current milestone: M4 (knowledge base and retrieval).
 | M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
 | M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, `e94a411` | Complete. Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on `e94a411` passed. |
 | M3 | 2026-11-09 | `0710df4`, `1a968c6`, `fd85673`, `fb2458d`, `609326b`, `ac05b99`, `14081ab`, `28827f5` | Complete. Local: ruff, format, mypy strict (79 files), `pre-commit run --all-files`, pytest 273 passed (all services; backoffice unit and integration against Compose Postgres and Redis). Migrations: upgrade, downgrade, upgrade on fresh scratch databases for both services (tests), `alembic check` clean for both, backoffice dev database downgraded and upgraded. Live on :8001: `evening_disconnects` sandbox, 82 events over 14 days, 41 disconnects all between 19:00 and 23:00 local (2-4 per evening); credit 201, identical retry 201 replayed with one row, same key with another amount 409; 5001 cents 422 `credit_exceeds_single_limit`; agent token on an admin route 403; with faults on, `commit_then_fail` 503 with the credit committed, retry 201 replayed, still one credit; with faults off, control routes 404. Mutation checks: claim committed apart from the side effect fails 5 tests; slot lock and seat index removed fails 2; a changed field limit fails the contract snapshot test. CI on `fd85673` passed; CI on `14081ab` passed (run 42621089928). Follow-up `28827f5` restricts GitHub CLI use in `.claude/settings.json`: read-only `gh` commands are not restricted; `gh api`, `gh pr create`/`merge`/`close`, `gh workflow run` and `gh release` ask first; `gh auth token`/`login`/`logout`/`refresh`, token-printing `gh auth status`, `gh repo delete`/`edit`, `gh secret`, `gh variable`, SSH and GPG key commands, and `gh api` with a method, field or input flag are denied. |
+| M4 | 2026-11-09 | `122130f`, `ad835d2`, `a669b0e`, `748c625`, `ddb4442`, `368dbd8`, `fe5ff5a`, `d5169fc`, results commit and default commit (hashes recorded at M5 start) | Local: ruff, format, mypy strict, pytest 424 passed (unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check` with the knowledge tables. Knowledge base: 62 documents, `northwind-knowledge validate` passes; a deliberate Fiber 300 price of $49 fails with 3 problems and passes after restoring. Ingestion (OpenAI, 2026-11-09): 417 chunks per model and profile, e.g. 49,119 tokens for `text-embedding-3-large` at 1536; every immediate rerun 0 calls. Evaluation: 103 AI-drafted questions reviewed by the author; 6 dev runs and 1 held-out run in `results/retrieval/`, all at clean commits. Vector search beats keyword and hybrid on dev and held-out; default `text-embedding-3-large` at 1536 by the pre-registered rule; held-out favoured small on MRR (open question, ADR 0003). Total OpenAI cost $0.0159 from reported tokens. Exact search 3.6-12.1 ms median per query. CI on `748c625` passed (run 42631104529); CI on the final commits to be confirmed after push. |
