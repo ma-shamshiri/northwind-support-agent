@@ -46,6 +46,8 @@ from northwind_api.models import (
     ActorType,
     AgentTurn,
     AuditEventType,
+    Message,
+    MessageRole,
     Thread,
     TurnStatus,
 )
@@ -121,6 +123,21 @@ def to_view(request: ActionRequest, message: str | None = None) -> ActionView:
 class Confirmation:
     request: ActionRequest | None
     refused: Refusal | None = None
+    # True when this call changed the request (not a repeat or a refusal).
+    changed: bool = False
+
+
+def report_message(request: ActionRequest) -> Message:
+    """The customer-facing report on a request, from the stored request alone."""
+    kind = "approval_pending" if request.status == S.PENDING_APPROVAL else "action_result"
+    return Message(
+        thread_id=request.thread_id,
+        role=MessageRole.ASSISTANT,
+        content=outcome_text(request),
+        kind=kind,
+        action_request_id=request.id,
+        created_at=func.clock_timestamp(),
+    )
 
 
 async def _owner(db: AsyncSession, thread_id: uuid.UUID) -> uuid.UUID:
@@ -317,7 +334,7 @@ class ActionService:
                     {"rule": policy["rule"]},
                 )
             await db.commit()
-        return Confirmation(confirmed)
+        return Confirmation(confirmed, changed=True)
 
     async def decline(self, request_id: uuid.UUID, *, thread_id: uuid.UUID) -> Confirmation:
         async with self.sessions() as db:
@@ -343,7 +360,16 @@ class ActionService:
                 await db.rollback()
                 return Confirmation(request, "not_waiting")
             await db.commit()
-        return Confirmation(declined)
+        return Confirmation(declined, changed=True)
+
+    async def report(self, request: ActionRequest) -> Message:
+        """Tells the customer in the thread what happened to the request."""
+        async with self.sessions() as db:
+            message = report_message(request)
+            db.add(message)
+            await db.commit()
+            await db.refresh(message)
+        return message
 
     async def advance(self, request_id: uuid.UUID, ctx: AgentContext) -> ActionRequest:
         """Moves the request's graph to its recorded status and records the outcome of

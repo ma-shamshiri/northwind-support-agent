@@ -263,19 +263,33 @@ class Message(Base):
     embedding_tokens: Mapped[int | None] = mapped_column(Integer)
 
 
+class TurnTrigger(StrEnum):
+    MESSAGE = "message"  # a customer message: the agent answers it
+    ACTION = "action"  # an authorized action request runs, outside any customer turn
+
+
 class AgentTurn(Base):
-    """One agent run for one customer message: what makes a retried request return the
-    stored reply instead of running the agent again. A running turn has a lease: the
-    process running it renews `lease_expires_at`; once that has passed, another
-    process may take the turn over, as attempt + 1 (leases.py)."""
+    """One agent run for one customer message, or one action request run in the
+    background after a confirmation button or an operator's approval (milestone B).
+    The turn row is what makes a retried request return the stored reply instead of
+    running again. A running turn has a lease: the process running it renews
+    `lease_expires_at`; once that has passed, another process may take the turn over,
+    as attempt + 1 (leases.py)."""
 
     __tablename__ = "agent_turns"
     __table_args__ = (
         CheckConstraint("status IN ('running', 'completed', 'failed')", name="status_valid"),
         CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="finished_when_done"),
         CheckConstraint("attempt >= 1", name="attempt_positive"),
+        CheckConstraint("trigger IN ('message', 'action')", name="trigger_valid"),
+        CheckConstraint(
+            "(trigger = 'message') = (user_message_id IS NOT NULL)"
+            " AND (trigger = 'action') = (action_request_id IS NOT NULL)",
+            name="trigger_matches_source",
+        ),
         # One running turn per thread, enforced by the database: two turns at once
-        # would interleave in the same LangGraph thread.
+        # would interleave in the same LangGraph thread, and an action running while
+        # the customer's turn proposes or confirms would race with it.
         Index(
             "uq_agent_turns_one_running_per_thread",
             "thread_id",
@@ -288,8 +302,17 @@ class AgentTurn(Base):
     thread_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("threads.id", ondelete="CASCADE"), index=True
     )
-    user_message_id: Mapped[uuid.UUID] = mapped_column(
+    # The customer message the turn answers (trigger "message"); unique, so a retried
+    # message finds its turn. NULL for action turns: NULLs never collide.
+    user_message_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("messages.id", ondelete="CASCADE"), unique=True
+    )
+    trigger: Mapped[TurnTrigger] = mapped_column(
+        _string_enum(TurnTrigger), server_default=text("'message'")
+    )
+    # The request an action turn runs (trigger "action").
+    action_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("action_requests.id", ondelete="CASCADE", use_alter=True)
     )
     status: Mapped[TurnStatus] = mapped_column(_string_enum(TurnStatus))
     # The outcome of an earlier, interrupted run finished at the start of this turn,

@@ -13,7 +13,8 @@ final reply without the streamed steps.
 
 Event types and data (every event also carries `turn_id` and `attempt`):
 
-- turn.started      thread_id, user_message_id
+- turn.started      thread_id, trigger ("message" or "action"), user_message_id or
+                    action_request_id
 - tool.activity     label: a customer-safe description, never a tool name
 - reply.delta       text: more of the reply being written
 - reply.citations   message_id, citations: the validated sources of the reply
@@ -21,6 +22,14 @@ Event types and data (every event also carries `turn_id` and `attempt`):
 - turn.completed    status ("completed" or "failed"), replies: the stored messages,
                     which replace whatever the client showed from earlier events
 - error             code, message
+
+Thread events (milestone B). A thread also has a stream (`thread-events:<thread_id>`)
+that announces what happens in it outside the customer's own requests: a background
+turn starting or ending, or a message added by a decision (an operator's rejection,
+an expiry). A client keeps it open while the conversation is on screen and follows
+the announced turn, or reloads the messages. Types: turn.started (turn_id, trigger,
+action_request_id), turn.completed (turn_id), messages.changed (action_request_id,
+status). Losing it loses nothing: the messages are in Postgres.
 """
 
 import asyncio
@@ -28,7 +37,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -79,6 +88,15 @@ def stream_key(turn_id: uuid.UUID) -> str:
     return f"turn-events:{turn_id}"
 
 
+def thread_key(thread_id: uuid.UUID) -> str:
+    return f"thread-events:{thread_id}"
+
+
+ThreadEventType = Literal["turn.started", "turn.completed", "messages.changed"]
+# Thread events are announcements, few per conversation.
+MAX_THREAD_EVENTS = 1000
+
+
 def valid_last_event_id(value: str | None) -> str | None:
     """A Last-Event-ID worth continuing from; anything else replays from the start."""
     return value if value is not None and _STREAM_ID.fullmatch(value) else None
@@ -110,6 +128,38 @@ class TurnEventBuffer:
                 await pipe.execute()
         except RedisError:
             logger.warning("could not buffer a %s event of turn %s", type_, turn_id)
+
+    async def publish_thread(
+        self, thread_id: uuid.UUID, type_: ThreadEventType, **data: Any
+    ) -> None:
+        """Announces something that happened in the thread. Failures are logged only."""
+        payload = json.dumps({"thread_id": str(thread_id), **data})
+        key = thread_key(thread_id)
+        try:
+            async with self._redis.pipeline(transaction=False) as pipe:
+                pipe.xadd(
+                    key,
+                    {"type": type_, "data": payload},
+                    maxlen=MAX_THREAD_EVENTS,
+                    approximate=True,
+                )
+                pipe.expire(key, self._ttl)
+                await pipe.execute()
+        except RedisError:
+            logger.warning("could not buffer a %s event of thread %s", type_, thread_id)
+
+    async def latest_thread_id(self, thread_id: uuid.UUID) -> str:
+        entries = cast(list[_Entry], await self._redis.xrevrange(thread_key(thread_id), count=1))
+        return entries[0][0].decode() if entries else "0-0"
+
+    async def wait_thread(
+        self, thread_id: uuid.UUID, last_id: str, block_ms: int
+    ) -> list[TurnEvent]:
+        result = cast(
+            list[tuple[bytes, list[_Entry]]],
+            await self._redis.xread({thread_key(thread_id): last_id}, block=block_ms),
+        )
+        return [_event(entry) for _, entries in result or [] for entry in entries]
 
     # The client returns bytes (no decode_responses); redis-py's stubs type stream
     # replies loosely, so they are cast to the shape Redis sends.
@@ -253,3 +303,36 @@ async def _from_postgres(
 def _error(turn_id: uuid.UUID, code: str, message: str) -> bytes:
     data = {"turn_id": str(turn_id), "attempt": 0, "code": code, "message": message}
     return TurnEvent("error", "error", data).encode()
+
+
+async def follow_thread(
+    buffer: TurnEventBuffer,
+    thread_id: uuid.UUID,
+    last_event_id: str | None,
+    timings: ReaderTimings = DEFAULT_TIMINGS,
+    on_idle: Callable[[], Awaitable[object]] | None = None,
+) -> AsyncGenerator[bytes]:
+    """The thread's announcements after `last_event_id` (from now on if None), until
+    the client disconnects. Callers have checked that the principal may see the thread.
+    `on_idle` runs after every quiet wait: the API starts an authorized request whose
+    thread was busy, or takes over a turn whose process died."""
+    try:
+        position = last_event_id or await buffer.latest_thread_id(thread_id)
+        yield PING
+        while True:
+            events = await buffer.wait_thread(thread_id, position, int(timings.ping_seconds * 1000))
+            for event in events:
+                position = event.id
+                yield event.encode()
+            if not events:
+                yield PING
+                if on_idle is not None:
+                    await on_idle()
+    except RedisError:
+        logger.warning("thread %s: event stream unavailable", thread_id)
+        data = {
+            "thread_id": str(thread_id),
+            "code": "events_unavailable",
+            "message": "Live updates are unavailable. Reload to see new messages.",
+        }
+        yield TurnEvent("error", "error", data).encode()

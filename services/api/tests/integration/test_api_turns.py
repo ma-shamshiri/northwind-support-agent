@@ -342,6 +342,7 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
     chat_model: ScriptedChatModel,
     backoffice_transport: httpx.AsyncBaseTransport,
     backoffice_settings: BackofficeSettings,
+    db_engine: Engine,
     after_commit: bool,
 ) -> None:
     crashing = _CrashOnFirstCredit(backoffice_transport, after_commit=after_commit)
@@ -369,6 +370,9 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
         [apology] = confirmed.json()["replies"]
         assert apology["kind"] == "apology"
         assert "If I had started an action" in apology["content"]
+        # The request stayed confirmed, so the end of that turn started it in a
+        # background turn: the credit runs without waiting for the customer.
+        await _until_no_running_turn(db_engine, thread_id)
 
         later = await _say(client, auth, thread_id, "Hello again")
         assert later.status_code == 201
@@ -381,15 +385,19 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
         assert reply["content"] == "Anything else I can help with?"
 
         listing = await client.get(f"/v1/threads/{thread_id}/messages", headers=auth)
-        assert [m["kind"] for m in listing.json()["items"]] == [
+        items = listing.json()["items"]
+        assert [m["kind"] for m in items] == [
             None,
             "confirmation_request",
             None,
             "apology",
+            "action_result",  # the background turn's report
             None,
             "action_result",
             "answer",
         ]
+        assert items[4]["content"].startswith("Done: A $5.00 service credit on your invoice")
+        assert items[4]["action_request_id"] == request_id
         me = (await client.get("/v1/me", headers=auth)).json()
     # One credit, sent with the request's key both times.
     expected = actions.action_key(uuid.UUID(request_id))
@@ -403,6 +411,21 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
             headers=_bearer(backoffice_settings.agent_token.get_secret_value()),
         )
     assert [c["amount_cents"] for c in credits.json()] == [500]
+
+
+async def _until_no_running_turn(db_engine: Engine, thread_id: str) -> None:
+    for _ in range(100):
+        with db_engine.connect() as conn:
+            running = conn.scalar(
+                text(
+                    "SELECT count(*) FROM agent_turns WHERE thread_id = :t AND status = 'running'"
+                ),
+                {"t": thread_id},
+            )
+        if not running:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("a turn is still running")
 
 
 async def _account_of(user_id: str, settings: Settings) -> str:

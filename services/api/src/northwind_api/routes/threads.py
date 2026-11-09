@@ -1,8 +1,11 @@
-"""Thread and message endpoints.
+"""Thread, message and action request endpoints.
 
 Customers create threads and messages; operators may read every thread but not
-write (operator actions arrive in milestone B). Each customer message runs one agent
-turn (turns.py, runner.py), answered with its replies or with its event stream.
+write here (their decisions have routes of their own, routes/operator.py). Each
+customer message runs one agent turn (turns.py, runner.py), answered with its replies
+or with its event stream. Customers confirm or decline the action requests the agent
+proposed with the buttons below; a confirmed request runs in a background turn of
+the thread (runner.py), announced on the thread's event stream.
 """
 
 import asyncio
@@ -11,14 +14,19 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
-from northwind_api import threads, turns
+from northwind_api import actions, threads, turns
+from northwind_api.action_service import ActionService, Confirmation
+from northwind_api.actions import READY
 from northwind_api.auth import CurrentPrincipal, require_role
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
-from northwind_api.models import Role, TurnStatus
-from northwind_api.runner import ShuttingDownError
+from northwind_api.models import ActionRequest, Role, TurnStatus
+from northwind_api.runner import ShuttingDownError, TurnRunner
 from northwind_api.schemas import (
+    ActionRequestListOut,
+    ActionRequestOut,
     MessageCreateIn,
     MessageListOut,
     MessageOut,
@@ -29,7 +37,13 @@ from northwind_api.schemas import (
 )
 from northwind_api.sessions import Principal
 from northwind_api.state import AppState, get_state
-from northwind_api.turn_events import DEFAULT_TIMINGS, ReaderTimings, follow, valid_last_event_id
+from northwind_api.turn_events import (
+    DEFAULT_TIMINGS,
+    ReaderTimings,
+    follow,
+    follow_thread,
+    valid_last_event_id,
+)
 
 State = Annotated[AppState, Depends(get_state)]
 # Sent by a client resuming an event stream: the ID of the last event it received.
@@ -262,4 +276,161 @@ def _turn_in_progress(turn_id: uuid.UUID | None) -> ApiError:
         "The assistant is still answering a message in this conversation. Retry shortly.",
         headers={"Retry-After": "2"},
         details=[{"turn_id": str(turn_id)}] if turn_id is not None else None,
+    )
+
+
+# --- Action requests ------------------------------------------------------------------
+
+
+@router.get("/{thread_id}/action-requests", responses=_ERRORS)
+async def list_action_requests(
+    thread_id: uuid.UUID, principal: CurrentPrincipal, db: DbSession, state: State
+) -> ActionRequestListOut:
+    """The thread's action requests, oldest first, with their current status."""
+    if await threads.get_thread(db, principal, thread_id) is None:
+        raise _thread_not_found()
+    expired = await actions.expire_overdue(db, thread_id=thread_id)
+    await db.commit()
+    for request in expired:
+        await state.turn_events.publish_thread(
+            thread_id, "messages.changed", action_request_id=str(request.id), status="expired"
+        )
+    rows = await db.scalars(
+        select(ActionRequest)
+        .where(ActionRequest.thread_id == thread_id)
+        .order_by(ActionRequest.created_at, ActionRequest.id)
+    )
+    return ActionRequestListOut(items=[ActionRequestOut.model_validate(r) for r in rows])
+
+
+def _actions(state: AppState) -> tuple[ActionService, TurnRunner]:
+    if state.actions is None or state.runner is None:
+        raise ApiError(503, "agent_unavailable", "The assistant is not available right now.")
+    return state.actions, state.runner
+
+
+_REFUSED = {
+    "not_found": (404, "Action request not found."),
+    "same_turn": (409, "This request cannot be confirmed in the message that proposed it."),
+    "proposal_not_finished": (409, "The proposal is still being written. Retry shortly."),
+    "not_waiting": (409, "This request is no longer waiting for your answer."),
+}
+
+
+async def _answered(
+    state: AppState,
+    service: ActionService,
+    runner: TurnRunner,
+    thread_id: uuid.UUID,
+    confirmation: Confirmation,
+) -> ActionRequestOut:
+    if confirmation.refused is not None:
+        status, message = _REFUSED[confirmation.refused]
+        code = "not_found" if status == 404 else f"action_request_{confirmation.refused}"
+        raise ApiError(status, code, message)
+    request = confirmation.request
+    assert request is not None  # noqa: S101 - set when not refused
+    if confirmation.changed:
+        if request.status in READY:
+            # Runs now, or when the thread's running turn ends (runner.kick).
+            await runner.start_action(thread_id, request.id)
+        else:
+            await service.report(request)
+            await state.turn_events.publish_thread(
+                thread_id,
+                "messages.changed",
+                action_request_id=str(request.id),
+                status=request.status.value,
+            )
+    return ActionRequestOut.model_validate(request)
+
+
+@router.post(
+    "/{thread_id}/action-requests/{request_id}/confirm",
+    responses={**_ERRORS, 409: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+async def confirm_action_request(
+    thread_id: uuid.UUID,
+    request_id: uuid.UUID,
+    principal: Customer,
+    db: DbSession,
+    state: State,
+) -> ActionRequestOut:
+    """The customer's Confirm button. The request runs in a background turn of the
+    thread, or waits for an operator when policy requires (status pending_approval).
+    Only the thread's customer may confirm, and only after the turn that proposed the
+    request has finished. Repeating it changes nothing."""
+    if await threads.get_thread(db, principal, thread_id) is None:
+        raise _thread_not_found()
+    service, runner = _actions(state)
+    confirmation = await service.confirm(
+        request_id,
+        thread_id=thread_id,
+        confirming_turn_id=None,
+        ctx=turns.context(state, principal, thread_id),
+    )
+    return await _answered(state, service, runner, thread_id, confirmation)
+
+
+@router.post(
+    "/{thread_id}/action-requests/{request_id}/decline",
+    responses={**_ERRORS, 409: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+async def decline_action_request(
+    thread_id: uuid.UUID,
+    request_id: uuid.UUID,
+    principal: Customer,
+    db: DbSession,
+    state: State,
+) -> ActionRequestOut:
+    """The customer's Decline button: nothing happens, and the request is withdrawn."""
+    if await threads.get_thread(db, principal, thread_id) is None:
+        raise _thread_not_found()
+    service, runner = _actions(state)
+    confirmation = await service.decline(request_id, thread_id=thread_id)
+    return await _answered(state, service, runner, thread_id, confirmation)
+
+
+@router.get(
+    "/{thread_id}/events",
+    response_class=StreamingResponse,
+    responses={**_ERRORS, 200: {"content": _EVENT_STREAM, "description": "Server-Sent Events"}},
+)
+async def thread_events(
+    thread_id: uuid.UUID,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    state: State,
+    last_event_id: LastEventId = None,
+) -> StreamingResponse:
+    """Announcements of what happens in the thread outside the customer's own requests:
+    background turns starting and ending, messages added by decisions. Stays open until
+    the client disconnects. Visible to the thread's customer and to operators."""
+    if await threads.get_thread(db, principal, thread_id) is None:
+        raise _thread_not_found()
+    runner = state.runner
+    timings = DEFAULT_TIMINGS
+    on_idle = None
+    if runner is not None:
+        timings = ReaderTimings(
+            ping_seconds=min(DEFAULT_TIMINGS.ping_seconds, runner.lease_seconds / 2)
+        )
+
+        async def on_idle() -> None:
+            # Without a worker (milestone D), an open conversation is what moves its
+            # thread on: a request authorized while the thread was busy starts, and a
+            # turn whose process died is taken over.
+            async with state.session_factory() as session:
+                running = await threads.running_turn_id(session, thread_id)
+            if running is not None:
+                await runner.take_over_if_expired(running)
+            else:
+                await runner.kick(thread_id)
+
+    return StreamingResponse(
+        follow_thread(
+            state.turn_events, thread_id, valid_last_event_id(last_event_id), timings, on_idle
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

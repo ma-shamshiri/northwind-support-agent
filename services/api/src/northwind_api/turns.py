@@ -35,12 +35,22 @@ from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
 from agent_core.events import AgentEvent, ReplyDelta
 from agent_core.graph import Agent, TurnOutcome
+from northwind_api import actions
+from northwind_api.action_service import report_message
 from northwind_api.leases import LeaseLostError
-from northwind_api.models import AgentTurn, Message, MessageRole, Thread, TurnStatus
+from northwind_api.models import (
+    ActionRequest,
+    AgentTurn,
+    Message,
+    MessageRole,
+    Thread,
+    TurnStatus,
+)
 from northwind_api.sessions import Principal
 
 if TYPE_CHECKING:
     # Type only: state.py imports the runner, which imports this module.
+    from northwind_api.action_service import ActionService
     from northwind_api.state import AppState
 
 logger = logging.getLogger(__name__)
@@ -60,7 +70,8 @@ RESUMED_WITHOUT_REPLY = (
 
 @dataclass(frozen=True)
 class TurnView:
-    user_message: Message
+    # None for an action turn, which answers no customer message.
+    user_message: Message | None
     replies: list[Message]
     # None for a message stored before M5, which no agent answered.
     turn_id: uuid.UUID | None
@@ -163,6 +174,7 @@ async def run(
     ctx: AgentContext,
     user_message: Message,
     *,
+    turn_id: uuid.UUID,
     attempt: int,
     timeout_seconds: float,
     emit: Emit,
@@ -203,21 +215,77 @@ async def run(
         # to the log, never to the customer.
         error = type(exc).__name__
         logger.exception("agent turn for message %s failed: %s", user_message.id, error)
-    return await _store(db, ctx.thread_id, user_message, attempt, resumed, outcome, error)
+    return await _store(db, ctx.thread_id, turn_id, user_message, attempt, resumed, outcome, error)
+
+
+async def run_action(
+    db: AsyncSession,
+    service: "ActionService",
+    ctx: AgentContext,
+    *,
+    turn_id: uuid.UUID,
+    request_id: uuid.UUID,
+    attempt: int,
+    timeout_seconds: float,
+) -> TurnView:
+    """Runs an authorized request in a background turn and reports what happened in
+    the thread. Raises LeaseLostError, storing nothing, if another attempt took over."""
+    request: ActionRequest | None = None
+    error: str | None = None
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            request = await service.advance(request_id, ctx)
+    except LeaseLostError:
+        raise
+    except TimeoutError:
+        error = "timeout"
+        logger.warning("action turn %s timed out", turn_id)
+    except Exception as exc:
+        error = type(exc).__name__
+        logger.exception("action turn %s failed: %s", turn_id, error)
+    if request is None:
+        request = await actions.get(db, request_id)
+    reply = (
+        report_message(request)
+        if request is not None
+        else _assistant_message(ctx.thread_id, APOLOGY, "apology", None)
+    )
+    db.add(reply)
+    await db.flush()
+    status = TurnStatus.FAILED if error else TurnStatus.COMPLETED
+    return await _finish(db, ctx.thread_id, turn_id, attempt, None, [reply], status, error, None)
 
 
 async def abandon(
-    db: AsyncSession, turn: AgentTurn, attempt: int, user_message: Message
+    db: AsyncSession, turn: AgentTurn, attempt: int, user_message: Message | None
 ) -> TurnView:
     """Ends a turn that was taken over too often or too late, with the apology instead
-    of running it again (runner.py)."""
-    return await _store(db, turn.thread_id, user_message, attempt, None, None, "abandoned")
+    of running it again (runner.py). An action turn reports the request's status."""
+    if user_message is None and turn.action_request_id is not None:
+        request = await actions.get(db, turn.action_request_id)
+        if request is not None:
+            reply = report_message(request)
+            db.add(reply)
+            await db.flush()
+            return await _finish(
+                db,
+                turn.thread_id,
+                turn.id,
+                attempt,
+                None,
+                [reply],
+                TurnStatus.FAILED,
+                "abandoned",
+                None,
+            )
+    return await _store(db, turn.thread_id, turn.id, user_message, attempt, None, None, "abandoned")
 
 
 async def _store(
     db: AsyncSession,
     thread_id: uuid.UUID,
-    user_message: Message,
+    turn_id: uuid.UUID,
+    user_message: Message | None,
     attempt: int,
     resumed: TurnOutcome | None,
     outcome: TurnOutcome | None,
@@ -260,12 +328,28 @@ async def _store(
     db.add(reply)
     await db.flush()
     replies.append(reply)
+    return await _finish(
+        db, thread_id, turn_id, attempt, user_message, replies, status, error, resumed_message
+    )
+
+
+async def _finish(
+    db: AsyncSession,
+    thread_id: uuid.UUID,
+    turn_id: uuid.UUID,
+    attempt: int,
+    user_message: Message | None,
+    replies: list[Message],
+    status: TurnStatus,
+    error: str | None,
+    resumed_message: Message | None,
+) -> TurnView:
     # Fenced by the attempt: if another process took the turn over, its row says a
     # later attempt, nothing matches, and the replies above are rolled back.
-    turn_id = await db.scalar(
+    stored = await db.scalar(
         update(AgentTurn)
         .where(
-            AgentTurn.user_message_id == user_message.id,
+            AgentTurn.id == turn_id,
             AgentTurn.status == TurnStatus.RUNNING,
             AgentTurn.attempt == attempt,
         )
@@ -273,13 +357,13 @@ async def _store(
             status=status,
             error_code=error,
             resumed_message_id=resumed_message.id if resumed_message is not None else None,
-            assistant_message_id=reply.id,
+            assistant_message_id=replies[-1].id,
             finished_at=func.now(),
             lease_expires_at=None,
         )
         .returning(AgentTurn.id)
     )
-    if turn_id is None:
+    if stored is None:
         await db.rollback()
         raise LeaseLostError
     await db.execute(update(Thread).where(Thread.id == thread_id).values(updated_at=func.now()))

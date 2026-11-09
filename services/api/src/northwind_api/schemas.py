@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-from northwind_api.models import MessageRole, Role
+from northwind_api.models import ActionStatus, MessageRole, Role
 from northwind_api.sessions import IssuedSession, Principal
 
 
@@ -144,3 +144,26 @@ class TurnOut(BaseModel):
     # The turn's events: GET /v1/threads/{thread_id}/turns/{turn_id}/events. None for
     # a message stored before M5, which no agent answered.
     turn_id: uuid.UUID | None = None
+
+
+class ActionRequestOut(BaseModel):
+    """An action request as its customer sees it: what it does and where it stands.
+    The policy details and the structured arguments are for operators only."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    action: str
+    summary: str
+    status: ActionStatus
+    # Until when it waits: for the customer's confirmation, or for an operator.
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    # An operator's note, shown to the customer when a request is rejected.
+    decision_note: str | None = None
+
+
+class ActionRequestListOut(BaseModel):
+    items: list[ActionRequestOut]

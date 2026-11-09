@@ -1,7 +1,8 @@
 """Child process for the turn takeover test (test_api_turn_leases.py).
 
-Runs the real API app with an in-process backoffice and posts the customer's "yes" to
-a credit proposed earlier. The model confirms it, and the action graph sends the credit.
+Runs the real API app with an in-process backoffice and confirms a credit proposed
+earlier: by posting the customer's "yes" (the model confirms it in the turn), or with
+the Confirm button (`button`: the credit runs in a background action turn).
 When the credit has been committed by the backoffice, the process ends with
 os._exit: no exception, no cleanup, no lease release, as with a killed pod. The parent
 then takes the turn over through the API.
@@ -76,14 +77,24 @@ async def main(args: dict[str, Any]) -> None:
         async with app.router.lifespan_context(app):
             api = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=api, base_url="http://api.test") as client:
-                await client.post(
-                    f"/v1/threads/{args['thread_id']}/messages",
-                    json={
-                        "client_message_id": args["client_message_id"],
-                        "content": args["content"],
-                    },
-                    headers={"Authorization": f"Bearer {args['token']}"},
-                )
+                auth = {"Authorization": f"Bearer {args['token']}"}
+                if args.get("button"):
+                    # The Confirm button: the credit runs in a background action turn.
+                    await client.post(
+                        f"/v1/threads/{args['thread_id']}/action-requests"
+                        f"/{args['request_id']}/confirm",
+                        headers=auth,
+                    )
+                    await asyncio.sleep(30)  # the action turn ends the process
+                else:
+                    await client.post(
+                        f"/v1/threads/{args['thread_id']}/messages",
+                        json={
+                            "client_message_id": args["client_message_id"],
+                            "content": args["content"],
+                        },
+                        headers=auth,
+                    )
     raise AssertionError("the turn should have been cut off")
 
 

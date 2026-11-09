@@ -5,6 +5,13 @@ started it: a client that disconnects, reloads or loses its network never cancel
 turn. The client reads the turn's events from the buffer (turn_events.py), on the
 request that started the turn or on a later one.
 
+Two kinds of turn share everything below: a message turn answers a customer message
+with the agent; an action turn (milestone B) runs an action request that was
+authorized outside any customer turn, by the confirmation button or an operator's
+approval, and reports the outcome in the thread. An action turn starts only when the
+thread has no running turn (the database allows one per thread); otherwise `kick`
+starts it when the running turn ends.
+
 Leases (leases.py). While a turn runs, a heartbeat renews its lease every third of
 the lease time. If this process cannot renew it for half the lease time, it stops the
 turn itself: a takeover is only possible once the full lease time has passed since
@@ -32,10 +39,11 @@ import logging
 import os
 import socket
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent_core.context import AgentContext
@@ -43,8 +51,17 @@ from agent_core.events import AgentEvent, ReplyDelta, ToolActivity
 from agent_core.graph import Agent
 from northwind_api import leases, turns
 from northwind_api.action_service import ActionService
+from northwind_api.actions import READY
 from northwind_api.leases import LeaseLostError
-from northwind_api.models import AgentTurn, Message, Thread, User
+from northwind_api.models import (
+    ActionRequest,
+    AgentTurn,
+    Message,
+    Thread,
+    TurnStatus,
+    TurnTrigger,
+    User,
+)
 from northwind_api.turn_events import TurnEventBuffer, replies_payload
 
 logger = logging.getLogger(__name__)
@@ -54,6 +71,8 @@ ABANDON_AFTER_TIMEOUTS = 3
 
 # Builds a turn's context from the thread's ID and its owner's backoffice account.
 ContextFactory = Callable[[uuid.UUID, uuid.UUID], AgentContext]
+# What a turn does once its lease, heartbeat and context are in place.
+Work = Callable[[AsyncSession, AgentContext, int, turns.Emit], Awaitable[turns.TurnView]]
 
 
 class ShuttingDownError(Exception):
@@ -97,12 +116,14 @@ class TurnRunner:
     def runs(self, turn_id: uuid.UUID) -> bool:
         return turn_id in self._tasks
 
+    # --- Starting turns -----------------------------------------------------------
+
     async def start(
         self, turn_id: uuid.UUID, ctx: AgentContext, user_message: Message
     ) -> asyncio.Task[turns.TurnView]:
-        """Starts a new turn, whose lease this process already holds (attempt 1).
-        `turn.started` is buffered before this returns, so a reader that opens right
-        after finds the stream."""
+        """Starts a new message turn, whose lease this process already holds (attempt
+        1). `turn.started` is buffered before this returns, so a reader that opens
+        right after finds the stream."""
         if self._draining:
             raise ShuttingDownError
         await self._buffer.publish(
@@ -111,8 +132,115 @@ class TurnRunner:
             "turn.started",
             thread_id=str(ctx.thread_id),
             user_message_id=str(user_message.id),
+            trigger="message",
         )
-        return self._launch(turn_id, 1, ctx, user_message)
+        await self._buffer.publish_thread(
+            ctx.thread_id, "turn.started", turn_id=str(turn_id), trigger="message"
+        )
+        return self._launch(turn_id, 1, ctx, self._message_work(turn_id, user_message))
+
+    async def start_action(self, thread_id: uuid.UUID, request_id: uuid.UUID) -> uuid.UUID | None:
+        """Starts an action turn for an authorized request. None if the thread is busy
+        (the running turn's end starts it, see `kick`), the request is not authorized
+        any more, or the process is stopping."""
+        if self._draining or self._actions is None:
+            return None
+        async with self._sessions() as db:
+            request = await db.scalar(
+                select(ActionRequest).where(
+                    ActionRequest.id == request_id, ActionRequest.thread_id == thread_id
+                )
+            )
+            if request is None or request.status not in READY:
+                return None
+            turn = AgentTurn(
+                id=uuid.uuid4(),
+                thread_id=thread_id,
+                trigger=TurnTrigger.ACTION,
+                action_request_id=request_id,
+                status=TurnStatus.RUNNING,
+                lease_owner=self.owner,
+                lease_expires_at=leases.expires(self.lease_seconds),
+                attempt=1,
+            )
+            db.add(turn)
+            try:
+                await db.commit()
+            except IntegrityError:
+                # Another turn of the thread is running.
+                await db.rollback()
+                return None
+            account_id = request.account_id
+        await self._buffer.publish(
+            turn.id,
+            1,
+            "turn.started",
+            thread_id=str(thread_id),
+            action_request_id=str(request_id),
+            trigger="action",
+        )
+        await self._buffer.publish_thread(
+            thread_id,
+            "turn.started",
+            turn_id=str(turn.id),
+            trigger="action",
+            action_request_id=str(request_id),
+        )
+        ctx = self._context_for(thread_id, account_id)
+        self._launch(turn.id, 1, ctx, self._action_work(turn.id, request_id))
+        return turn.id
+
+    async def kick(self, thread_id: uuid.UUID) -> uuid.UUID | None:
+        """Starts the thread's oldest authorized request that has not run yet, if the
+        thread is free. Safe to call at any time: an executed request is never run
+        again, and the database refuses a second running turn."""
+        async with self._sessions() as db:
+            request_id = await db.scalar(
+                select(ActionRequest.id)
+                .where(ActionRequest.thread_id == thread_id, ActionRequest.status.in_(READY))
+                .order_by(ActionRequest.updated_at)
+                .limit(1)
+            )
+        if request_id is None:
+            return None
+        return await self.start_action(thread_id, request_id)
+
+    def _message_work(self, turn_id: uuid.UUID, user_message: Message) -> Work:
+        async def work(
+            db: AsyncSession, ctx: AgentContext, attempt: int, emit: turns.Emit
+        ) -> turns.TurnView:
+            return await turns.run(
+                db,
+                self._agent,
+                ctx,
+                user_message,
+                turn_id=turn_id,
+                attempt=attempt,
+                timeout_seconds=self._timeout,
+                emit=emit,
+            )
+
+        return work
+
+    def _action_work(self, turn_id: uuid.UUID, request_id: uuid.UUID) -> Work:
+        async def work(
+            db: AsyncSession, ctx: AgentContext, attempt: int, emit: turns.Emit
+        ) -> turns.TurnView:
+            assert self._actions is not None  # noqa: S101 - checked when started
+            await emit(ToolActivity("Carrying out your request"))
+            return await turns.run_action(
+                db,
+                self._actions,
+                ctx,
+                turn_id=turn_id,
+                request_id=request_id,
+                attempt=attempt,
+                timeout_seconds=self._timeout,
+            )
+
+        return work
+
+    # --- Taking over ---------------------------------------------------------------
 
     async def take_over_if_expired(self, turn_id: uuid.UUID) -> bool:
         """Takes the turn over if it is running and its lease has expired. True if this
@@ -128,7 +256,7 @@ class TurnRunner:
             row = (
                 await db.execute(
                     select(AgentTurn, Message, User.backoffice_account_id)
-                    .join(Message, Message.id == AgentTurn.user_message_id)
+                    .outerjoin(Message, Message.id == AgentTurn.user_message_id)
                     .join(Thread, Thread.id == AgentTurn.thread_id)
                     .join(User, User.id == Thread.owner_id)
                     .where(AgentTurn.id == turn_id)
@@ -145,14 +273,23 @@ class TurnRunner:
         if attempt > MAX_ATTEMPTS or too_old or account_id is None:
             await self._abandon(turn, attempt, message)
             return True
-        self._launch(turn_id, attempt, self._context_for(turn.thread_id, account_id), message)
+        if turn.trigger == TurnTrigger.ACTION and turn.action_request_id is not None:
+            work = self._action_work(turn_id, turn.action_request_id)
+        elif message is not None:
+            work = self._message_work(turn_id, message)
+        else:  # unreachable: the database ties each trigger to its source
+            await self._abandon(turn, attempt, None)
+            return True
+        self._launch(turn_id, attempt, self._context_for(turn.thread_id, account_id), work)
         return True
 
+    # --- Running -------------------------------------------------------------------
+
     def _launch(
-        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, user_message: Message
+        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
     ) -> asyncio.Task[turns.TurnView]:
         task = asyncio.create_task(
-            self._run(turn_id, attempt, ctx, user_message), name=f"agent-turn-{turn_id}"
+            self._run(turn_id, attempt, ctx, work), name=f"agent-turn-{turn_id}"
         )
         self._tasks[turn_id] = task
         task.add_done_callback(lambda done: self._finished(turn_id, done))
@@ -165,17 +302,17 @@ class TurnRunner:
             # log it again as "never retrieved".
             task.exception()
 
-    async def _abandon(self, turn: AgentTurn, attempt: int, message: Message) -> None:
+    async def _abandon(self, turn: AgentTurn, attempt: int, message: Message | None) -> None:
         logger.warning("turn %s abandoned after %s attempts", turn.id, attempt)
         try:
             async with self._sessions() as db:
                 view = await turns.abandon(db, turn, attempt, message)
         except LeaseLostError:
             return
-        await self._completed(turn.id, attempt, view)
+        await self._completed(turn.id, turn.thread_id, attempt, view)
 
     async def _run(
-        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, user_message: Message
+        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
     ) -> turns.TurnView:
         async def emit(event: AgentEvent) -> None:
             if isinstance(event, ToolActivity):
@@ -202,21 +339,13 @@ class TurnRunner:
             ctx = dataclasses.replace(ctx, actions=port)
             bound.append(ctx)
 
-        work = asyncio.current_task()
-        assert work is not None  # noqa: S101 - always set inside a task
+        current = asyncio.current_task()
+        assert current is not None  # noqa: S101 - always set inside a task
         lost = asyncio.Event()
-        heartbeat = asyncio.create_task(self._heartbeat(turn_id, attempt, work, lost))
+        heartbeat = asyncio.create_task(self._heartbeat(turn_id, attempt, current, lost))
         try:
             async with self._sessions() as db:
-                view = await turns.run(
-                    db,
-                    self._agent,
-                    ctx,
-                    user_message,
-                    attempt=attempt,
-                    timeout_seconds=self._timeout,
-                    emit=emit,
-                )
+                view = await work(db, ctx, attempt, emit)
         except LeaseLostError:
             # The new attempt publishes the turn's events from here on.
             logger.warning("turn %s attempt %s lost its lease", turn_id, attempt)
@@ -229,7 +358,7 @@ class TurnRunner:
                         await leases.release(db, turn_id, self.owner, attempt)
             raise
         except Exception:
-            # turns.run turns agent failures into an apology; this is a failure to
+            # The work turns agent failures into an apology; this is a failure to
             # store one (for example the database is down). The turn stays running,
             # and its lease will expire for another process to take over.
             logger.exception("turn %s could not be stored", turn_id)
@@ -243,10 +372,12 @@ class TurnRunner:
             raise
         finally:
             heartbeat.cancel()
-        await self._completed(turn_id, attempt, view)
+        await self._completed(turn_id, ctx.thread_id, attempt, view)
         return view
 
-    async def _completed(self, turn_id: uuid.UUID, attempt: int, view: turns.TurnView) -> None:
+    async def _completed(
+        self, turn_id: uuid.UUID, thread_id: uuid.UUID, attempt: int, view: turns.TurnView
+    ) -> None:
         for reply in view.replies:
             if reply.citations:
                 await self._buffer.publish(
@@ -263,6 +394,13 @@ class TurnRunner:
             status=view.status.value if view.status else "failed",
             replies=replies_payload(view.replies),
         )
+        await self._buffer.publish_thread(thread_id, "turn.completed", turn_id=str(turn_id))
+        if not self._draining:
+            # A request authorized while this turn ran (button, operator) runs now.
+            try:
+                await self.kick(thread_id)
+            except Exception:
+                logger.exception("could not start the next action of thread %s", thread_id)
 
     async def _heartbeat(
         self, turn_id: uuid.UUID, attempt: int, work: asyncio.Task[object], lost: asyncio.Event
