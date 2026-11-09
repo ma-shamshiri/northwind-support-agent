@@ -72,11 +72,14 @@ jobs:
       - name: pre-commit
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
-      # Includes the integration tests; they fail rather than skip if these are unset.
+      # Includes the integration tests of every service; they fail rather than skip
+      # if these are unset. The backoffice tests generate their own service tokens at
+      # runtime (secrets.token_urlsafe), so no token is set or stored here.
       - name: Tests
         env:
           TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_test
           REDIS_URL: redis://127.0.0.1:6379/0
+          BACKOFFICE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_backoffice_test
         run: uv run pytest
 
       # The gitleaks pre-commit hook only scans staged changes, so it finds
