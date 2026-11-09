@@ -492,12 +492,14 @@ version = "0.1.0"
 source = { editable = "packages/agent_core" }
 dependencies = [
     { name = "httpx" },
+    { name = "northwind-knowledge" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "northwind-knowledge", editable = "packages/knowledge" },
     { name = "pydantic", specifier = ">=2.14.3" },
 ]
 

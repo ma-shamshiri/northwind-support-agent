@@ -9,7 +9,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | In progress (M5) | Typed backoffice client (`agent_core.backoffice`) and the approval policy constant; agent graph, tools and policy gate follow in M5. |
+| `packages/agent_core` | In progress (M5) | Typed backoffice client, the agent's tools, identity injection and the policy gate (see [Agent core](#agent-core)); the graph follows in M5. |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
@@ -226,6 +226,47 @@ Superseded documents are excluded unless `include_superseded=True`; the filter a
 | `kb_documents` | One row per source document | Id is the file stem; status `current` or `superseded`; SHA-256 of the file. |
 | `kb_chunks` | Chunks per chunking profile | `(profile, document_id, ordinal)` unique; deleted with their document; generated `tsvector` with a GIN index. |
 | `kb_embeddings` | Vectors | Primary key `(model, dimensions, input_hash)`; vector length equals `dimensions`. No approximate index; exact search is measured before adding one. |
+
+## Agent core
+
+`packages/agent_core` holds the agent; it has no HTTP server code and is shared by the API (and, from M11, the voice worker). The LangGraph graph that runs it arrives in checkpoint 4 of M5; the pieces below are what each tool call goes through.
+
+### Identity rule
+
+The customer's backoffice account ID comes only from the authenticated session. The API reads it from the session's user row (`users.backoffice_account_id`) and puts it in `AgentContext`, the per-run context every tool receives. No tool argument schema has an account field, and every schema forbids extra fields, so a model that adds `account_id` gets an `invalid_arguments` result and nothing runs. Handlers read the account from the context only. Tests check every schema, a model naming another account, and a credit on another account's invoice (the backoffice rejects it: invoices are looked up under the session's account).
+
+### Tools
+
+| Tool | Kind | What the model gets |
+|---|---|---|
+| `search_knowledge` | read | Up to 5 sections (vector search, the M4 default) as `<document id section title heading score>` blocks, at most 1,200 characters each |
+| `get_account_summary`, `list_plans` | read | Name, status, plan with price and speeds, area and time zone; the plan catalogue |
+| `get_device_status` | read | Per device: disconnects per day and per hour of day in local time, median and longest drop, last 5 events. Never the raw events (82 in `evening_disconnects`) |
+| `check_outages`, `list_invoices`, `list_credits`, `list_appointments`, `find_appointment_slots` | read | Concise JSON, money as `$45.00`, times in the area's local time |
+| `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `issue_credit`, `change_plan` | write | The changed record |
+| `request_human_handoff` | write | A case reference (stored by the API; no live routing yet) |
+| `respond` | final | Ends the turn with the structured reply: text, kind, citations |
+
+Every result is wrapped as `<tool_result name status>` and marked as data in the system prompt. Document text cannot close its own block: `</document` and `</tool_result` inside it are neutralised. Result statuses: `ok`, `rejected` (a business rule, with its code), `unavailable` (for writes: outcome unknown), `approval_required`, `invalid_arguments` (field names only, never the submitted values).
+
+### Policy gate
+
+`agent_core.gate.review` runs in code before every write, after argument validation, whatever the model was told. It fails closed: if it cannot read what it needs from the backoffice, the call does not run.
+
+| Rule (`agent_core.policy`) | Result |
+|---|---|
+| Credit above $10 | `approval_required`, not executed |
+| Credit that brings this conversation's credits above $10 (split credits count as one) | `approval_required`, not executed |
+| Plan change to a cheaper plan | `approval_required`, not executed |
+| Anything else | runs; the backoffice's hard limits still apply |
+
+In M5 an action that needs approval is never executed: the model is told to say that a colleague will review it. M7 replaces this branch with a LangGraph interrupt and an operator decision, and extends the combined-credit rule from one conversation to related problems within a time window.
+
+### Idempotency keys
+
+A write's key is `uuid5(namespace, "<thread_id>:<tool_call_id>")` (`agent_core.gate.idempotency_key`). Both IDs are in the checkpoint before the tool runs, so a tool node that runs again after a crash sends the same key and the backoffice replays its stored response (ADR 0002): one side effect. Keys are never generated randomly at execution time. If the model repeats the same write with the same arguments in one turn, typically after an `unavailable` result, it gets the first call's key, so a retry replays instead of issuing a second credit.
+
+Mutation checks (2026-11-09, `uv run pytest packages/agent_core`): letting tools accept and use a model-supplied `account_id` fails 32 tests; bypassing the gate fails 5; generating keys randomly fails 3.
 
 ## Request flow
 

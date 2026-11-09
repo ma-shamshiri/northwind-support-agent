@@ -87,6 +87,7 @@ jobs:
           KNOWLEDGE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_knowledge_test
           API_BACKOFFICE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_api_backoffice_test
           AGENT_BACKOFFICE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_agent_backoffice_test
+          AGENT_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_agent_test
         run: uv run pytest
 
       # The gitleaks pre-commit hook only scans staged changes, so it finds

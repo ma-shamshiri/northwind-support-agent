@@ -5,6 +5,7 @@ description = "Agent graph, tools, policies and model client shared by the API a
 requires-python = "==3.12.*"
 dependencies = [
     "httpx>=0.28.1",
+    "northwind-knowledge",
     "pydantic>=2.14.3",
 ]
 
@@ -16,3 +17,6 @@ build-backend = "uv_build"
 # The distribution is prefixed with the project name to avoid clashes on an index;
 # the import name stays short because it is used throughout the codebase.
 module-name = "agent_core"
+
+[tool.uv.sources]
+northwind-knowledge = { workspace = true }

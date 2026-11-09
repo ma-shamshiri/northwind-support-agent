@@ -195,7 +195,7 @@ Autogenerate only drafts: always read and edit the generated file before committ
 
 | Tests | Needs | Command |
 |---|---|---|
-| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL`, `BACKOFFICE_TEST_DATABASE_URL`, `BACKOFFICE_TEST_REDIS_URL`, `KNOWLEDGE_TEST_DATABASE_URL`, `API_BACKOFFICE_TEST_DATABASE_URL` and `AGENT_BACKOFFICE_TEST_DATABASE_URL` in `.env` | `uv run pytest` |
+| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL`, `BACKOFFICE_TEST_DATABASE_URL`, `BACKOFFICE_TEST_REDIS_URL`, `KNOWLEDGE_TEST_DATABASE_URL`, `API_BACKOFFICE_TEST_DATABASE_URL`, `AGENT_BACKOFFICE_TEST_DATABASE_URL` and `AGENT_TEST_DATABASE_URL` in `.env` | `uv run pytest` |
 | Unit only | Nothing | `uv run pytest -m "not integration"` |
 
 Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
@@ -208,7 +208,7 @@ The knowledge integration tests use `KNOWLEDGE_TEST_DATABASE_URL`, recreated at 
 
 The backoffice tests have their own fixtures (`services/backoffice/tests/conftest.py`) and their own test database, `BACKOFFICE_TEST_DATABASE_URL`, recreated at the start of each run in the same way. They generate fresh service tokens for every run, so no token value is stored in any file, locally or in CI. Fault-injection tests use `BACKOFFICE_TEST_REDIS_URL` (a Redis database of their own) and delete only `backoffice:faults:*` keys.
 
-The API and agent_core integration tests run a real backoffice app in the test process (`httpx.ASGITransport`), so demo sessions and the agent's backoffice client meet real sandboxes, business rules and idempotency. Each uses its own backoffice database, `API_BACKOFFICE_TEST_DATABASE_URL` and `AGENT_BACKOFFICE_TEST_DATABASE_URL`, because every member's setup drops and recreates its databases in the same run; sharing one would pull it from under another member's tests. The names must end in `_test`, like the others.
+The API and agent_core integration tests run a real backoffice app in the test process (`httpx.ASGITransport`), so demo sessions and the agent's backoffice client meet real sandboxes, business rules and idempotency. Each uses its own backoffice database, `API_BACKOFFICE_TEST_DATABASE_URL` and `AGENT_BACKOFFICE_TEST_DATABASE_URL`, because every member's setup drops and recreates its databases in the same run; sharing one would pull it from under another member's tests. The names must end in `_test`, like the others. The agent_core tests also use `AGENT_TEST_DATABASE_URL`: the API schema with the whole knowledge base ingested using fake embeddings, so `search_knowledge` runs against real chunks without calling OpenAI.
 
 ## Workspace layout
 
