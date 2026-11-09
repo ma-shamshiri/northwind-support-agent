@@ -2,16 +2,24 @@
 
 Unit tests use none of the database fixtures. Integration tests (marker
 `integration`) need the local Compose Postgres and Redis, or the CI service
-containers, and read TEST_DATABASE_URL and REDIS_URL from the environment or `.env`.
+containers, and read TEST_DATABASE_URL, REDIS_URL and API_BACKOFFICE_TEST_DATABASE_URL
+from the environment or `.env`.
+
+Every app under test talks to a real backoffice app running in process (through
+httpx.ASGITransport) on its own test database, so demo sessions get real sandboxes.
+The backoffice database has its own name because the backoffice's own tests drop and
+recreate theirs in the same pytest run.
 
 Only one conftest.py exists per member: mypy treats test files as top-level modules,
 so a second conftest.py would clash with this one.
 """
 
 import re
+import secrets
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 import pytest
@@ -25,8 +33,13 @@ from sqlalchemy.engine import URL
 from northwind_api.config import Settings
 from northwind_api.main import create_app
 from northwind_api.models import Base
+from northwind_backoffice.config import Settings as BackofficeSettings
+from northwind_backoffice.main import create_app as create_backoffice_app
 
 _PYPROJECT = Path(__file__).resolve().parents[3] / "pyproject.toml"
+_BACKOFFICE_PYPROJECT = Path(__file__).resolve().parents[2] / "backoffice" / "pyproject.toml"
+# Requests to this base URL go to the in-process backoffice, never over the network.
+BACKOFFICE_TEST_URL = "http://backoffice.test"
 
 # The fixture drops and recreates this database, so it refuses any name that does
 # not look like a disposable test database.
@@ -38,6 +51,7 @@ class _TestEnvironment(BaseSettings):
 
     test_database_url: SecretStr
     redis_url: SecretStr
+    api_backoffice_test_database_url: SecretStr
 
 
 @pytest.fixture(scope="session")
@@ -47,7 +61,10 @@ def test_environment() -> _TestEnvironment:
     except ValidationError as exc:
         # Fail rather than skip, so a misconfigured CI job cannot pass silently.
         # Run `uv run pytest -m "not integration"` for unit tests only.
-        pytest.fail(f"integration tests need TEST_DATABASE_URL and REDIS_URL: {exc}")
+        pytest.fail(
+            "integration tests need TEST_DATABASE_URL, REDIS_URL and"
+            f" API_BACKOFFICE_TEST_DATABASE_URL: {exc}"
+        )
 
 
 @pytest.fixture(scope="session")
@@ -63,8 +80,8 @@ def test_database_url(test_environment: _TestEnvironment) -> URL:
     return url
 
 
-def alembic_config(url: URL) -> Config:
-    config = Config(toml_file=_PYPROJECT)
+def alembic_config(url: URL, toml_file: Path = _PYPROJECT) -> Config:
+    config = Config(toml_file=toml_file)
     config.attributes["database_url"] = url.render_as_string(hide_password=False)
     return config
 
@@ -148,20 +165,60 @@ def clean_database(db_engine: Engine) -> None:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
 
 
+@pytest.fixture(scope="session")
+def backoffice_database_url(test_environment: _TestEnvironment) -> URL:
+    """The in-process backoffice's database, created and migrated once per session.
+    Sandboxes are never cleaned between tests: each test provisions its own."""
+    url = make_url(test_environment.api_backoffice_test_database_url.get_secret_value())
+    recreate_database(url)
+    command.upgrade(alembic_config(url, _BACKOFFICE_PYPROJECT), "head")
+    return url
+
+
+@pytest.fixture(scope="session")
+def backoffice_settings(backoffice_database_url: URL) -> BackofficeSettings:
+    # _env_file=None: optional backoffice switches in a developer's .env (fault
+    # injection, reset) must not change what these tests run against.
+    return BackofficeSettings(
+        _env_file=None,
+        database_url=SecretStr(backoffice_database_url.render_as_string(hide_password=False)),
+        agent_token=SecretStr(secrets.token_urlsafe(32)),
+        admin_token=SecretStr(secrets.token_urlsafe(32)),
+        provisioner_token=SecretStr(secrets.token_urlsafe(32)),
+    )
+
+
+@pytest.fixture
+async def backoffice_transport(
+    backoffice_settings: BackofficeSettings,
+) -> AsyncIterator[httpx.AsyncBaseTransport]:
+    """Transport to a real backoffice app in this process, with its lifespan running."""
+    app = create_backoffice_app(backoffice_settings)
+    async with app.router.lifespan_context(app):
+        yield httpx.ASGITransport(app=app, raise_app_exceptions=False)
+
+
 @pytest.fixture
 def settings(
-    test_environment: _TestEnvironment, test_database_url: URL, clean_database: None
+    test_environment: _TestEnvironment,
+    test_database_url: URL,
+    clean_database: None,
+    backoffice_settings: BackofficeSettings,
 ) -> Settings:
     return Settings(
         database_url=SecretStr(test_database_url.render_as_string(hide_password=False)),
         redis_url=test_environment.redis_url,
+        backoffice_url=BACKOFFICE_TEST_URL,
+        backoffice_provisioner_token=backoffice_settings.provisioner_token,
     )
 
 
 @asynccontextmanager
-async def _open_client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+async def open_client(
+    settings: Settings, backoffice_transport: httpx.AsyncBaseTransport
+) -> AsyncIterator[httpx.AsyncClient]:
     """In-process HTTP client. Runs the app's lifespan, which ASGITransport does not."""
-    app = create_app(settings)
+    app = create_app(settings, backoffice_transport=backoffice_transport)
     async with app.router.lifespan_context(app):
         # raise_app_exceptions=False returns the app's own 500 response instead of
         # re-raising inside the test, as a real server would.
@@ -170,16 +227,30 @@ async def _open_client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
             yield client
 
 
-ClientFactory = Callable[[Settings], AbstractAsyncContextManager[httpx.AsyncClient]]
+class ClientFactory(Protocol):
+    def __call__(
+        self, settings: Settings, backoffice_transport: httpx.AsyncBaseTransport | None = None
+    ) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
 
 @pytest.fixture
-def client_for() -> ClientFactory:
-    """For tests that need an app with modified settings."""
-    return _open_client
+def client_for(backoffice_transport: httpx.AsyncBaseTransport) -> ClientFactory:
+    """For tests that need an app with modified settings, or another backoffice
+    transport (for example one that fails); by default the in-process backoffice."""
+
+    in_process = backoffice_transport
+
+    def factory(
+        settings: Settings, backoffice_transport: httpx.AsyncBaseTransport | None = None
+    ) -> AbstractAsyncContextManager[httpx.AsyncClient]:
+        return open_client(settings, backoffice_transport or in_process)
+
+    return factory
 
 
 @pytest.fixture
-async def client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    async with _open_client(settings) as c:
+async def client(
+    settings: Settings, backoffice_transport: httpx.AsyncBaseTransport
+) -> AsyncIterator[httpx.AsyncClient]:
+    async with open_client(settings, backoffice_transport) as c:
         yield c

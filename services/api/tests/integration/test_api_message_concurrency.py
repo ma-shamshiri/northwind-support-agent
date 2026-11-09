@@ -68,6 +68,8 @@ async def test_second_insert_waits_and_returns_the_committed_original(
         email=None,
         session_id=uuid.uuid4(),
         session_expires_at=datetime.now(UTC),
+        backoffice_account_id=None,
+        scenario=None,
     )
 
     engine = create_engine(settings.database_url)

@@ -31,6 +31,10 @@ class Principal:
     email: str | None
     session_id: uuid.UUID
     session_expires_at: datetime
+    # The demo customer's backoffice sandbox; None for operators and for demo users
+    # created before M5.
+    backoffice_account_id: uuid.UUID | None
+    scenario: str | None
 
 
 @dataclass(frozen=True)
@@ -65,13 +69,22 @@ async def _issue_session(db: AsyncSession, user: User, ttl_seconds: int) -> Issu
             email=user.email,
             session_id=session.id,
             session_expires_at=session.expires_at,
+            backoffice_account_id=user.backoffice_account_id,
+            scenario=user.sandbox_scenario,
         ),
     )
 
 
-async def create_demo_session(db: AsyncSession, ttl_seconds: int) -> IssuedSession:
-    """Creates a fresh sandbox customer and a session for it."""
-    user = User(role=Role.DEMO_CUSTOMER)
+async def create_demo_session(
+    db: AsyncSession, ttl_seconds: int, backoffice_account_id: uuid.UUID, scenario: str
+) -> IssuedSession:
+    """Creates a demo customer for an already provisioned sandbox, and a session for
+    it, in one transaction."""
+    user = User(
+        role=Role.DEMO_CUSTOMER,
+        backoffice_account_id=backoffice_account_id,
+        sandbox_scenario=scenario,
+    )
     db.add(user)
     await db.flush()
     return await _issue_session(db, user, ttl_seconds)
@@ -101,7 +114,15 @@ async def principal_for_token(db: AsyncSession, token: str) -> Principal | None:
     revoked. One indexed lookup on the token hash, joined to the user for the role."""
     row = (
         await db.execute(
-            select(LoginSession.id, LoginSession.expires_at, User.id, User.role, User.email)
+            select(
+                LoginSession.id,
+                LoginSession.expires_at,
+                User.id,
+                User.role,
+                User.email,
+                User.backoffice_account_id,
+                User.sandbox_scenario,
+            )
             .join(User, LoginSession.user_id == User.id)
             .where(
                 LoginSession.token_hash == hash_session_token(token),
@@ -112,13 +133,15 @@ async def principal_for_token(db: AsyncSession, token: str) -> Principal | None:
     ).one_or_none()
     if row is None:
         return None
-    session_id, expires_at, user_id, role, email = row
+    session_id, expires_at, user_id, role, email, account_id, scenario = row
     return Principal(
         user_id=user_id,
         role=role,
         email=email,
         session_id=session_id,
         session_expires_at=expires_at,
+        backoffice_account_id=account_id,
+        scenario=scenario,
     )
 
 

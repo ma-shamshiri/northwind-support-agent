@@ -5,19 +5,32 @@ from northwind_api.config import Settings
 
 DB_URL = "postgresql+psycopg://user:s3cret-db-pass@127.0.0.1:5432/app"
 REDIS_URL = "redis://127.0.0.1:6379/0"
+PROVISIONER = "provisioner-token-not-real-0123456789"
+
+
+def _settings(**overrides: object) -> Settings:
+    """Valid settings with every required field, changed by `overrides`."""
+    values: dict[str, object] = {
+        "database_url": DB_URL,
+        "redis_url": REDIS_URL,
+        "backoffice_url": "http://127.0.0.1:8001",
+        "backoffice_provisioner_token": PROVISIONER,
+    }
+    values.update(overrides)
+    return Settings.model_validate(values)
 
 
 def test_secrets_are_hidden_in_repr() -> None:
-    settings = Settings(database_url=DB_URL, redis_url=REDIS_URL)
-    assert "s3cret-db-pass" not in repr(settings)
-    assert "s3cret-db-pass" not in str(settings.model_dump())
+    settings = _settings()
+    for secret in ("s3cret-db-pass", PROVISIONER):
+        assert secret not in repr(settings)
+        assert secret not in str(settings.model_dump())
     assert settings.database_url.get_secret_value() == DB_URL
 
 
 def test_rejects_url_without_psycopg_driver() -> None:
-    bad = "postgresql://user:s3cret-db-pass@127.0.0.1:5432/app"
     with pytest.raises(ValidationError) as excinfo:
-        Settings(database_url=bad, redis_url=REDIS_URL)
+        _settings(database_url="postgresql://user:s3cret-db-pass@127.0.0.1:5432/app")
     # The rejected value contains a password and must not appear in the error.
     assert "s3cret-db-pass" not in str(excinfo.value)
     assert "postgresql+psycopg://" in str(excinfo.value)
@@ -25,17 +38,13 @@ def test_rejects_url_without_psycopg_driver() -> None:
 
 def test_rejects_non_redis_url() -> None:
     with pytest.raises(ValidationError):
-        Settings(database_url=DB_URL, redis_url="http://127.0.0.1:6379")
+        _settings(redis_url="http://127.0.0.1:6379")
 
 
 @pytest.mark.parametrize("timeout", [0, -1, 11])
 def test_rejects_out_of_range_readiness_timeout(timeout: float) -> None:
     with pytest.raises(ValidationError):
-        Settings(
-            database_url=DB_URL,
-            redis_url=REDIS_URL,
-            readiness_timeout_seconds=timeout,
-        )
+        _settings(readiness_timeout_seconds=timeout)
 
 
 @pytest.mark.parametrize(
@@ -46,8 +55,7 @@ def test_rejects_out_of_range_readiness_timeout(timeout: float) -> None:
     ],
 )
 def test_accepts_explicit_cors_origins(origins: list[str]) -> None:
-    settings = Settings(database_url=DB_URL, redis_url=REDIS_URL, cors_allowed_origins=origins)
-    assert settings.cors_allowed_origins == origins
+    assert _settings(cors_allowed_origins=origins).cors_allowed_origins == origins
 
 
 @pytest.mark.parametrize(
@@ -56,9 +64,32 @@ def test_accepts_explicit_cors_origins(origins: list[str]) -> None:
 )
 def test_rejects_wildcard_or_malformed_cors_origin(origin: str) -> None:
     with pytest.raises(ValidationError, match="is not an origin"):
-        Settings(database_url=DB_URL, redis_url=REDIS_URL, cors_allowed_origins=[origin])
+        _settings(cors_allowed_origins=[origin])
 
 
 def test_rejects_non_positive_session_ttl() -> None:
     with pytest.raises(ValidationError):
-        Settings(database_url=DB_URL, redis_url=REDIS_URL, demo_session_ttl_seconds=0)
+        _settings(demo_session_ttl_seconds=0)
+
+
+@pytest.mark.parametrize(
+    ("url", "normalized"),
+    [
+        ("http://127.0.0.1:8001", "http://127.0.0.1:8001"),
+        ("https://bo.internal/", "https://bo.internal"),
+    ],
+)
+def test_accepts_backoffice_base_url(url: str, normalized: str) -> None:
+    assert _settings(backoffice_url=url).backoffice_url == normalized
+
+
+@pytest.mark.parametrize("url", ["127.0.0.1:8001", "ftp://bo", "http://bo/v1", "http://"])
+def test_rejects_malformed_backoffice_url(url: str) -> None:
+    with pytest.raises(ValidationError, match="base URL"):
+        _settings(backoffice_url=url)
+
+
+@pytest.mark.parametrize("timeout", [0, 61])
+def test_rejects_out_of_range_backoffice_timeout(timeout: float) -> None:
+    with pytest.raises(ValidationError):
+        _settings(backoffice_timeout_seconds=timeout)

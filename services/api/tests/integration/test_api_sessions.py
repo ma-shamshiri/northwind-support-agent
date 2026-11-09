@@ -67,6 +67,7 @@ async def test_demo_session_lifecycle(client: httpx.AsyncClient) -> None:
         "id": body["user"]["id"],
         "role": "demo_customer",
         "email": None,
+        "scenario": body["user"]["scenario"],
         "session_expires_at": body["expires_at"],
     }
 
@@ -145,6 +146,7 @@ async def test_operator_login(client: httpx.AsyncClient, db_engine: Engine) -> N
     body = response.json()
     assert body["user"]["role"] == "operator"
     assert body["user"]["email"] == OPERATOR_EMAIL
+    assert body["user"]["scenario"] is None
     me = await client.get("/v1/me", headers=_bearer(body["token"]))
     assert me.json()["role"] == "operator"
 
@@ -182,9 +184,11 @@ async def test_demo_customer_cannot_log_in_as_operator(
 
 
 @asynccontextmanager
-async def _client_with_test_routes(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+async def _client_with_test_routes(
+    settings: Settings, backoffice: httpx.AsyncBaseTransport
+) -> AsyncIterator[httpx.AsyncClient]:
     """The real app plus routes that exist only in this test module."""
-    app: FastAPI = create_app(settings)
+    app: FastAPI = create_app(settings, backoffice_transport=backoffice)
 
     @app.get("/v1/test/operator-only")
     async def operator_only(
@@ -202,9 +206,11 @@ async def _client_with_test_routes(settings: Settings) -> AsyncIterator[httpx.As
             yield client
 
 
-async def test_role_requirement_rejects_other_roles(settings: Settings, db_engine: Engine) -> None:
+async def test_role_requirement_rejects_other_roles(
+    settings: Settings, db_engine: Engine, backoffice_transport: httpx.AsyncBaseTransport
+) -> None:
     _insert_operator(db_engine)
-    async with _client_with_test_routes(settings) as client:
+    async with _client_with_test_routes(settings, backoffice_transport) as client:
         demo = await _demo_token(client)
         denied = await client.get("/v1/test/operator-only", headers=_bearer(demo))
         assert denied.status_code == 403
@@ -219,9 +225,11 @@ async def test_role_requirement_rejects_other_roles(settings: Settings, db_engin
 
 
 async def test_tokens_and_passwords_are_never_logged(
-    settings: Settings, caplog: pytest.LogCaptureFixture
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+    backoffice_transport: httpx.AsyncBaseTransport,
 ) -> None:
-    async with _client_with_test_routes(settings) as client:
+    async with _client_with_test_routes(settings, backoffice_transport) as client:
         token = await _demo_token(client)
         bogus = "bogus-token-that-must-not-be-logged"
         password = "password-that-must-not-be-logged"
@@ -240,10 +248,12 @@ async def test_tokens_and_passwords_are_never_logged(
     assert settings.database_url.get_secret_value() not in caplog.text
 
 
-async def test_cors_allows_only_configured_origins(settings: Settings) -> None:
+async def test_cors_allows_only_configured_origins(
+    settings: Settings, backoffice_transport: httpx.AsyncBaseTransport
+) -> None:
     allowed_origin = "http://localhost:3000"
     configured = settings.model_copy(update={"cors_allowed_origins": [allowed_origin]})
-    app = create_app(configured)
+    app = create_app(configured, backoffice_transport=backoffice_transport)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

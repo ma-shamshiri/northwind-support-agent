@@ -49,6 +49,15 @@ class Settings(DatabaseSettings):
     # Browser origins allowed to call the API (the frontend's URL). Set as a JSON
     # list, for example ["http://localhost:3000"]. Empty means no cross-origin access.
     cors_allowed_origins: list[str] = []
+    # The backoffice service (ADR 0002). The API holds two of its three tokens: the
+    # provisioner token to create a sandbox per demo session, and (from the agent
+    # turn, M5) the agent token. Never the admin token. The variable names match the
+    # backoffice's own, so one local `.env` value serves both services.
+    backoffice_url: str
+    backoffice_provisioner_token: SecretStr
+    # Timeout for each phase (read, write, pool) of a backoffice request; connecting
+    # gets at most 2 seconds. There are no automatic retries (M10 adds a policy).
+    backoffice_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     @field_validator("cors_allowed_origins")
     @classmethod
@@ -61,6 +70,13 @@ class Settings(DatabaseSettings):
                     f"{origin!r} is not an origin like https://app.example.com (no * or path)"
                 )
         return origins
+
+    @field_validator("backoffice_url")
+    @classmethod
+    def _require_http_url(cls, value: str) -> str:
+        if not re.fullmatch(r"https?://[^\s/]+", value.rstrip("/")):
+            raise ValueError("must be an http:// or https:// base URL without a path")
+        return value.rstrip("/")
 
     @field_validator("redis_url")
     @classmethod

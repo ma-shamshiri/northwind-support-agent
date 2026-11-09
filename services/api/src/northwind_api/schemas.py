@@ -14,6 +14,8 @@ class UserOut(BaseModel):
     id: uuid.UUID
     role: Role
     email: str | None
+    # The demo customer's sandbox scenario, for example "evening_disconnects".
+    scenario: str | None
 
 
 class SessionOut(BaseModel):
@@ -30,7 +32,7 @@ class SessionOut(BaseModel):
         return cls(
             token=issued.token,
             expires_at=p.session_expires_at,
-            user=UserOut(id=p.user_id, role=p.role, email=p.email),
+            user=UserOut(id=p.user_id, role=p.role, email=p.email, scenario=p.scenario),
         )
 
 
@@ -45,13 +47,27 @@ class MeOut(BaseModel):
     id: uuid.UUID
     role: Role
     email: str | None
+    scenario: str | None
     session_expires_at: datetime
 
     @classmethod
     def from_principal(cls, p: Principal) -> "MeOut":
         return cls(
-            id=p.user_id, role=p.role, email=p.email, session_expires_at=p.session_expires_at
+            id=p.user_id,
+            role=p.role,
+            email=p.email,
+            scenario=p.scenario,
+            session_expires_at=p.session_expires_at,
         )
+
+
+class DemoSessionIn(BaseModel):
+    """Optional body of POST /v1/sessions/demo. Without a scenario, one is chosen at
+    random from the backoffice's list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenario: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class ThreadCreateIn(BaseModel):

@@ -72,6 +72,8 @@ def _principal(role: Role) -> Principal:
         email=None,
         session_id=uuid.uuid4(),
         session_expires_at=datetime.now(UTC),
+        backoffice_account_id=None,
+        scenario=None,
     )
 
 

@@ -64,6 +64,26 @@ def _user_message(engine: Engine, thread_id: uuid.UUID, client_id: uuid.UUID | N
             " VALUES (:id, 'operator', 'Op@Example.com', :pw)",
             "ck_users_email_lowercase",
         ),
+        (
+            "INSERT INTO users (id, role, email, password_hash, backoffice_account_id,"
+            " sandbox_scenario) VALUES (:id, 'operator', 'op@example.com', :pw, :id, 'x')",
+            "ck_users_operator_has_no_sandbox",
+        ),
+        (
+            "INSERT INTO users (id, role, backoffice_account_id)"
+            " VALUES (:id, 'demo_customer', :id)",
+            "ck_users_sandbox_fields_together",
+        ),
+        (
+            "INSERT INTO users (id, role, sandbox_scenario)"
+            " VALUES (:id, 'demo_customer', 'area_outage')",
+            "ck_users_sandbox_fields_together",
+        ),
+        (
+            "INSERT INTO users (id, role, backoffice_account_id, sandbox_scenario)"
+            " VALUES (:id, 'demo_customer', :id, repeat('x', 65))",
+            "ck_users_sandbox_scenario_length",
+        ),
     ],
 )
 def test_user_constraints(db_engine: Engine, sql: str, constraint: str) -> None:
@@ -80,6 +100,18 @@ def test_operator_email_is_unique(db_engine: Engine) -> None:
     _execute(db_engine, sql, id=uuid.uuid4(), pw=_PW)
     with pytest.raises(IntegrityError, match="uq_users_email"):
         _execute(db_engine, sql, id=uuid.uuid4(), pw=_PW)
+
+
+@pytest.mark.usefixtures("clean_database")
+def test_a_sandbox_account_belongs_to_one_user(db_engine: Engine) -> None:
+    sql = (
+        "INSERT INTO users (id, role, backoffice_account_id, sandbox_scenario)"
+        " VALUES (:id, 'demo_customer', :account, 'area_outage')"
+    )
+    account = uuid.uuid4()
+    _execute(db_engine, sql, id=uuid.uuid4(), account=account)
+    with pytest.raises(IntegrityError, match="uq_users_backoffice_account_id"):
+        _execute(db_engine, sql, id=uuid.uuid4(), account=account)
 
 
 @pytest.mark.usefixtures("clean_database")

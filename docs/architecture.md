@@ -18,7 +18,7 @@ What exists now, how a request moves through it, and what is planned. The target
 
 ## API service
 
-`northwind_api.main.create_app` builds the app. Its lifespan creates one SQLAlchemy async engine (connection pool, psycopg 3 driver) and one Redis client at startup, shares them through `app.state`, and closes them at shutdown. Configuration is `northwind_api.config.Settings`, read from the environment and `.env` and validated before the app starts. Secrets are `SecretStr` and never appear in reprs, logs or validation errors.
+`northwind_api.main.create_app` builds the app. Its lifespan creates one SQLAlchemy async engine (connection pool, psycopg 3 driver), one Redis client and one HTTP client for the backoffice (one connection pool, whichever token a request carries) at startup, shares them through `app.state`, and closes them at shutdown. Configuration is `northwind_api.config.Settings`, read from the environment and `.env` and validated before the app starts. Secrets are `SecretStr` and never appear in reprs, logs or validation errors.
 
 Every error response has one shape, produced by the handlers in `northwind_api.errors`:
 
@@ -236,7 +236,7 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 
 | Data | Owner | Store | Notes |
 |---|---|---|---|
-| Users, sessions | `services/api` | Postgres | Demo users are created per demo session; expired rows are not yet deleted (M10). |
+| Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox; expired rows and their sandboxes are not yet deleted (M10). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. |
 | Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
 | Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
@@ -271,7 +271,7 @@ The schema is owned by Alembic migrations (`services/api/migrations`); the ORM m
 
 | Table | Holds | Key constraints |
 |---|---|---|
-| `users` | Demo customers and operators | Role is `demo_customer` or `operator`. Operators have an email and password hash; demo customers have neither. Emails are lowercase and unique. |
+| `users` | Demo customers and operators | Role is `demo_customer` or `operator`. Operators have an email and password hash; demo customers have neither. Emails are lowercase and unique. A demo customer has a `backoffice_account_id` (unique) and `sandbox_scenario`, both set or both null; operators have neither. Demo users created before M5 have none. |
 | `sessions` | Login sessions | Stores only the 32-byte SHA-256 hash of the bearer token, unique. Expiry and revocation timestamps. |
 | `threads` | Conversations, each owned by one user | Title at most 200 characters. Indexed by owner and last update. |
 | `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages (M5) have none. Content must not be empty. |
@@ -284,7 +284,7 @@ Decision and trade-offs: [ADR 0001](adr/0001-session-tokens-and-cross-origin-aut
 
 | Role | How a session starts | Default lifetime |
 |---|---|---|
-| `demo_customer` | `POST /v1/sessions/demo`, no credentials: creates a new sandbox user each time | 2 hours |
+| `demo_customer` | `POST /v1/sessions/demo`, no credentials: creates a new user with its own backoffice sandbox each time | 2 hours |
 | `operator` | `POST /v1/sessions/operator` with email and password; accounts are created only by the CLI (`northwind-api create-operator`), there is no signup endpoint | 8 hours |
 
 - **Token.** The response to session creation contains a random token, shown only once. The client sends it as `Authorization: Bearer <token>`. The database stores only the token's SHA-256 hash.
@@ -295,3 +295,13 @@ Decision and trade-offs: [ADR 0001](adr/0001-session-tokens-and-cross-origin-aut
 - **Roles.** Route dependencies check roles (`require_role`) and return 403 for the wrong role. Ownership checks (which threads a customer may see) live in the data-access layer.
 - **CORS.** Only origins listed in `CORS_ALLOWED_ORIGINS` (validated, never `*`); no credentials mode.
 - **What is never logged.** Tokens, the `Authorization` header, passwords and secret settings. A test sends invalid tokens, a crashing authenticated request and a failed login with every logger at DEBUG, and checks that none of these values appear.
+
+### Demo sessions and sandboxes
+
+Every demo session gets its own backoffice sandbox account (decision 29), so customers never share data and every demo starts from a known scenario. `POST /v1/sessions/demo` takes an optional body `{"scenario": "evening_disconnects"}`:
+
+1. The API fetches the scenario list from the backoffice (`GET /v1/admin/scenarios`, provisioner token). A named scenario must be on the list (otherwise 422 `unknown_scenario`, naming the valid ones); without one, a scenario is chosen at random.
+2. It provisions the sandbox (`POST /v1/admin/sandboxes`) **before** writing anything. If the backoffice cannot be reached, times out, or answers unexpectedly (including 401/403 from a misconfigured token), the response is 503 `backoffice_unavailable` and nothing is written.
+3. It stores the user, with `backoffice_account_id` and `sandbox_scenario`, and the session in one transaction. If that fails, it deletes the sandbox again (best effort; a request cancelled at that moment can leave a sandbox behind for the M10 cleanup).
+
+The account ID is server-side state: it is never returned to the client, and from M5 it is the only source of the customer's identity for the agent's tools. The response and `GET /v1/me` show the scenario name. Sandboxes of expired sessions are not yet deleted (M10).

@@ -8,7 +8,8 @@ from northwind_api import sessions
 from northwind_api.auth import CurrentPrincipal
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
-from northwind_api.schemas import MeOut, OperatorLoginIn, SessionOut
+from northwind_api.sandboxes import BackofficeUnavailableError, UnknownScenarioError
+from northwind_api.schemas import DemoSessionIn, MeOut, OperatorLoginIn, SessionOut
 from northwind_api.state import AppState, get_state
 
 router = APIRouter(prefix="/v1", tags=["sessions"])
@@ -17,13 +18,43 @@ State = Annotated[AppState, Depends(get_state)]
 _UNAUTHORIZED: dict[int | str, dict[str, Any]] = {401: {"model": ErrorResponse}}
 
 
-@router.post("/sessions/demo", status_code=201)
-async def create_demo_session(db: DbSession, state: State) -> SessionOut:
-    """Creates a new sandbox customer with its own session. No credentials needed.
+@router.post(
+    "/sessions/demo",
+    status_code=201,
+    responses={422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+async def create_demo_session(
+    db: DbSession, state: State, body: DemoSessionIn | None = None
+) -> SessionOut:
+    """Creates a demo customer backed by its own backoffice sandbox, and a session.
 
-    Not rate-limited until milestone 10 (see the plan's known gaps).
+    The sandbox is provisioned first: if the backoffice is unavailable, nothing is
+    written and the response is 503. If storing the user then fails, the sandbox is
+    deleted again (best effort). No credentials needed; not rate-limited until
+    milestone 10 (see the plan's known gaps).
     """
-    issued = await sessions.create_demo_session(db, state.settings.demo_session_ttl_seconds)
+    try:
+        scenario = await state.sandboxes.choose(body.scenario if body else None)
+        account_id = await state.sandboxes.provision(scenario)
+    except UnknownScenarioError as exc:
+        raise ApiError(
+            422, "unknown_scenario", f"Unknown scenario. Choose one of: {', '.join(exc.known)}."
+        ) from exc
+    except BackofficeUnavailableError as exc:
+        raise ApiError(
+            503,
+            "backoffice_unavailable",
+            "The demo environment is temporarily unavailable. Please try again shortly.",
+        ) from exc
+    try:
+        issued = await sessions.create_demo_session(
+            db, state.settings.demo_session_ttl_seconds, account_id, scenario
+        )
+    except Exception:
+        # Not on cancellation: a cancelled request may leave a sandbox behind, which
+        # the M10 cleanup job collects.
+        await state.sandboxes.delete(account_id)
+        raise
     return SessionOut.from_issued(issued)
 
 

@@ -85,12 +85,28 @@ class User(Base):
             "role <> 'demo_customer' OR (email IS NULL AND password_hash IS NULL)",
             name="demo_customer_has_no_credentials",
         ),
+        # The backoffice sandbox behind a demo customer (from M5). Operators never
+        # have one. Nullable because demo users created before M5 have none; their
+        # agent turns are refused with a request to start a new demo session.
+        CheckConstraint(
+            "role <> 'operator' OR backoffice_account_id IS NULL",
+            name="operator_has_no_sandbox",
+        ),
+        CheckConstraint(
+            "(backoffice_account_id IS NULL) = (sandbox_scenario IS NULL)",
+            name="sandbox_fields_together",
+        ),
+        CheckConstraint("char_length(sandbox_scenario) <= 64", name="sandbox_scenario_length"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     role: Mapped[Role] = mapped_column(_string_enum(Role))
     email: Mapped[str | None] = mapped_column(Text, unique=True)
     password_hash: Mapped[str | None] = mapped_column(Text)
+    # The only source of the customer's identity for the agent's tools: read from
+    # the authenticated session's user, never from a request body or model output.
+    backoffice_account_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
+    sandbox_scenario: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
 
 

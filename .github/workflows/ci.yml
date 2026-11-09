@@ -73,8 +73,9 @@ jobs:
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
       # Includes the integration tests of every service; they fail rather than skip
-      # if these are unset. The backoffice tests generate their own service tokens at
-      # runtime (secrets.token_urlsafe), so no token is set or stored here. There is
+      # if these are unset. The backoffice and API tests generate their own service
+      # tokens at runtime (secrets.token_urlsafe), so no token is set or stored here;
+      # the API tests run a backoffice app in process on its own database. There is
       # no OPENAI_API_KEY: tests use offline fake embeddings and never call OpenAI.
       - name: Tests
         env:
@@ -83,6 +84,7 @@ jobs:
           BACKOFFICE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_backoffice_test
           BACKOFFICE_TEST_REDIS_URL: redis://127.0.0.1:6379/2
           KNOWLEDGE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_knowledge_test
+          API_BACKOFFICE_TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_api_backoffice_test
         run: uv run pytest
 
       # The gitleaks pre-commit hook only scans staged changes, so it finds

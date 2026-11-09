@@ -24,6 +24,8 @@ cp .env.example .env                  # local-only values; edit if ports clash
 
 The API reads its configuration from environment variables and `.env` (see `.env.example`). `DATABASE_URL` must use the psycopg driver and the Postgres host port from `.env`, for example `postgresql+psycopg://northwind:<password>@127.0.0.1:5432/northwind`.
 
+Demo sessions need the backoffice running (see [Backoffice service](#backoffice-service)) at `BACKOFFICE_URL`, and `BACKOFFICE_PROVISIONER_TOKEN` set in `.env`; without it, `POST /v1/sessions/demo` returns 503.
+
 ```sh
 docker compose up -d                                              # Postgres and Redis
 uv run uvicorn --factory northwind_api.main:create_app --reload   # http://127.0.0.1:8000
@@ -34,13 +36,16 @@ curl http://127.0.0.1:8000/readyz                                 # readiness: P
 A short session against the running API:
 
 ```sh
-TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/sessions/demo | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/sessions/demo -H 'Content-Type: application/json' \
+  -d '{"scenario":"evening_disconnects"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 THREAD=$(curl -s -X POST http://127.0.0.1:8000/v1/threads -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"title":"No connection"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 curl -s -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/messages" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"Router lights are red.\"}"
 curl -s -X DELETE http://127.0.0.1:8000/v1/sessions/current -H "Authorization: Bearer $TOKEN"
 ```
+
+Leave out the body to get a random scenario. `curl -s http://127.0.0.1:8000/v1/me -H "Authorization: Bearer $TOKEN"` shows which one.
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
