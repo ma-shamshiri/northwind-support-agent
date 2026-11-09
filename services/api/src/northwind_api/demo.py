@@ -1,0 +1,214 @@
+"""Scripted demo mode: canned conversations instead of a real model, at no cost.
+
+With AGENT_SCRIPTED_DEMO=true the API uses this model and keyword search over the
+ingested knowledge base, so the frontend can be built and shown without OpenAI calls.
+Everything else is real: the graph, the policy gate, the backoffice sandbox, streaming
+and storage. The replies are canned, which the frontend says in a banner (the API
+exposes the mode at GET /v1/config).
+
+Each customer message is matched to a script by keywords. A script is a list of steps,
+one per model call in the turn: tool calls first, then the reply, whose wording uses
+what the tools returned (invoice totals, outage summaries) and whose citations are the
+sections the search actually returned. Never the default: a real deployment must not
+answer customers from a script.
+"""
+
+import json
+import re
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+
+from agent_core.testing import ScriptedChatModel, call, respond
+
+# Small chunks with a short pause: the reply visibly streams, as with a real model.
+CHUNK_SIZE = 4
+CHUNK_DELAY_SECONDS = 0.025
+
+Step = Callable[[list[ToolMessage]], AIMessage]
+
+_DOCUMENT = re.compile(r'<document id="([^"]+)" section="([^"]+)"')
+
+
+def _id() -> str:
+    # Real models give every tool call a new ID; idempotency keys are derived from it.
+    return f"demo_{uuid.uuid4().hex[:12]}"
+
+
+def _data(results: list[ToolMessage], name: str) -> Any:
+    """The JSON body of the turn's latest result of this tool, or None."""
+    for message in reversed(results):
+        if message.name == name:
+            lines = message.text.split("\n")
+            try:
+                return json.loads("\n".join(lines[1:-1]))
+            except ValueError:
+                return None
+    return None
+
+
+def _cited(results: list[ToolMessage], limit: int = 2) -> list[dict[str, str]]:
+    """The first sections the turn's searches returned, as citations."""
+    found: list[dict[str, str]] = []
+    for message in results:
+        if message.name != "search_knowledge":
+            continue
+        for document_id, section_slug in _DOCUMENT.findall(message.text):
+            citation = {"document_id": document_id, "section_slug": section_slug}
+            if citation not in found:
+                found.append(citation)
+    return found[:limit]
+
+
+def _search(query: str) -> Step:
+    return lambda _: call("search_knowledge", _id(), query=query)
+
+
+def _tool(name: str, **args: Any) -> Step:
+    return lambda _: call(name, _id(), **args)
+
+
+def _evening_reply(results: list[ToolMessage]) -> AIMessage:
+    return respond(
+        "I checked your gateway's connection history for the last 14 days. The drops"
+        " follow a clear pattern: two to four short disconnects every evening, all"
+        " between 19:00 and 23:00, and none during the day.\n\nA pattern tied to the"
+        " time of day usually points to Wi-Fi congestion or a device on your network"
+        " rather than the fiber line. Could you try a wired connection one evening, and"
+        " switch your Wi-Fi to the 5 GHz band? If the drops continue on a cable, I can"
+        " book a technician visit.",
+        "answer",
+        call_id=_id(),
+        citations=_cited(results),
+    )
+
+
+def _outage_reply(results: list[ToolMessage]) -> AIMessage:
+    data = _data(results, "check_outages") or {}
+    outages = data.get("outages") or []
+    if outages:
+        first = outages[0]
+        text = (
+            f"There is a known outage in your area ({data.get('service_area', 'your area')}):"
+            f" {first.get('summary', 'service is interrupted')}. It started"
+            f" {first.get('started', 'recently')}, and our team is working on it.\n\nYou"
+            " don't need to restart your equipment. Once service is restored, an outage"
+            " credit can be applied to your account if the outage lasted long enough."
+        )
+    else:
+        text = (
+            "I don't see a recorded outage in your area right now. Let's check your own"
+            " connection next: is the light on your gateway green, red or off?"
+        )
+    return respond(text, "answer", call_id=_id(), citations=_cited(results))
+
+
+def _billing_reply(results: list[ToolMessage]) -> AIMessage:
+    invoices = _data(results, "list_invoices") or []
+    if invoices:
+        latest = invoices[0]
+        lines = latest.get("lines") or []
+        extras = [line for line in lines if "install" in line.get("description", "").lower()]
+        detail = (
+            f' It includes a one-off charge, "{extras[0]["description"]}"'
+            f" ({extras[0]['amount']}), which only appears on this bill."
+            if extras
+            else ""
+        )
+        text = (
+            f"Your latest invoice ({latest.get('period', 'this period')}) comes to"
+            f" {latest.get('total', 'the amount shown')} and is due on"
+            f" {latest.get('due_on', 'the due date')}.{detail}\n\nYour next bills should"
+            " return to your usual monthly price."
+        )
+    else:
+        text = "I couldn't find an invoice on your account yet."
+    return respond(text, "answer", call_id=_id(), citations=_cited(results))
+
+
+def _credit_request(results: list[ToolMessage]) -> AIMessage:
+    invoices = _data(results, "list_invoices") or []
+    if not invoices:
+        return respond("I couldn't find an invoice to apply a credit to.", call_id=_id())
+    # Above the $10 limit the agent may grant alone: the policy gate holds it.
+    return call(
+        "issue_credit",
+        _id(),
+        invoice_id=invoices[0]["id"],
+        amount_cents=2500,
+        reason_code="service_issue",
+    )
+
+
+def _credit_reply(results: list[ToolMessage]) -> AIMessage:
+    credit = next((m for m in reversed(results) if m.name == "issue_credit"), None)
+    if credit is None or 'status="ok"' not in credit.text:
+        return respond(
+            "I'm sorry about the trouble. A $25.00 credit is more than I can apply on my"
+            " own, so I've passed the request to a colleague for review. You'll see the"
+            " credit on your account once it's approved.",
+            "approval_pending",
+            call_id=_id(),
+            citations=_cited(results),
+        )
+    return respond("The credit has been applied to your account.", "action_result", call_id=_id())
+
+
+def _clarify(_: list[ToolMessage]) -> AIMessage:
+    return respond(
+        "I can help with connection problems, outages, your bill and credits. Could you"
+        " tell me a little more about what's happening?",
+        "clarifying_question",
+        call_id=_id(),
+    )
+
+
+# Checked in order; the first script whose pattern matches the message is used.
+SCRIPTS: list[tuple[re.Pattern[str], list[Step]]] = [
+    (
+        re.compile(r"credit|refund|compensat|money back"),
+        [_tool("list_invoices"), _credit_request, _search("service credit policy"), _credit_reply],
+    ),
+    (
+        re.compile(r"outage|area|neighbo|down for everyone|no internet"),
+        [_tool("check_outages"), _search("area outage status credit"), _outage_reply],
+    ),
+    (
+        re.compile(r"evening|night|drop|disconnect|cuts? out|unstable"),
+        [
+            _search("internet drops at the same time every evening"),
+            _tool("get_device_status", days=14),
+            _evening_reply,
+        ],
+    ),
+    (
+        re.compile(r"bill|invoice|charge|price|pay"),
+        [
+            _tool("list_invoices"),
+            _search("one-off installation charge on the invoice"),
+            _billing_reply,
+        ],
+    ),
+]
+
+
+def next_step(messages: list[BaseMessage]) -> AIMessage:
+    """The model's next response, from this turn's customer message and the model
+    calls and tool results since it."""
+    start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    turn = messages[start:]
+    text = turn[0].text.lower()
+    results = [m for m in turn if isinstance(m, ToolMessage)]
+    calls_so_far = sum(1 for m in turn if isinstance(m, AIMessage))
+    for pattern, steps in SCRIPTS:
+        if pattern.search(text):
+            return steps[min(calls_so_far, len(steps) - 1)](results)
+    return _clarify(results)
+
+
+def demo_model() -> ScriptedChatModel:
+    return ScriptedChatModel(
+        steps=[], default=next_step, chunk_size=CHUNK_SIZE, chunk_delay=CHUNK_DELAY_SECONDS
+    )

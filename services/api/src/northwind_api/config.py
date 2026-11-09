@@ -63,6 +63,10 @@ class Settings(DatabaseSettings):
     # The agent (M5). Without an OpenAI key the API still starts, but posting a message
     # returns 503 agent_unavailable. Tests inject a scripted model instead.
     openai_api_key: SecretStr | None = None
+    # Canned conversations and keyword search instead of OpenAI (demo.py), for building
+    # and showing the frontend at no cost. Never for real customers: the key is then
+    # ignored, a warning is logged at startup and GET /v1/config reports the mode.
+    agent_scripted_demo: bool = False
     # Chosen by the M5 smoke run's pre-registered rule (decision 9, ADR 0004); M8
     # revisits it with a proper evaluation.
     agent_model: str = "gpt-6.1-sol"

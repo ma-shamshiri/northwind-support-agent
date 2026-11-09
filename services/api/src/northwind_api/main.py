@@ -17,16 +17,18 @@ from redis.asyncio import Redis
 from agent_core.checkpoints import open_pool
 from agent_core.context import KnowledgeSearch
 from agent_core.graph import Agent
-from agent_core.knowledge import KnowledgeRetriever
-from northwind_api import __version__, agent, turns
+from agent_core.knowledge import KeywordRetriever, KnowledgeRetriever
+from northwind_api import __version__, agent, demo, turns
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
-from northwind_api.routes import health, sessions, threads
+from northwind_api.routes import client_config, health, sessions, threads
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
+
+logger = logging.getLogger(__name__)
 
 # A finished turn's events stay this long, for a client reconnecting right at the end.
 FINISHED_BUFFER_TTL_SECONDS = 120
@@ -70,9 +72,20 @@ def create_app(
         # (`northwind-api setup-checkpoints`) before the first turn.
         checkpoint_pool = open_pool(settings.database_url.get_secret_value())
         await checkpoint_pool.open()
-        model = chat_model or agent.chat_model(settings)
-        embeddings = None if knowledge is not None else agent.embeddings(settings)
-        search = knowledge or (KnowledgeRetriever(sessions, embeddings) if embeddings else None)
+        scripted = settings.agent_scripted_demo and chat_model is None
+        if scripted:
+            logger.warning(
+                "SCRIPTED DEMO MODE: replies are canned and no OpenAI calls are made."
+                " Never use this for real customers."
+            )
+        model = chat_model or (demo.demo_model() if scripted else agent.chat_model(settings))
+        embeddings = None if knowledge is not None or scripted else agent.embeddings(settings)
+        search: KnowledgeSearch | None = knowledge
+        if search is None:
+            if scripted:
+                search = KeywordRetriever(sessions)
+            elif embeddings is not None:
+                search = KnowledgeRetriever(sessions, embeddings)
         the_agent = (
             Agent(
                 model,
@@ -145,6 +158,7 @@ def create_app(
         allow_credentials=False,
     )
     app.include_router(health.router)
+    app.include_router(client_config.router)
     app.include_router(sessions.router)
     app.include_router(threads.router)
     return app
