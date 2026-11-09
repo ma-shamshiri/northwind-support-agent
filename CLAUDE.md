@@ -38,7 +38,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health; M2 in progress)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, schema; M2 in progress)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (planned, M3)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)
@@ -69,6 +69,8 @@ git config core.hooksPath .githooks
 | Install dependencies | `uv sync` |
 | Start Postgres and Redis | `docker compose up -d` (needs `.env`; stop with `docker compose down`) |
 | Run the API locally | `uv run uvicorn --factory northwind_api.main:create_app --reload` (needs Compose and `.env`) |
+| Apply database migrations | `uv run alembic upgrade head` (roll back: `uv run alembic downgrade base`) |
+| Check models match migrations | `uv run alembic check` |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |

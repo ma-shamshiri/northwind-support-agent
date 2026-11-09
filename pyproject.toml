@@ -28,6 +28,15 @@ dev = [
     "ruff>=0.17.4",
 ]
 
+[tool.alembic]
+# Migrations for the api service. Only source layout lives here; the database URL
+# comes from DATABASE_URL through services/api/migrations/env.py, so there is no
+# alembic.ini. Run from the repository root: `uv run alembic upgrade head`.
+script_location = "%(here)s/services/api/migrations"
+# Revision files are named <rev>_<slug>.py; revisions use sequential IDs
+# (`--rev-id 0002`) so their order is readable at a glance.
+file_template = "%%(rev)s_%%(slug)s"
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -69,6 +78,7 @@ plugins = ["pydantic.mypy"]
 files = [
     "packages/agent_core/src",
     "packages/agent_core/tests",
+    "services/api/migrations",
     "services/api/src",
     "services/api/tests",
 ]

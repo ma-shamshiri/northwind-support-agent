@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "HTTP API: auth, threads, streaming, approvals and budgets."
 requires-python = "==3.12.*"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.162.2",
     "northwind-agent-core",
     "psycopg[binary]>=3.3.8",

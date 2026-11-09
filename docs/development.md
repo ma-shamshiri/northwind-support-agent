@@ -33,6 +33,20 @@ curl http://127.0.0.1:8000/readyz                                 # readiness: P
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
+## Database migrations
+
+The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`.
+
+| Task | Command |
+|---|---|
+| Apply all migrations | `uv run alembic upgrade head` |
+| Show the current revision | `uv run alembic current` |
+| Roll back everything | `uv run alembic downgrade base` |
+| Check that models and migrations match | `uv run alembic check` |
+| Draft a new migration from model changes | `uv run alembic revision --autogenerate --rev-id 0002 -m "<what changes>"` |
+
+Autogenerate only drafts: always read and edit the generated file before committing it. It does not detect everything; for example, it does not compare CHECK constraints, and it does not create extensions. Revision IDs are sequential (`0001`, `0002`, ...). The test suite checks that the models match the migrated schema, and that the migrations upgrade, downgrade to base and upgrade again on an empty database.
+
 ## Tests
 
 | Tests | Needs | Command |
@@ -41,6 +55,8 @@ curl http://127.0.0.1:8000/readyz                                 # readiness: P
 | Unit only | Nothing | `uv run pytest -m "not integration"` |
 
 Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
+
+The test setup migrates the test database to the latest revision once per run. Before each integration test that uses the database, all tables are truncated, so every test starts empty. Truncation is used instead of rolling back a transaction per test, because the concurrency tests need several real connections that commit. Migration round-trip tests use a separate scratch database (`<name>_scratch_test`), so they never disturb the shared test schema.
 
 Each test builds its own app, connection pool and Redis client through the in-process HTTP client (`httpx.ASGITransport`), so no state is shared between tests through the app.
 

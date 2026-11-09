@@ -6,8 +6,8 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    """Validated once at startup; invalid configuration stops the app from starting.
+class DatabaseSettings(BaseSettings):
+    """Only the database connection: enough for migrations and the operator CLI.
 
     Secret values are `SecretStr`, so they print as `**********` in reprs, logs and
     validation errors. Read them with `.get_secret_value()` only where they are used.
@@ -23,9 +23,6 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr
-    redis_url: SecretStr
-    readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("database_url")
     @classmethod
@@ -35,6 +32,15 @@ class Settings(BaseSettings):
         if not value.get_secret_value().startswith("postgresql+psycopg://"):
             raise ValueError("must start with postgresql+psycopg://")
         return value
+
+
+class Settings(DatabaseSettings):
+    """Settings for the API process, validated once at startup; invalid configuration
+    stops the app from starting."""
+
+    redis_url: SecretStr
+    readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("redis_url")
     @classmethod

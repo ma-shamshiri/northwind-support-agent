@@ -9,18 +9,24 @@ so a second conftest.py would clash with this one.
 """
 
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.engine import URL
 
 from northwind_api.config import Settings
 from northwind_api.main import create_app
+from northwind_api.models import Base
+
+_PYPROJECT = Path(__file__).resolve().parents[3] / "pyproject.toml"
 
 # The fixture drops and recreates this database, so it refuses any name that does
 # not look like a disposable test database.
@@ -46,32 +52,106 @@ def test_environment() -> _TestEnvironment:
 
 @pytest.fixture(scope="session")
 def test_database_url(test_environment: _TestEnvironment) -> URL:
-    """Creates an empty test database for the whole session."""
+    """Creates the test database once per session and migrates it to the latest schema.
+
+    Running the real migrations (instead of `metadata.create_all`) means the tests
+    exercise exactly the schema that deployments get.
+    """
     url = make_url(test_environment.test_database_url.get_secret_value())
-    name = url.database or ""
-    if not _TEST_DB_NAME.match(name):
-        pytest.fail(f"TEST_DATABASE_URL database name {name!r} must end in _test")
-    _recreate_database(url)
+    recreate_database(url)
+    migrate(url, "head")
     return url
 
 
-def _recreate_database(url: URL) -> None:
+def alembic_config(url: URL) -> Config:
+    config = Config(toml_file=_PYPROJECT)
+    config.attributes["database_url"] = url.render_as_string(hide_password=False)
+    return config
+
+
+def migrate(url: URL, revision: str) -> None:
+    """Upgrades (or, for `base`, downgrades) the database at `url` to `revision`."""
+    if revision == "base":
+        command.downgrade(alembic_config(url), "base")
+    else:
+        command.upgrade(alembic_config(url), revision)
+
+
+def recreate_database(url: URL) -> None:
+    """Drops and creates an empty database. Refuses names not ending in _test."""
+    name = url.database or ""
+    if not _TEST_DB_NAME.match(name):
+        pytest.fail(f"test database name {name!r} must end in _test")
+    _admin_execute(url, "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name}")
+
+
+def drop_database(url: URL) -> None:
+    _admin_execute(url, "DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+
+
+def _admin_execute(url: URL, *statements: str) -> None:
     # CREATE and DROP DATABASE cannot run inside a transaction, hence AUTOCOMMIT,
-    # and cannot target the database they are connected to, hence the
-    # maintenance database `postgres`.
+    # and cannot target the database they are connected to, hence the maintenance
+    # database `postgres`. FORCE disconnects sessions left over from an
+    # interrupted earlier run.
     admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
     try:
         with admin.connect() as conn:
-            quoted = conn.dialect.identifier_preparer.quote(url.database or "")
-            # FORCE disconnects sessions left over from an interrupted earlier run.
-            conn.execute(text(f"DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
-            conn.execute(text(f"CREATE DATABASE {quoted}"))
+            name = conn.dialect.identifier_preparer.quote(url.database or "")
+            for statement in statements:
+                conn.execute(text(statement.format(name=name)))
     finally:
         admin.dispose()
 
 
+MigrateFn = Callable[[URL, str], None]
+
+
 @pytest.fixture
-def settings(test_environment: _TestEnvironment, test_database_url: URL) -> Settings:
+def run_migration() -> MigrateFn:
+    return migrate
+
+
+@pytest.fixture
+def empty_database_url(test_environment: _TestEnvironment) -> Iterator[URL]:
+    """A second, empty database next to the test database, dropped afterwards.
+
+    For tests that migrate up and down, so they never disturb the shared test schema
+    and do not depend on test order.
+    """
+    base = make_url(test_environment.test_database_url.get_secret_value())
+    url = base.set(database=(base.database or "").removesuffix("_test") + "_scratch_test")
+    recreate_database(url)
+    yield url
+    drop_database(url)
+
+
+@pytest.fixture(scope="session")
+def db_engine(test_database_url: URL) -> Iterator[Engine]:
+    """Synchronous engine on the test database, for setup and direct assertions."""
+    engine = create_engine(test_database_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def clean_database(db_engine: Engine) -> None:
+    """Empties every table before a test.
+
+    Truncation rather than a rolled-back transaction per test: concurrency tests need
+    several real connections that commit, which a wrapping transaction would hide.
+    It runs before (not after) each test, so a failed test leaves its data in place
+    for inspection, and the next test still starts clean.
+    """
+    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    with db_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+@pytest.fixture
+def settings(
+    test_environment: _TestEnvironment, test_database_url: URL, clean_database: None
+) -> Settings:
     return Settings(
         database_url=SecretStr(test_database_url.render_as_string(hide_password=False)),
         redis_url=test_environment.redis_url,
