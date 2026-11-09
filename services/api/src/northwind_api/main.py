@@ -15,7 +15,7 @@ from northwind_api import __version__
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
-from northwind_api.routes import health, sessions
+from northwind_api.routes import health, sessions, threads
 from northwind_api.state import AppState
 
 
@@ -57,4 +57,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(sessions.router)
+    app.include_router(threads.router)
     return app

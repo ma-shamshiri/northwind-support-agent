@@ -38,7 +38,7 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, schema, sessions; M2 in progress)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads; agent in M5)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (planned, M3)
 services/worker/       Ingestion, outbox processing, online evaluation             (planned, M4/M10)
 services/voice/        LiveKit Agents worker                                       (planned, M11)

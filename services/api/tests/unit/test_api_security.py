@@ -16,6 +16,7 @@ from northwind_api.security import (
     verify_password,
 )
 from northwind_api.sessions import Principal, normalize_email
+from northwind_api.threads import can_read_thread
 
 
 def test_session_tokens_are_long_random_and_url_safe() -> None:
@@ -90,3 +91,13 @@ def test_role_check_rejects_other_roles(role: Role, allowed: set[Role]) -> None:
         ensure_role(_principal(role), frozenset(allowed))
     assert excinfo.value.status_code == 403
     assert excinfo.value.code == "forbidden"
+
+
+def test_customer_can_read_only_own_threads() -> None:
+    customer = _principal(Role.DEMO_CUSTOMER)
+    assert can_read_thread(customer, customer.user_id)
+    assert not can_read_thread(customer, uuid.uuid4())
+
+
+def test_operator_can_read_any_thread() -> None:
+    assert can_read_thread(_principal(Role.OPERATOR), uuid.uuid4())

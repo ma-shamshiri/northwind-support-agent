@@ -31,6 +31,17 @@ curl http://127.0.0.1:8000/healthz                                # liveness
 curl http://127.0.0.1:8000/readyz                                 # readiness: Postgres and Redis
 ```
 
+A short session against the running API:
+
+```sh
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/v1/sessions/demo | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+THREAD=$(curl -s -X POST http://127.0.0.1:8000/v1/threads -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"title":"No connection"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/messages" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"Router lights are red.\"}"
+curl -s -X DELETE http://127.0.0.1:8000/v1/sessions/current -H "Authorization: Bearer $TOKEN"
+```
+
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
 ### Operator accounts

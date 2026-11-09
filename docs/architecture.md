@@ -6,7 +6,7 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2) | FastAPI service. Health and readiness, sessions and authentication. |
+| `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
 | Redis 8 | Exists (local Compose, CI service) | Checked for readiness; no data stored yet. |
 | `packages/agent_core` | Skeleton | Agent graph (M5). |
@@ -26,6 +26,40 @@ Every error response has one shape, produced by the handlers in `northwind_api.e
 ```
 
 `details` is set only for validation errors, and lists the location, message and type of each problem without echoing the submitted value. Unhandled exceptions return a generic 500 and log the exception type, method and path; request headers and query strings are not logged. The engine uses `hide_parameters=True`, so SQL error messages do not contain bound values.
+
+## Request flow
+
+Example: a customer posts a message, `POST /v1/threads/{id}/messages`.
+
+1. **Middleware.** CORS checks the `Origin` header against the configured list.
+2. **Routing and validation.** FastAPI matches the route (`routes/threads.py`) and validates the path and body against Pydantic models (`schemas.py`). Invalid input returns 422 in the standard error format before any of our code runs.
+3. **Dependencies.**
+   - `db.py` opens one database session for the request.
+   - `auth.py` reads the bearer token, looks up its session by hash (`sessions.py`), and builds a `Principal`: user id and role.
+   - `require_role` rejects operators for this route (403).
+4. **Data access.** The route calls `threads.create_user_message`, which checks visibility (`Thread.owner_id = principal.user_id` for customers), inserts the message idempotently and bumps `threads.updated_at` if it was new, then commits. A thread the caller may not see returns `None`.
+5. **Response.** The route maps the result to a response model and status: 201 for a new message, 200 for a retry, 404 for an invisible thread, 409 for a conflicting retry. Errors raised anywhere become the standard error format (`errors.py`). The database session closes, rolling back anything uncommitted.
+
+Routes do HTTP only: parsing, status codes and response shapes. Queries and authorization rules live in the data-access modules (`sessions.py`, `threads.py`), which take the `Principal` explicitly.
+
+## Data ownership
+
+| Data | Owner | Store | Notes |
+|---|---|---|---|
+| Users, sessions | `services/api` | Postgres | Demo users are created per demo session; expired rows are not yet deleted (M10). |
+| Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. |
+| Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
+
+## Threads and idempotent messages
+
+Customers create threads and post messages; operators can list and read every thread but cannot write (403) until operator actions arrive in M7. Messages are stored only; agent replies come in M5 and M6.
+
+Each new message carries a `client_message_id`, a UUID the client generates once per message and reuses when it retries (for example after a timeout, when it cannot know whether the first attempt was stored). The unique constraint on `(thread_id, client_message_id)` makes the retry safe:
+
+- The insert uses `ON CONFLICT DO NOTHING`. A retry inserts nothing, and the API returns the stored original with status 200 instead of 201.
+- If two identical requests arrive at the same moment, Postgres makes the second insert wait until the first transaction commits; the second then sees the conflict and returns the committed original. A test forces this race with two connections.
+- A reused `client_message_id` with different content is a client bug and returns 409 `idempotency_conflict`.
+- Only a newly stored message updates `threads.updated_at`; a retry leaves it unchanged.
 
 ## Health versus readiness
 

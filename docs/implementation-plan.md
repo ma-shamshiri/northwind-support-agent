@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-08 (milestone 2 started).
+Last updated: 2026-11-08 (milestone 2).
 
 ## 1. Scope
 
@@ -284,7 +284,7 @@ Documents are created only when there is real content.
 - [x] M0: create the GitHub repository and add the remote
 - [x] M0: approve the milestone 0 commit
 - [x] M1: push and confirm the first CI run
-- [ ] M2: set operator credentials in `.env` and run the operator CLI
+- [x] M2: set operator credentials in `.env` and run the operator CLI
 - [ ] Before M4: choose the embedding provider and create the account
 - [ ] Before M4: set a monthly spending limit at the LLM provider
 - [ ] M4: add the embedding API key to `.env`
@@ -346,4 +346,4 @@ Current milestone: M2 (in progress).
 |---|---|---|---|
 | M0 | 2026-11-08 | `541c403` | Complete. See M0 acceptance; results reported in session |
 | M1 | 2026-11-08 | `9eca851`, `537c761`, `d0d927a`, `187088d` | Complete. Local: clean `uv sync`, ruff, mypy strict, pytest (3 passed), `pre-commit run --all-files`, `.githooks/pre-commit`, fake private key caught by detect-private-key and gitleaks, Compose services healthy with `vector` available. CI run on `187088d` passed (59 s). |
-| M2 | | in progress | |
+| M2 | 2026-11-08 | `9a339a1`, `cdde66a`, `a3a7592`, `b0b93f4`, threads commit (hash recorded at M3 start) | Local: ruff, format, mypy strict, pytest (94 passed: unit and integration against Compose Postgres and Redis), `pre-commit run --all-files`, `alembic check`; `alembic upgrade head`, `downgrade base`, `upgrade head` on the dev database; uvicorn with curl: `/readyz` 200, 503 with Redis stopped, 200 after restart; demo session, thread, message, identical retry (same message, 200), one message listed, logout then 401; another customer 404, operator reads (200) but cannot write (403); `create-operator` and operator login. Concurrency tests checked by mutation (removing `ON CONFLICT` fails 3 tests; a never-committing transaction fails in 3.4 s on `lock_timeout`). CI on `cdde66a` passed; CI on the final commit to be confirmed after push. |
