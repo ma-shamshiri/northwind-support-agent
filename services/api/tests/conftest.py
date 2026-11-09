@@ -216,7 +216,10 @@ def settings(
     clean_database: None,
     backoffice_settings: BackofficeSettings,
 ) -> Settings:
+    # _env_file=None: optional switches in a developer's .env (scripted demo mode,
+    # model settings) must not change what these tests run against; CI has no .env.
     return Settings(
+        _env_file=None,
         database_url=SecretStr(test_database_url.render_as_string(hide_password=False)),
         redis_url=test_environment.redis_url,
         backoffice_url=BACKOFFICE_TEST_URL,
