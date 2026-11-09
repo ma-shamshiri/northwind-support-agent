@@ -6,15 +6,15 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2, agent turns M5, streaming A) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover. |
-| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages, turns and their leases; knowledge documents, chunks and embeddings. |
-| Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams (disposable). Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | Exists (M5) | LangGraph agent graph with the Postgres checkpointer, typed backoffice client, tools, identity injection and the policy gate (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md) |
+| `services/api` | Exists (M2, agent turns M5, streaming A, action requests B) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover; action requests with customer confirmation, operator approval and an audit log; operator-only routes. |
+| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages, turns and their leases, action requests and their audit log; knowledge documents, chunks and embeddings. |
+| Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams and thread event streams (disposable). Backoffice: fault-injection rules, only when enabled. |
+| `packages/agent_core` | Exists (M5, action graph B) | LangGraph agent graph and one small action graph per action request, with the Postgres checkpointer; typed backoffice client, tools, identity injection, policy (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md), [ADR 0006](adr/0006-action-requests-confirmation-and-approval.md) |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (milestone D) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
 | `services/voice` | Planned (milestone E) | LiveKit Agents worker. |
-| `frontend` | Exists (customer view, A); operator console planned (B) | Next.js and TypeScript: landing page and streaming chat (see [Frontend](#frontend)). |
+| `frontend` | Exists (customer view A, operator console B) | Next.js and TypeScript: landing page, streaming chat with confirmation cards, operator console (see [Frontend](#frontend)). |
 
 ## API service
 
@@ -242,17 +242,17 @@ flowchart LR
 
 | Node | Does |
 |---|---|
-| `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts |
-| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v1.md`), the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
-| `policy_gate` | Validates every tool call's arguments, applies the policy in code and assigns each allowed write its idempotency key. Blocked and invalid calls get their result here and never reach `tools`. M7 adds the approval interrupt in this node |
-| `tools` | Runs the allowed calls in order, with the session's account from the run context |
-| `finalize` | Validates the reply, keeps only citations of sections retrieved in this turn, and closes every open tool call so the next turn's history is valid |
+| `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts; reads the thread's action requests and their status into a system note for the model (not stored as history) |
+| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v2.md`), the action note, the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
+| `policy_gate` | Validates every tool call's arguments. A write with consequences becomes an action request (see [Action requests](#action-requests)) and is not run; `confirm_action` and `decline_action` are decided here; a handoff gets its idempotency key. Invalid calls get their result here and never reach `tools` |
+| `tools` | Runs reads and handoffs in order, with the session's account from the run context; remembers the slots `find_appointment_slots` showed |
+| `finalize` | Validates the reply, keeps only citations of sections retrieved in this turn, makes the reply's kind match what happened to action requests in this turn, and closes every open tool call so the next turn's history is valid |
 
-The run context (`AgentContext`: thread ID, account ID, backoffice client, knowledge search, handoff recorder) is passed with LangGraph's `context=` argument to `ainvoke`: available to every node, never stored in the checkpoint. Verified against `langgraph` 1.2.20 (`StateGraph(state, context_schema=...)`, nodes taking `runtime: Runtime[AgentContext]`).
+The run context (`AgentContext`: thread ID, account ID, backoffice client, knowledge search, handoff recorder, the API's action requests for this turn) is passed with LangGraph's `context=` argument to `ainvoke`: available to every node, never stored in the checkpoint. Verified against `langgraph` 1.2.20 (`StateGraph(state, context_schema=...)`, nodes taking `runtime: Runtime[AgentContext]`).
 
 **Limits.** At most 6 model calls per turn (5 tool rounds and a forced reply; `AgentLimits.max_model_calls`), LangGraph's `recursion_limit` as a backstop, and an output-token cap per call set on the model (`AGENT_MAX_OUTPUT_TOKENS`, default 2,000, reasoning included). A model that ignores the forced reply ends the turn with `stop_reason="iteration_limit"` and no reply.
 
-**Reply.** `respond` carries `reply` (text), `kind` (`answer`, `clarifying_question`, `no_information`, `action_result`, `approval_pending`, `handoff`) and `citations` (`document_id`, `section_slug`). Citations of sections not returned by `search_knowledge` in the same turn are dropped. `kind` makes the three ways a turn can end (answer, ask, say it does not know) testable without parsing text.
+**Reply.** `respond` carries `reply` (text), `kind` (`answer`, `clarifying_question`, `no_information`, `action_result`, `approval_pending`, `handoff`, `confirmation_request`) and `citations` (`document_id`, `section_slug`). Citations of sections not returned by `search_knowledge` in the same turn are dropped; kept citations carry the first 600 characters of the section (`excerpt`), which the customer can open. `kind` makes the three ways a turn can end (answer, ask, say it does not know) testable without parsing text. `finalize` overrides claims about actions: a turn that proposed a request is a `confirmation_request` linked to it; `approval_pending` needs a request that went to an operator in this turn and `action_result` one that ran or was withdrawn, otherwise the kind becomes `answer`.
 
 ### Checkpointer and durability
 
@@ -270,7 +270,7 @@ What the model receives is a bounded window over the checkpoint (`agent_core.his
 
 `agent_core.testing.ScriptedChatModel` plays the model from a script: fixed responses, responses computed from what the model received (to use an ID a tool returned), slow responses or exceptions. CI and the normal test suite never call a real model. The graph tests cover routing, the iteration limit, the three ways a turn ends, citation filtering, history, arguments the model must not use, business-rule rejections, an unavailable backoffice, injected instructions, and crash and resume.
 
-**Crash and resume.** The model asks for a $5 credit; the tools node sends it; the process dies, either after the backoffice committed the credit or before the request left. A new pool and checkpointer (a restarted process) resumes the thread from its last checkpoint without asking the model again. The backoffice receives the same `Idempotency-Key` both times and holds exactly one credit: after a commit it replays its stored response, before the send it executes for the first time. The test runs twice: with an exception in this process, and with a child process that ends with `os._exit` in the middle of the request (no exception handling, nothing saved on the way out). Mutation checks (2026-11-09, `uv run pytest packages/agent_core`): random keys fail both crash variants (5 tests in all); durability `"exit"` passes the exception variant but fails both process-kill variants, which is why the process-kill test exists.
+**Crash and resume.** A confirmed $5 credit runs in its action graph; `execute` sends it; the process dies, either after the backoffice committed the credit or before the request left. A new pool and checkpointer (a restarted process) advances the same request again. The backoffice receives the same `Idempotency-Key` both times and holds exactly one credit: after a commit it replays its stored response, before the send it executes for the first time. The test runs twice: with an exception in this process, and with a child process that ends with `os._exit` in the middle of the request (no exception handling, nothing saved on the way out). The API repeats both at the turn level: a customer turn that crashes while confirming, and an action turn killed with `os._exit` and taken over by another process (`test_api_turns`, `test_api_action_turns`, `test_api_turn_leases`). Since milestone B the key comes from the request ID, not from the checkpoint, so exactly-once no longer depends on the durability mode (M5's durability mutation check applied to the tools node, which no longer sends writes).
 
 `langsmith`, LangChain's hosted tracing client, is installed as a dependency of `langchain-core`. It sends nothing unless `LANGSMITH_TRACING` (or the older `LANGCHAIN_TRACING_V2`) is set in the environment, which this project never does (checked with `langsmith.utils.tracing_is_enabled()`, 2026-11-09); observability is M9 (decision 6).
 
@@ -286,30 +286,30 @@ The customer's backoffice account ID comes only from the authenticated session. 
 | `get_account_summary`, `list_plans` | read | Name, status, plan with price and speeds, area and time zone; the plan catalogue |
 | `get_device_status` | read | Per device: disconnects per day and per hour of day in local time, median and longest drop, last 5 events. Never the raw events (82 in `evening_disconnects`) |
 | `check_outages`, `list_invoices`, `list_credits`, `list_appointments`, `find_appointment_slots` | read | Concise JSON, money as `$45.00`, times in the area's local time |
-| `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `issue_credit`, `change_plan` | write | The changed record |
+| `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `issue_credit`, `change_plan` | proposal | `awaiting_confirmation` with the request ID, the summary written by code ("A technician visit on Tuesday, November 10, 8 a.m. to noon (...)"), whether a colleague must approve it, and the expiry. Nothing runs (see [Action requests](#action-requests)) |
+| `confirm_action`, `decline_action` | decision | What happened to the request, in words written by the API: done, refused with the reason, waiting for a colleague, withdrawn |
 | `request_human_handoff` | write | A case reference (stored by the API; no live routing yet) |
 | `respond` | final | Ends the turn with the structured reply: text, kind, citations |
 
-Every result is wrapped as `<tool_result name status>` and marked as data in the system prompt. Document text cannot close its own block: `</document` and `</tool_result` inside it are neutralised. Result statuses: `ok`, `rejected` (a business rule, with its code), `unavailable` (for writes: outcome unknown), `approval_required`, `invalid_arguments` (field names only, never the submitted values).
+Every result is wrapped as `<tool_result name status>` and marked as data in the system prompt. Document text cannot close its own block: `</document` and `</tool_result` inside it are neutralised. Result statuses: `ok`, `rejected` (a business rule, with its code), `unavailable` (for writes: outcome unknown), `approval_required`, `awaiting_confirmation`, `invalid_arguments` (field names only, never the submitted values). Times are written in the account's local time zone by `agent_core.timefmt` ("Tuesday, November 10, 8 a.m. to noon", "October 1 to October 31, 2026"), so the model never converts time zones.
 
-### Policy gate
+### Policy
 
-`agent_core.gate.review` runs in code before every write, after argument validation, whatever the model was told. It fails closed: if it cannot read what it needs from the backoffice, the call does not run.
+`agent_core.policy` decides what needs an operator, in code, whatever the model was told:
 
-| Rule (`agent_core.policy`) | Result |
-|---|---|
-| Credit above $10 | `approval_required`, not executed |
-| Credit that brings this conversation's credits above $10 (split credits count as one) | `approval_required`, not executed |
-| Plan change to a cheaper plan | `approval_required`, not executed |
-| Anything else | runs; the backoffice's hard limits still apply |
-
-In M5 an action that needs approval is never executed: the model is told to say that a colleague will review it. M7 replaces this branch with a LangGraph interrupt and an operator decision, and extends the combined-credit rule from one conversation to related problems within a time window.
+| Rule | Applied | Result |
+|---|---|---|
+| Credit above $10 | When proposed (`agent_core.actions.describe`) | Waits for an operator after the customer confirms |
+| Credit that, with the account's other credits of the last 7 days (issued, or confirmed and not yet run), goes above $10 | At confirmation, by the API, under an advisory lock on the account | Waits for an operator |
+| Plan change to a cheaper plan | When proposed | Waits for an operator |
+| Credit history unreadable | At confirmation | Waits for an operator (fails closed) |
+| Anything else | | Runs after the customer confirms; the backoffice's hard limits still apply |
 
 ### Idempotency keys
 
-A write's key is `uuid5(namespace, "<thread_id>:<tool_call_id>")` (`agent_core.gate.idempotency_key`). Both IDs are in the checkpoint before the tool runs, so a tool node that runs again after a crash sends the same key and the backoffice replays its stored response (ADR 0002): one side effect. Keys are never generated randomly at execution time. If the model repeats the same write with the same arguments in one turn, typically after an `unavailable` result, it gets the first call's key, so a retry replays instead of issuing a second credit.
+An action's key is `uuid5(namespace, "action:<request_id>")` (`agent_core.actions.action_key`): every execution of the same request, resumed, retried or taken over, sends the same key, and the backoffice replays its stored response (ADR 0002). Two separate requests with identical arguments are two actions. A handoff's key is `uuid5(namespace, "<thread_id>:<tool_call_id>")` (`agent_core.gate.idempotency_key`), assigned in the gate and checkpointed before the tools node runs. Keys are never generated randomly at execution time.
 
-Mutation checks (2026-11-09, `uv run pytest packages/agent_core`): letting tools accept and use a model-supplied `account_id` fails 32 tests; bypassing the gate fails 5; generating keys randomly fails 3.
+Mutation checks (2026-11-09, `uv run pytest packages/agent_core`): letting tools accept and use a model-supplied `account_id` fails 32 tests; bypassing the gate fails 5; generating keys randomly fails 3. The milestone B checks are in [ADR 0006](adr/0006-action-requests-confirmation-and-approval.md).
 
 ## Request flow
 
@@ -333,16 +333,18 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 |---|---|---|---|
 | Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox; expired rows and their sandboxes are not yet deleted (M10). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. Agent messages carry kind, citations, model and tokens. |
-| Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message, with its lease (owner, expiry, attempt); handoff cases recorded by the agent, no routing yet. |
+| Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message or action run, with its lease (owner, expiry, attempt); handoff cases recorded by the agent, no routing yet. |
+| Action requests, audit log | `services/api` | Postgres | Proposed writes, their status and policy decision; the append-only record of every proposal, confirmation, decision, execution and failure. |
 | Agent checkpoints | `packages/agent_core`, written by the API process | Postgres (API database, schema `agent_checkpoints`) | LangGraph's working state per thread, including tool calls. Created by `setup-checkpoints`, outside Alembic. |
 | Turn event buffers | `services/api` | Redis (`turn-events:<turn_id>`) | Streams of a turn's events for reconnecting clients; expire 10 minutes after the last event, 2 minutes after the turn ends. Losing them falls back to the stored messages. |
+| Thread event streams | `services/api` | Redis (`thread-events:<thread_id>`) | Announcements of background turns and decisions; expire 10 minutes after the last event. Clients reload messages on each, so losing them loses nothing. |
 | Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
 | Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
 | Knowledge documents, chunks, embeddings | `packages/knowledge` | Postgres (API database, `kb_*` tables) | Rebuilt from `knowledge_base/` by ingestion; the files in Git are the source. |
 
 ## Threads and idempotent messages
 
-Customers create threads and post messages; operators can list and read every thread and its turn events but cannot write (403) until operator actions arrive in milestone B. Each new message runs one agent turn (see [Agent turns](#agent-turns)).
+Customers create threads and post messages; operators can list and read every thread and its turn events but cannot write to threads (403); their decisions have routes of their own (see [Action requests](#action-requests)). Each new message runs one agent turn (see [Agent turns](#agent-turns)).
 
 Each new message carries a `client_message_id`, a UUID the client generates once per message and reuses when it retries (for example after a timeout, when it cannot know whether the first attempt was stored). The unique constraint on `(thread_id, client_message_id)` makes the retry safe:
 
@@ -373,6 +375,44 @@ The model is built from settings (`northwind_api.agent`): `AGENT_MODEL` (default
 
 With `AGENT_SCRIPTED_DEMO=true` the API uses canned conversations (`northwind_api.demo`, on the M5 scripted model) and keyword search instead of OpenAI: no cost, for building and showing the frontend. The graph, the gate, the backoffice and streaming are the real ones. `GET /v1/config` (unauthenticated) reports the mode, the frontend shows a banner, and the API logs a warning at startup. It is never on by default.
 
+## Action requests
+
+[ADR 0006](adr/0006-action-requests-confirmation-and-approval.md). A write with consequences (book, reschedule or cancel a visit, a credit, a plan change) is never run by the turn that asks for it. The policy gate turns it into an action request (`services/api` `actions.py`, `action_service.py`; `agent_core.actions`), which runs only after the customer confirms it in a later message or with the Confirm button, and, when policy requires, after an operator approves it in the console.
+
+```mermaid
+stateDiagram-v2
+  [*] --> proposed
+  proposed --> confirmed: customer confirms
+  proposed --> pending_approval: customer confirms, policy holds it
+  proposed --> cancelled: declined, or replaced by a new proposal
+  proposed --> expired: 30 minutes
+  pending_approval --> approved: operator
+  pending_approval --> rejected: operator
+  pending_approval --> expired: 24 hours
+  confirmed --> executed
+  confirmed --> failed
+  approved --> executed
+  approved --> failed
+```
+
+- **Transitions.** Each is one conditional `UPDATE ... WHERE id = :id AND status = :expected RETURNING`, with its audit row in the same transaction. Of two decisions at once, exactly one matches; the other gets 409. A thread has at most one `proposed` request (partial unique index); a new proposal cancels the old one, so "yes" always means the latest. A proposal repeated by a resumed run (same tool call ID) is the same request.
+- **Summary.** Written by code from the validated arguments and backoffice data in the account's time zone, never by the model: "A $25.00 service credit on your invoice for October 1 to October 31, 2026 (reason: service issue)". A booking may only name a slot `find_appointment_slots` showed in an earlier turn.
+- **Confirmation.** By message: the model calls `confirm_action` as its first step of a later turn; the API refuses a confirmation from the turn that proposed the request, and the gate refuses one that follows any tool result in the turn, so a document or tool output read in a turn cannot confirm anything. By button: `POST /v1/threads/{id}/action-requests/{request_id}/confirm` (customer and owner only), valid once the proposing turn has finished. A confirmation that is repeated (a resumed run, a second press) continues what was authorized and authorizes nothing new.
+- **Policy at confirmation.** See [Policy](#policy). The decision and the combined total (issued in the window, waiting elsewhere) are stored on the request for the operator.
+- **Execution.** Each request has a LangGraph thread of its own, `action:<request_id>`, with the nodes `await_confirmation` and `await_approval` (only an `interrupt()` each) and `execute`. `ActionRunner.advance` reads the request's recorded status and resumes the graph to match it (`Command(resume=...)`), re-runs an interrupted `execute`, or reports the finished result, so any process can call it again after a crash. A confirmation by message runs the action inside that customer turn; the button and operator approvals start an action turn (below).
+- **Action turns.** An `agent_turns` row with `trigger = 'action'` and no customer message, with the same lease, heartbeat, takeover and fencing as a customer turn. The one-running-turn-per-thread index applies, so an action never runs alongside the customer's turn; a request authorized while the thread is busy runs when that turn ends (`TurnRunner.kick`), or when an open conversation's thread stream next goes quiet.
+- **What the customer is told.** Templates filled from the stored request and the backoffice's answer (`action_service.outcome_text`), linked to the request: "Done: ...", "Confirmed, and waiting for a colleague's approval: ... A colleague usually reviews these within a few hours; the outcome will appear in this conversation.", a rejection with the operator's note, an expiry, a refusal with its reason. Never model output.
+- **Expiry.** Lazy until the worker exists (milestone D): reads and decisions expire overdue requests first, `northwind-api expire-action-requests` does it in bulk. Durations: `ACTION_CONFIRMATION_TTL_SECONDS` (1,800) and `ACTION_APPROVAL_TTL_SECONDS` (86,400).
+- **Audit log.** `audit_events`, append-only: proposed, confirmed (by message or button), declined, superseded, approval_requested, approved, rejected, expired, executed, failed, with the actor (customer, operator, agent, system), the operator's account and details. No route changes it, and a trigger refuses `UPDATE` and `DELETE`.
+
+Operator routes, operator role only (a customer token gets 403):
+
+| Route | Does |
+|---|---|
+| `GET /v1/operator/action-requests?status=pending_approval` | The approval queue, newest first, with age and time to expiry |
+| `GET /v1/operator/action-requests/{id}` | Summary, the exact structured action, the policy decision, the thread's messages, the agent's tool calls and results from the conversation checkpoint, the audit log |
+| `POST /v1/operator/action-requests/{id}/decision` | `{"decision": "approve" | "reject", "note"}`, only from `pending_approval` (else 409). Approval runs the action in an action turn; a rejection is reported to the customer with the note |
+
 ## Streaming
 
 [ADR 0005](adr/0005-streaming-and-turn-leases.md). A turn's events, in order:
@@ -390,6 +430,8 @@ With `AGENT_SCRIPTED_DEMO=true` the API uses canned conversations (`northwind_ap
 How a reply reaches the screen: the agent node streams the model's response (`agent_core.graph._call_model`); while the arguments of the `respond` call arrive, `events.ReplyStream` re-parses them and emits only the new reply text; LangGraph's stream writer passes the event to `Agent.stream`; the runner appends it to the Redis stream `turn-events:<turn_id>`; every reader of the turn (`turn_events.follow`) reads new entries with a blocking `XREAD` and writes them to its HTTP response as SSE; the browser reads the response body through `fetch` (`frontend/src/lib/sse.ts`) and appends the text to the draft. Kind and citations are not streamed: `finalize` validates them, and they arrive with `reply.citations` and `turn.completed`.
 
 Reading: `POST .../messages` with `Accept: text/event-stream` streams the new turn (or, for a retried message, the existing one); `GET /v1/threads/{id}/turns/{turn_id}/events` reads a turn's events, from the start or after `Last-Event-ID`. Both apply the thread visibility rule: another customer's turn is 404, operators may read. Event IDs are Redis stream IDs, so `Last-Event-ID` is the position to continue from. A comment line (`: ping`) goes out whenever the reader waited without events, at most 15 seconds apart, so proxies keep the connection open.
+
+Thread events (`GET /v1/threads/{id}/events`, same visibility rule) announce what happens without the customer asking: `turn.started` (with `trigger` and, for an action turn, `action_request_id`), `turn.completed`, `messages.changed` (a decision or an expiry added a message). They carry no content; the chat reloads its messages and requests on each, and after a reconnect. The API's Redis client has a 30-second socket timeout, above the longest blocking read: redis-py 8's 5-second default ended blocking reads of 7.5 seconds with an error.
 
 Buffer lifetime and loss: a buffer expires 10 minutes after its last event (`STREAM_BUFFER_TTL_SECONDS`) and 2 minutes after the turn ends. If it is missing, or its first event is neither `turn.started` nor `turn.restarted` (Redis lost the beginning), the reader falls back to Postgres: it polls the turn every second and sends one `turn.completed` (ID `pg-final`) with the stored messages. A failed Redis write is logged and the turn carries on.
 
@@ -411,8 +453,10 @@ Graceful shutdown: uvicorn stops accepting connections and waits for open respon
 `frontend/`: Next.js 16 (App Router) and TypeScript (strict), pnpm, ESLint (`eslint-config-next`), Vitest with Testing Library for unit and component tests, Playwright for one end-to-end test. Plain CSS modules; no UI library.
 
 - `/`: what the demo is, a scenario choice (one per backoffice sandbox scenario, or random) and a note that all data is fictional. Starting creates a demo session and a thread.
-- `/chat`: the conversation. Replies stream into a draft with the activity label and a caret; the stored reply replaces it; sources fold out under a reply; `approval_pending` and `handoff` replies are marked "A colleague needs to review this" / "Passed to a colleague"; reconnecting and error states with retry.
-- `lib/api.ts` types and requests, `lib/sse.ts` the SSE parser (fetch body, any line ending, split chunks), `lib/turnStream.ts` send-and-follow with reconnects (`Last-Event-ID`, exponential backoff to 8 seconds, `Retry-After`), `lib/chatState.ts` the reducer from events to screen state.
+- `/chat`: the conversation. Replies stream into a draft with the activity label and a caret; the stored reply replaces it; sources fold out under a reply, and each source opens to show the cited excerpt; reconnecting and error states with retry. The demo banner sits in the sticky top bar with the header.
+- Action requests: the newest message about a request carries its card (summary, status in words, expiry); the proposal still waiting has Confirm and "No, thanks" buttons. `approval_pending` replies are marked "Waiting for a colleague's review" and handoffs "Recorded for a colleague". The thread's event stream (`lib/threadEvents.ts`) keeps the transcript current while the page is open.
+- `/console/login`, `/console`, `/console/requests/[id]`: the operator console. The queue (polled every 10 seconds) with reason, age and expiry; a request's summary, decision form with an optional note for the customer, the reason with the combined credit total, the exact action, the backoffice's answer, the audit timeline, the conversation and the agent's trace. The operator token lives in `sessionStorage` under its own key.
+- `lib/api.ts` and `lib/operator.ts` types and requests, `lib/sse.ts` the SSE parser (fetch body, any line ending, split chunks), `lib/turnStream.ts` send-and-follow with reconnects (`Last-Event-ID`, exponential backoff to 8 seconds, `Retry-After`), `lib/chatState.ts` the reducer from events to screen state.
 - Storage: the token, thread and the unanswered message in `sessionStorage` only (ADR 0001). After a reload the unanswered message is sent again with its original `client_message_id`, which attaches to the same turn.
 - Why `fetch`, not `EventSource`: `EventSource` cannot send the `Authorization` header (ADR 0001), only makes GET requests, and sends `Last-Event-ID` only on its own automatic reconnects. With `fetch` the token goes in the header, the message POST itself streams, and the client decides how and where to reconnect.
 - Accessibility: the transcript is an `aria-live` log that announces finished messages, not every streamed fragment; keyboard-only use with visible focus; reduced motion respected; works at 390 pixels wide without horizontal scrolling.
@@ -430,15 +474,17 @@ A failing readiness response keeps the readiness shape (`{"status": "not_ready",
 
 ## Database
 
-The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component); `0003` links demo users to their sandbox; `0004` adds agent turns, reply fields on messages and handoff requests.
+The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component); `0003` links demo users to their sandbox; `0004` adds agent turns, reply fields on messages and handoff requests; `0005` turn leases; `0006` action requests, the audit log and its append-only trigger, and links from messages to requests; `0007` the proposing tool call and the static policy rule on requests; `0008` action turns.
 
 | Table | Holds | Key constraints |
 |---|---|---|
 | `users` | Demo customers and operators | Role is `demo_customer` or `operator`. Operators have an email and password hash; demo customers have neither. Emails are lowercase and unique. A demo customer has a `backoffice_account_id` (unique) and `sandbox_scenario`, both set or both null; operators have neither. Demo users created before M5 have none. |
 | `sessions` | Login sessions | Stores only the 32-byte SHA-256 hash of the bearer token, unique. Expiry and revocation timestamps. |
 | `threads` | Conversations, each owned by one user | Title at most 200 characters. Indexed by owner and last update. |
-| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages have none. Content must not be empty. Only assistant messages have `kind` (one of the reply kinds or `apology`), `citations` (JSONB), `model` and non-negative token counts. |
-| `agent_turns` | One agent run per customer message | `user_message_id` unique; status `running`, `completed` or `failed`, with `finished_at` set exactly when not running; at most one running turn per thread (partial unique index); links to the resumed-outcome and reply messages. |
+| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages have none. Content must not be empty. Only assistant messages have `kind` (one of the reply kinds or `apology`), `citations` (JSONB), `model` and non-negative token counts. `action_request_id` links a message to the request it proposes or reports on. |
+| `agent_turns` | One agent run per customer message, or one action run | `trigger` `message` (with a unique `user_message_id`) or `action` (with an `action_request_id`); status `running`, `completed` or `failed`, with `finished_at` set exactly when not running; at most one running turn per thread (partial unique index); lease owner, expiry and attempt; links to the resumed-outcome and reply messages. |
+| `action_requests` | Writes waiting for the customer or an operator, and their outcome | Status from the state machine; action from a fixed list; `credit_cents` exactly for credits; one `proposed` per thread (partial unique index); `(thread_id, tool_call_id)` unique; the proposing and confirming turns; expiry; operator and note; the backoffice's answer. |
+| `audit_events` | Append-only history of each request | Identity primary key (the order is the record); event and actor type from fixed lists; a user for customer and operator events only; a trigger refuses `UPDATE` and `DELETE`. |
 | `handoff_requests` | Requests for a human colleague | Reason from a fixed list; summary 1 to 1,000 characters; `(thread_id, tool_call_id)` unique, so a resumed run records one case. |
 
 Conventions: UUID primary keys generated in Python; `timestamptz` columns defaulting to the database clock; enumerations stored as strings with CHECK constraints (not native Postgres ENUM types, which are harder to change in migrations); deterministic constraint names. Deleting a user deletes their sessions, threads and messages. The schema stays compatible with Postgres 17 (decision 25).
@@ -457,7 +503,7 @@ Decision and trade-offs: [ADR 0001](adr/0001-session-tokens-and-cross-origin-aut
 - **Identity.** The customer or operator identity always comes from this server-side lookup, never from request bodies.
 - **Logout.** `DELETE /v1/sessions/current` revokes the session; the token stops working at once.
 - **Operator login.** Emails are compared lowercase. An unknown email still costs one Argon2 verification against a dummy hash, so response times do not reveal which accounts exist; unknown email and wrong password return the same 401. Argon2 runs in a worker thread so it does not block the event loop.
-- **Roles.** Route dependencies check roles (`require_role`) and return 403 for the wrong role. Ownership checks (which threads a customer may see) live in the data-access layer.
+- **Roles.** Route dependencies check roles (`require_role`) and return 403 for the wrong role. Ownership checks (which threads a customer may see) live in the data-access layer. `/v1/operator/*` is operator-only; confirming or declining a request is customer-only and owner-only, so an operator cannot confirm on a customer's behalf.
 - **CORS.** Only origins listed in `CORS_ALLOWED_ORIGINS` (validated, never `*`); no credentials mode.
 - **What is never logged.** Tokens, the `Authorization` header, passwords and secret settings. A test sends invalid tokens, a crashing authenticated request and a failed login with every logger at DEBUG, and checks that none of these values appear.
 

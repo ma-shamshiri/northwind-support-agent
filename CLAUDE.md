@@ -39,18 +39,18 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, milestone D)
 services/voice/        LiveKit Agents worker                                       (planned, milestone E)
-packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, tools, gate, backoffice client, checkpoints)
+packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, backoffice client, checkpoints)
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
-frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view; console planned, B)
+frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view, operator console)
 knowledge_base/        Knowledge base source documents                             (exists)
 evals/                 Eval sets and harness                                       (exists: retrieval set; agent evals C)
-results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke)
+results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B real-model run)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, milestone F)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0005, screenshots)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0006, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
@@ -75,7 +75,7 @@ git config core.hooksPath .githooks
 | Run the API in scripted demo mode (no OpenAI calls) | `AGENT_SCRIPTED_DEMO=true CORS_ALLOWED_ORIGINS='["http://localhost:3000"]' uv run uvicorn --factory northwind_api.main:create_app` |
 | Frontend checks | in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
 | Frontend dev server | in `frontend/`: `pnpm dev` (http://localhost:3000; API must allow the origin) |
-| End-to-end browser test | in `frontend/`: `pnpm e2e` (local only; starts or reuses the stack in demo mode; `SCREENSHOTS=1` updates `docs/screenshots/`) |
+| End-to-end browser test | in `frontend/`: `pnpm e2e` (local only; starts or reuses the stack in demo mode; creates its own throwaway operator; `SCREENSHOTS=1` updates `docs/screenshots/`) |
 | Run the backoffice locally | `uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001 --reload` |
 | Apply database migrations | `uv run alembic upgrade head` (roll back: `uv run alembic downgrade base`) |
 | Check models match migrations | `uv run alembic check` |
@@ -87,7 +87,9 @@ git config core.hooksPath .githooks
 | Evaluate retrieval | `uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid` (commit first; held-out split once only) |
 | Recompute or compare saved runs | `uv run northwind-knowledge report <run>`; `... compare <run> ... --out <file>` (no API calls) |
 | Compare search methods | `uv run northwind-knowledge search "<query>"` (one small OpenAI call; `--provider fake` offline) |
-| Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
+| Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`; `--replace-password` resets an existing one) |
+| Expire overdue action requests | `uv run northwind-api expire-action-requests` (safe to repeat; requests also expire when read) |
+| Operator console | in the browser: `http://localhost:3000/console` (API and frontend running) |
 | Create the agent's checkpoint tables | `uv run northwind-api setup-checkpoints` (after `alembic upgrade head`; safe to repeat) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |

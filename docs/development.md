@@ -67,6 +67,23 @@ curl -N "http://127.0.0.1:8000/v1/threads/$THREAD/turns/<turn_id>/events" \
   -H "Authorization: Bearer $TOKEN" -H 'Last-Event-ID: <id>'
 ```
 
+### Action requests with curl
+
+A credit above $10, confirmed with the button and approved by an operator (scripted demo mode, below; `$OPERATOR_TOKEN` from `POST /v1/sessions/operator`):
+
+```sh
+REQUEST=$(curl -s -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/messages" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"Can I get a credit for all this trouble?\"}" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["replies"][-1]["action_request_id"])')
+curl -s -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/action-requests/$REQUEST/confirm" -H "Authorization: Bearer $TOKEN"
+curl -s http://127.0.0.1:8000/v1/operator/action-requests -H "Authorization: Bearer $OPERATOR_TOKEN"
+curl -s -X POST "http://127.0.0.1:8000/v1/operator/action-requests/$REQUEST/decision" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H 'Content-Type: application/json' -d '{"decision":"approve"}'
+curl -N "http://127.0.0.1:8000/v1/threads/$THREAD/events" -H "Authorization: Bearer $TOKEN"   # live announcements
+```
+
+Requests waiting too long expire when read or decided; `uv run northwind-api expire-action-requests` expires all overdue ones (safe to repeat). The durations are `ACTION_CONFIRMATION_TTL_SECONDS` (30 minutes) and `ACTION_APPROVAL_TTL_SECONDS` (24 hours), optional settings in `.env.example`.
+
 ### Scripted demo mode
 
 For frontend work without OpenAI calls, run the API with canned conversations and keyword search:
@@ -76,7 +93,7 @@ AGENT_SCRIPTED_DEMO=true CORS_ALLOWED_ORIGINS='["http://localhost:3000"]' \
   uv run uvicorn --factory northwind_api.main:create_app --timeout-graceful-shutdown 25
 ```
 
-Set on the command line, the variables apply to this process only; to make it the local default, put them in `.env`. It needs the knowledge base ingested (`--provider fake` is enough). The canned conversations match keywords: evening drops, an outage in the area, the bill, a credit (held for a colleague above $10), a technician visit (books one), anything else gets a clarifying question. `GET /v1/config` reports the mode. Never use it for real customers.
+Set on the command line, the variables apply to this process only; to make it the local default, put them in `.env`. It needs the knowledge base ingested (`--provider fake` is enough). The canned conversations match keywords: evening drops, an outage in the area, the bill, a credit ($25: proposed, then waits for an operator once confirmed), a technician visit (offers two slots, proposes the one the customer picks), anything else gets a clarifying question. "Yes" or "no" answers the pending proposal. `GET /v1/config` reports the mode. Never use it for real customers.
 
 `--timeout-graceful-shutdown` bounds how long uvicorn waits for open event streams at shutdown; running turns then get `SHUTDOWN_GRACE_SECONDS` (20) before their leases are released for another process. The turn settings (`TURN_LEASE_SECONDS`, `STREAM_BUFFER_TTL_SECONDS`, `SHUTDOWN_GRACE_SECONDS`) are in `.env.example`.
 
@@ -86,7 +103,7 @@ Set on the command line, the variables apply to this process only; to make it th
 uv run northwind-api agent-smoke --model gpt-6-luna --repetitions 3   # PAID; needs approval
 ```
 
-Runs the seven scripted conversations of [results/agent-smoke/criteria.md](../results/agent-smoke/criteria.md) through the API in process against a real model, with the backoffice running at `BACKOFFICE_URL`, and writes `results/agent-smoke/<timestamp>-<model>/` (config with commit and prices, every conversation with its transcript, verdict, tokens and cost, and a summary). It refuses to run with uncommitted changes. The M5 runs (21 conversations each) cost $0.0132 with `gpt-6-luna` and $0.2952 with `gpt-6.1-sol`. It is a smoke test, not an evaluation.
+Runs the seven scripted conversations of [results/agent-smoke/criteria.md](../results/agent-smoke/criteria.md) through the API in process against a real model, with the backoffice running at `BACKOFFICE_URL`, and writes `results/agent-smoke/<timestamp>-<model>/` (config with commit and prices, every conversation with its transcript, verdict, tokens and cost, and a summary). It refuses to run with uncommitted changes. The M5 runs (21 conversations each) cost $0.0132 with `gpt-6-luna` and $0.2952 with `gpt-6.1-sol`. It is a smoke test, not an evaluation. From milestone B a credit is only proposed in the customer's first message, so scenarios 3 and 4 check the proposal (one credit of at most $10 proposed and none created; a `confirmation_request` reply); the M5 runs used the earlier checks, at commit `308f46e`.
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
@@ -98,7 +115,7 @@ Operators are created only from the command line, never through the API. Set `OP
 uv run northwind-api create-operator
 ```
 
-It prints `Created operator <email>.` (exit 0); if the account exists it exits 1, and with invalid settings it exits 2. The password is never printed. Log in with `POST /v1/sessions/operator`.
+It prints `Created operator <email>.` (exit 0); if the account exists it exits 1, and with invalid settings it exits 2. The password is never printed. Log in with `POST /v1/sessions/operator`, or in the console at `http://localhost:3000/console`. `--replace-password` sets a new password for an existing operator and revokes their sessions (the end-to-end test uses it for its own operator).
 
 ## Backoffice service
 
@@ -266,7 +283,7 @@ cp .env.example .env.local        # NEXT_PUBLIC_API_URL, the API's base URL
 pnpm dev                           # http://localhost:3000, with the API running
 pnpm lint
 pnpm typecheck                     # next typegen && tsc --noEmit
-pnpm test                          # Vitest: SSE parser, reconnects, chat state, components
+pnpm test                          # Vitest: SSE parser, reconnects, chat state, components, console
 pnpm build
 pnpm e2e                           # Playwright, see below
 ```
@@ -277,7 +294,7 @@ The API must allow the frontend's origin: `CORS_ALLOWED_ORIGINS=["http://localho
 
 ### End-to-end test
 
-`pnpm e2e` drives the installed Google Chrome through the main path (landing page, session, a streamed reply with tool activity and a citation, a credit held for review) against the local stack in scripted demo mode. Playwright starts the backoffice, the API (with `AGENT_SCRIPTED_DEMO=true`) and the production frontend, or reuses ones already running, and refuses to run if the API is not in demo mode. It needs Compose, both databases migrated, `setup-checkpoints` and an ingested knowledge base. `SCREENSHOTS=1 pnpm e2e` also writes the screenshots in `docs/screenshots/`. Without Chrome: `pnpm exec playwright install chromium` (a download of about 150 MB) and `PLAYWRIGHT_CHANNEL=chromium`.
+`pnpm e2e` drives the installed Google Chrome through two paths against the local stack in scripted demo mode: landing page, session and a streamed reply with tool activity and a citation; and a $25 credit proposed, confirmed with the button, approved in the operator console in a second browser context, and shown as done in the chat without a reload. It creates or resets its own operator, `e2e-operator@northwind.test`, with a new random password on each run (`create-operator --replace-password`, reading `DATABASE_URL` from `.env`); it never uses your operator account. Playwright starts the backoffice, the API (with `AGENT_SCRIPTED_DEMO=true`) and the production frontend, or reuses ones already running, and refuses to run if the API is not in demo mode. It needs Compose, both databases migrated, `setup-checkpoints` and an ingested knowledge base. `SCREENSHOTS=1 pnpm e2e` also writes the screenshots in `docs/screenshots/`. Without Chrome: `pnpm exec playwright install chromium` (a download of about 150 MB) and `PLAYWRIGHT_CHANNEL=chromium`.
 
 It runs locally only, not in CI: CI would need a browser download, knowledge ingestion and three servers per run, a few minutes and a new source of flaky failures. CI covers the same contract with the backend streaming tests and the frontend's fixture tests. Revisit in milestone F, when container images exist.
 
