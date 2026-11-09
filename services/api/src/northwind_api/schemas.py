@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
@@ -167,3 +167,71 @@ class ActionRequestOut(BaseModel):
 
 class ActionRequestListOut(BaseModel):
     items: list[ActionRequestOut]
+
+
+# --- Operator console (milestone B) -----------------------------------------------------
+
+
+class OperatorRequestOut(BaseModel):
+    """A request in the approval queue."""
+
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    action: str
+    summary: str
+    status: ActionStatus
+    credit_cents: int | None
+    # Why it needs an operator (agent_core.policy rule codes).
+    rule: str | None
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    # How long it has existed and how long it has left, by the database clock.
+    age_seconds: int
+    expires_in_seconds: int
+
+
+class OperatorRequestListOut(BaseModel):
+    items: list[OperatorRequestOut]
+
+
+class TraceEntryOut(BaseModel):
+    """One step of the conversation as the agent saw it (from its checkpoint)."""
+
+    kind: Literal["customer", "tool_call", "tool_result", "reply", "assistant"]
+    name: str | None = None
+    # Tool calls: the structured arguments exactly as the model sent them.
+    arguments: dict[str, Any] | None = None
+    # Tool results: the status the tool reported.
+    status: str | None = None
+    text: str | None = None
+
+
+class AuditEventOut(BaseModel):
+    id: int
+    event: str
+    actor_type: str
+    # The operator's email for operator events; never shown to customers.
+    actor: str | None
+    details: dict[str, Any]
+    created_at: datetime
+
+
+class OperatorRequestDetailOut(OperatorRequestOut):
+    # The exact structured action the backoffice will receive.
+    arguments: dict[str, Any]
+    policy: dict[str, Any] | None
+    decision_note: str | None
+    decided_by: str | None
+    result: dict[str, Any] | None
+    messages: list[MessageOut]
+    trace: list[TraceEntryOut]
+    audit: list[AuditEventOut]
+
+
+class DecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
+    # Shown to the customer with a rejection; kept in the audit log either way.
+    note: str | None = Field(default=None, max_length=500)

@@ -24,7 +24,7 @@ from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
-from northwind_api.routes import client_config, health, sessions, threads
+from northwind_api.routes import client_config, health, operator, sessions, threads
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
@@ -173,4 +173,5 @@ def create_app(
     app.include_router(client_config.router)
     app.include_router(sessions.router)
     app.include_router(threads.router)
+    app.include_router(operator.router)
     return app
