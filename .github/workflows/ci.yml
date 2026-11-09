@@ -69,8 +69,11 @@ jobs:
         run: uv sync --locked
 
       # ruff, mypy, file hygiene, private-key detection and gitleaks (staged mode).
+      # The frontend hooks need Node; the frontend job runs the same lint and type check.
       - name: pre-commit
         run: uv run pre-commit run --all-files --show-diff-on-failure
+        env:
+          SKIP: frontend-lint,frontend-typecheck
 
       # Includes the integration tests of every service; they fail rather than skip
       # if these are unset. The backoffice, API and agent_core tests generate their own

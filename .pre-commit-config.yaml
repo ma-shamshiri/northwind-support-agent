@@ -26,6 +26,28 @@ repos:
         language: system
         types_or: [python, pyi]
         pass_filenames: false
+      # Frontend checks, so a commit with a lint or type error fails whatever command
+      # was used to check it. They need pnpm and frontend/node_modules (`pnpm install`
+      # in frontend/). CI skips them in the Python job (no Node there); the frontend
+      # job runs the same checks.
+      - id: frontend-lint
+        name: eslint (frontend)
+        # pre-commit passes repository-relative paths; eslint runs inside frontend/,
+        # so the prefix is stripped (POSIX sh: rotate each argument). --no-warn-ignored: a staged file that the config
+        # ignores (next-env.d.ts) is not a warning that fails --max-warnings 0.
+        entry: >-
+          sh -c 'for f; do set -- "$@" "${f#frontend/}"; shift; done;
+          cd frontend && exec pnpm exec eslint --max-warnings 0 --no-warn-ignored "$@"' --
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js|jsx|mjs|cjs)$
+      - id: frontend-typecheck
+        name: tsc (frontend, whole project)
+        # tsc cannot check single files against tsconfig.json, so the whole project
+        # is checked whenever a TypeScript file changes, as mypy does for Python.
+        entry: sh -c 'cd frontend && exec pnpm typecheck'
+        language: system
+        files: ^frontend/.*\.(ts|tsx)$
+        pass_filenames: false
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
