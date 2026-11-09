@@ -109,7 +109,7 @@ async def test_evening_disconnects_streams_activity_and_cites_what_it_searched(
     assert kind == "turn.completed"
     [reply] = completed["replies"]
     assert "".join(deltas) == reply["content"]
-    assert "19:00 and 23:00" in reply["content"]
+    assert "between 7 and 11 p.m." in reply["content"]
     assert reply["kind"] == "answer"
     assert [c["document_id"] for c in reply["citations"]] == ["evening-disconnects"]
 

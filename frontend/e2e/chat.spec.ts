@@ -61,7 +61,7 @@ test("a customer gets a streamed reply with tool activity and a citation", async
   expect(body).toContain('"label":"Checking your connection history"');
   expect(body.match(/event: reply\.delta/g)?.length ?? 0).toBeGreaterThan(20);
   const log = page.getByRole("log", { name: "Conversation" });
-  await expect(log.getByText(/between 19:00 and 23:00/)).toBeVisible();
+  await expect(log.getByText(/between 7 and 11 p\.m\./)).toBeVisible();
   const sources = log.getByText(/sources? from the help center/);
   await expect(sources).toBeVisible();
   await sources.click();

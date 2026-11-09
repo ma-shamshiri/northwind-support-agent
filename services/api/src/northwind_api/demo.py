@@ -74,7 +74,7 @@ def _evening_reply(results: list[ToolMessage]) -> AIMessage:
     return respond(
         "I checked your gateway's connection history for the last 14 days. The drops"
         " follow a clear pattern: two to four short disconnects every evening, all"
-        " between 19:00 and 23:00, and none during the day.\n\nA pattern tied to the"
+        " between 7 and 11 p.m., and none during the day.\n\nA pattern tied to the"
         " time of day usually points to Wi-Fi congestion or a device on your network"
         " rather than the fiber line. Could you try a wired connection one evening, and"
         " switch your Wi-Fi to the 5 GHz band? If the drops continue on a cable, I can"
