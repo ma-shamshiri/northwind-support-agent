@@ -3,7 +3,9 @@
     uv run northwind-api create-operator
 
 reads OPERATOR_EMAIL, OPERATOR_PASSWORD and DATABASE_URL from the environment or
-`.env`. The password is never printed.
+`.env`. The password is never printed. With --replace-password, an existing operator
+gets the new password and their open sessions are revoked (the end-to-end test uses
+this for its own throwaway operator).
 
     uv run northwind-api setup-checkpoints
 
@@ -35,7 +37,7 @@ from northwind_api import actions, smoke
 from northwind_api.config import DatabaseSettings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.security import hash_password
-from northwind_api.sessions import create_operator, normalize_email
+from northwind_api.sessions import create_operator, normalize_email, replace_operator_password
 
 MIN_PASSWORD_LENGTH = 12
 
@@ -61,13 +63,18 @@ class OperatorSettings(DatabaseSettings):
         return value
 
 
-async def _create_operator(settings: OperatorSettings) -> int:
+async def _create_operator(settings: OperatorSettings, replace: bool) -> int:
     engine = create_engine(settings.database_url)
     try:
         password_hash = await asyncio.to_thread(
             hash_password, settings.operator_password.get_secret_value()
         )
         async with create_session_factory(engine)() as db:
+            if replace and await replace_operator_password(
+                db, settings.operator_email, password_hash
+            ):
+                sys.stdout.write(f"Replaced the password of operator {settings.operator_email}.\n")
+                return 0
             try:
                 await create_operator(db, settings.operator_email, password_hash)
             except IntegrityError:
@@ -114,9 +121,14 @@ def _expire_action_requests() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="northwind-api", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(
+    create = commands.add_parser(
         "create-operator",
         help="create an operator account from OPERATOR_EMAIL and OPERATOR_PASSWORD",
+    )
+    create.add_argument(
+        "--replace-password",
+        action="store_true",
+        help="if the operator exists, set this password and revoke their sessions",
     )
     commands.add_parser(
         "setup-checkpoints",
@@ -152,4 +164,4 @@ def main(argv: list[str] | None = None) -> int:
         # prints the password.
         sys.stderr.write(f"Invalid configuration:\n{exc}\n")
         return 2
-    return asyncio.run(_create_operator(settings))
+    return asyncio.run(_create_operator(settings, args.replace_password))

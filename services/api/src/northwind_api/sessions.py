@@ -160,3 +160,25 @@ async def create_operator(db: AsyncSession, email: str, password_hash: str) -> U
     db.add(user)
     await db.commit()
     return user
+
+
+async def replace_operator_password(db: AsyncSession, email: str, password_hash: str) -> bool:
+    """Sets a new password for an existing operator and revokes their open sessions, so
+    the old password's sessions stop working at once. False if there is no such
+    operator."""
+    user_id = await db.scalar(
+        update(User)
+        .where(User.email == normalize_email(email), User.role == Role.OPERATOR)
+        .values(password_hash=password_hash)
+        .returning(User.id)
+    )
+    if user_id is None:
+        await db.rollback()
+        return False
+    await db.execute(
+        update(LoginSession)
+        .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+    )
+    await db.commit()
+    return True
