@@ -19,10 +19,11 @@ tells each customer in their thread. Requests also expire lazily when read or
 decided; this command catches the ones nobody touches until the worker exists
 (milestone D). Safe to repeat.
 
-    uv run northwind-api agent-smoke --model <model>
+    uv run northwind-api agent-eval prepare | estimate | run | report | compare
 
-runs the M5 smoke conversations against a real model: paid, run only with approval
-(see northwind_api.smoke).
+the agent evaluation (milestone C, northwind_api.evaluation): `run` calls a real model
+and is paid, so it runs only with approval. It replaces the M5 `agent-smoke` runner,
+whose recorded results stay in results/agent-smoke/.
 """
 
 import argparse
@@ -33,9 +34,10 @@ from pydantic import SecretStr, ValidationError, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from agent_core.checkpoints import SCHEMA, setup_checkpoints
-from northwind_api import actions, smoke
+from northwind_api import actions
 from northwind_api.config import DatabaseSettings
 from northwind_api.db import create_engine, create_session_factory
+from northwind_api.evaluation import cli as evaluation_cli
 from northwind_api.security import hash_password
 from northwind_api.sessions import create_operator, normalize_email, replace_operator_password
 
@@ -138,24 +140,14 @@ def main(argv: list[str] | None = None) -> int:
         "expire-action-requests",
         help="expire action requests past their deadline and tell the customers",
     )
-    smoke_cmd = commands.add_parser(
-        "agent-smoke",
-        help="PAID: run the M5 smoke conversations against a real model (needs approval)",
-    )
-    smoke_cmd.add_argument("--model", required=True, choices=sorted(smoke.PRICES))
-    smoke_cmd.add_argument("--repetitions", type=int, default=3)
-    smoke_cmd.add_argument(
-        "--scenario", type=int, action="append", help="run only these scenarios (repeatable)"
-    )
+    evaluation_cli.add_parser(commands)
     args = parser.parse_args(argv)
     if args.command == "setup-checkpoints":
         return _setup_checkpoints()
     if args.command == "expire-action-requests":
         return _expire_action_requests()
-    if args.command == "agent-smoke":
-        out = asyncio.run(smoke.run(args.model, args.repetitions, args.scenario))
-        sys.stdout.write(f"Results in {out}\n")
-        return 0
+    if args.command == "agent-eval":
+        return evaluation_cli.handle(args)
 
     try:
         settings = OperatorSettings()
