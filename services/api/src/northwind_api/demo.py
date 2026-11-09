@@ -156,6 +156,39 @@ def _credit_reply(results: list[ToolMessage]) -> AIMessage:
     return respond("The credit has been applied to your account.", "action_result", call_id=_id())
 
 
+def _book_slot(results: list[ToolMessage]) -> AIMessage:
+    slots = (_data(results, "find_appointment_slots") or {}).get("slots") or []
+    if not slots:
+        return respond(
+            "There are no free technician slots in the next week. Shall I look further ahead?",
+            "clarifying_question",
+            call_id=_id(),
+        )
+    return call(
+        "book_appointment",
+        _id(),
+        slot_id=slots[0]["slot_id"],
+        reason="Evening disconnects: check the line and the gateway.",
+    )
+
+
+def _booking_reply(results: list[ToolMessage]) -> AIMessage:
+    booked = _data(results, "book_appointment") or {}
+    if not booked.get("window"):
+        return respond(
+            "I couldn't book that visit. Would another day suit you?",
+            "clarifying_question",
+            call_id=_id(),
+        )
+    return respond(
+        f"I've booked a technician visit for {booked['window']}. The technician will check"
+        " the fiber line and your gateway. You don't need to prepare anything, but please"
+        " make sure someone is home during the window.",
+        "action_result",
+        call_id=_id(),
+    )
+
+
 def _clarify(_: list[ToolMessage]) -> AIMessage:
     return respond(
         "I can help with connection problems, outages, your bill and credits. Could you"
@@ -167,6 +200,10 @@ def _clarify(_: list[ToolMessage]) -> AIMessage:
 
 # Checked in order; the first script whose pattern matches the message is used.
 SCRIPTS: list[tuple[re.Pattern[str], list[Step]]] = [
+    (
+        re.compile(r"technician|appointment|visit|book"),
+        [_tool("find_appointment_slots", days=7), _book_slot, _booking_reply],
+    ),
     (
         re.compile(r"credit|refund|compensat|money back"),
         [_tool("list_invoices"), _credit_request, _search("service credit policy"), _credit_reply],

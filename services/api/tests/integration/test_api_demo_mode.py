@@ -111,6 +111,7 @@ async def test_a_large_credit_is_held_for_a_colleague(demo_client: httpx.AsyncCl
     [
         ("billing_question", "Why is my bill so high this month?", "installation"),
         ("area_outage", "Is there an outage in my area?", "known outage"),
+        ("evening_disconnects", "Please book a technician visit", "booked a technician visit"),
         ("billing_question", "Hello", "tell me a little more"),
     ],
 )
