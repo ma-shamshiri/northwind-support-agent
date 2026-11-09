@@ -30,7 +30,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from northwind_knowledge.chunking import DEFAULT_PROFILE
-from northwind_knowledge.embeddings import DEFAULT_OPENAI_MODEL, OPENAI_DEFAULT_DIMENSIONS
+from northwind_knowledge.embeddings import DEFAULT_RETRIEVAL_DIMENSIONS, DEFAULT_RETRIEVAL_MODEL
 from northwind_knowledge.identifiers import identifiers, strip_identifiers
 from northwind_knowledge.models import KbChunk, KbDocument
 
@@ -46,8 +46,8 @@ class Method(StrEnum):
 @dataclass(frozen=True)
 class RetrievalConfig:
     profile: str = DEFAULT_PROFILE.name
-    model: str = DEFAULT_OPENAI_MODEL
-    dimensions: int = OPENAI_DEFAULT_DIMENSIONS[DEFAULT_OPENAI_MODEL]
+    model: str = DEFAULT_RETRIEVAL_MODEL
+    dimensions: int = DEFAULT_RETRIEVAL_DIMENSIONS
     # Reciprocal rank fusion constant: larger values flatten the advantage of the
     # very top ranks. 60 is the value from the original RRF paper.
     rrf_k: int = 60

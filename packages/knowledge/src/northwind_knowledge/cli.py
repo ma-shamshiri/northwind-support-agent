@@ -56,7 +56,8 @@ from northwind_knowledge.config import KnowledgeSettings
 from northwind_knowledge.db import create_engine, session_factory
 from northwind_knowledge.documents import KnowledgeBaseError, load_documents
 from northwind_knowledge.embeddings import (
-    DEFAULT_OPENAI_MODEL,
+    DEFAULT_RETRIEVAL_DIMENSIONS,
+    DEFAULT_RETRIEVAL_MODEL,
     FAKE_DIMENSIONS,
     FAKE_MODEL,
     OPENAI_DEFAULT_DIMENSIONS,
@@ -112,6 +113,10 @@ def _space(args: argparse.Namespace) -> tuple[str, int]:
     """The embedding model and dimensions a command works with."""
     if args.provider == "fake":
         return FAKE_MODEL, args.dimensions or FAKE_DIMENSIONS
+    # Without --model: the retrieval default (large at 1536). With --model alone: that
+    # model at its full size, as in the recorded evaluation runs.
+    if args.model is None:
+        return DEFAULT_RETRIEVAL_MODEL, args.dimensions or DEFAULT_RETRIEVAL_DIMENSIONS
     return args.model, args.dimensions or OPENAI_DEFAULT_DIMENSIONS[args.model]
 
 
@@ -395,9 +400,13 @@ def main(argv: list[str] | None = None) -> int:
     ingest_cmd.add_argument("--profile", choices=sorted(PROFILES), default=DEFAULT_PROFILE.name)
     ingest_cmd.add_argument("--provider", choices=["openai", "fake"], default="openai")
     ingest_cmd.add_argument(
-        "--model", choices=sorted(OPENAI_DEFAULT_DIMENSIONS), default=DEFAULT_OPENAI_MODEL
+        "--model",
+        choices=sorted(OPENAI_DEFAULT_DIMENSIONS),
+        help="default: the retrieval default, text-embedding-3-large at 1536 dimensions",
     )
-    ingest_cmd.add_argument("--dimensions", type=int, help="default: the model's full size")
+    ingest_cmd.add_argument(
+        "--dimensions", type=int, help="default: the model's full size, or 1536 without --model"
+    )
     ingest_cmd.add_argument(
         "--dry-run", action="store_true", help="report what would be embedded; call nothing"
     )
@@ -407,9 +416,13 @@ def main(argv: list[str] | None = None) -> int:
     search_cmd.add_argument("--profile", choices=sorted(PROFILES), default=DEFAULT_PROFILE.name)
     search_cmd.add_argument("--provider", choices=["openai", "fake"], default="openai")
     search_cmd.add_argument(
-        "--model", choices=sorted(OPENAI_DEFAULT_DIMENSIONS), default=DEFAULT_OPENAI_MODEL
+        "--model",
+        choices=sorted(OPENAI_DEFAULT_DIMENSIONS),
+        help="default: the retrieval default, text-embedding-3-large at 1536 dimensions",
     )
-    search_cmd.add_argument("--dimensions", type=int, help="default: the model's full size")
+    search_cmd.add_argument(
+        "--dimensions", type=int, help="default: the model's full size, or 1536 without --model"
+    )
     search_cmd.add_argument(
         "--include-superseded", action="store_true", help="also search superseded documents"
     )

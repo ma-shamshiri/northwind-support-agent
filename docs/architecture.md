@@ -205,7 +205,7 @@ Identifiers such as `NW-G5e` and `E-104` are indexed in compact form (`nwg5e`, `
 | Method | How it ranks | Notes |
 |---|---|---|
 | Keyword | Postgres full-text search, `ts_rank_cd` | The query's words are combined with OR (`plainto_tsquery` would require every word, which a long customer question rarely satisfies). Identifiers are removed from the text and matched in compact form, so `NW-G5` never matches the NW-G5e. Titles, headings and identifiers weigh most. |
-| Vector | Cosine distance (`<=>`) | Only embeddings of the configured model and dimensions are compared. Exact search. |
+| Vector | Cosine distance (`<=>`) | Only embeddings of the configured model and dimensions are compared. Exact search. The default is `text-embedding-3-large` at 1536 dimensions ([ADR 0003](adr/0003-retrieval-design.md)). |
 | Hybrid | Reciprocal rank fusion of the top 50 of each | Score `sum(1 / (60 + rank))`. Ranks, not raw scores, are fused: `ts_rank_cd` values and cosine similarities are on unrelated scales whose spread changes per query, while a rank means the same in both lists. `rrf_k` and the candidate count are configurable. |
 
 Superseded documents are excluded unless `include_superseded=True`; the filter applies inside each method, before fusion. There is no reranker; ADR 0003 (end of M4) records whether one is worth evaluating.

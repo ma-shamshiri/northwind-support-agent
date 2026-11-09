@@ -34,10 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from northwind_knowledge.chunking import DEFAULT_PROFILE, PROFILES
 from northwind_knowledge.documents import Document
 from northwind_knowledge.embeddings import (
-    DEFAULT_OPENAI_MODEL,
     FAKE_DIMENSIONS,
     FAKE_MODEL,
-    OPENAI_DEFAULT_DIMENSIONS,
     EmbeddingProvider,
 )
 from northwind_knowledge.evaluation.dataset import Category, Dataset, Question, Split
@@ -69,8 +67,10 @@ class EvalConfig:
     name: str
     method: Method
     profile: str = DEFAULT_PROFILE.name
-    model: str = DEFAULT_OPENAI_MODEL
-    dimensions: int = OPENAI_DEFAULT_DIMENSIONS[DEFAULT_OPENAI_MODEL]
+    # Pinned, not the retrieval default: recorded results name presets, and a preset
+    # must keep meaning the same model and size.
+    model: str = "text-embedding-3-small"
+    dimensions: int = 1536
     rrf_k: int = 60
 
     def retrieval(self) -> RetrievalConfig:

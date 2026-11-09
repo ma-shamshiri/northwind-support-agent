@@ -21,6 +21,10 @@ from openai import AsyncOpenAI
 # models accept a smaller `dimensions` value.
 OPENAI_DEFAULT_DIMENSIONS = {"text-embedding-3-small": 1536, "text-embedding-3-large": 3072}
 DEFAULT_OPENAI_MODEL = "text-embedding-3-small"
+# The retrieval default, chosen from evaluation results (docs/adr/0003-retrieval-design.md):
+# the large model shortened to 1536 dimensions.
+DEFAULT_RETRIEVAL_MODEL = "text-embedding-3-large"
+DEFAULT_RETRIEVAL_DIMENSIONS = 1536
 FAKE_MODEL = "fake-hash"
 FAKE_DIMENSIONS = 64
 

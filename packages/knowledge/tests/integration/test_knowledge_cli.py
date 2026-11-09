@@ -37,7 +37,12 @@ def test_dry_run_for_openai_needs_no_key(capsys: pytest.CaptureFixture[str]) -> 
     assert _ingest("--dry-run") == 0
     out = capsys.readouterr().out
     assert "Dry run (nothing written, nothing called)" in out
-    assert "model text-embedding-3-small, 1536 dimensions" in out
+    # Without --model, the retrieval default; --model alone means the full size.
+    assert "model text-embedding-3-large, 1536 dimensions" in out
+    assert _ingest("--dry-run", "--model", "text-embedding-3-large") == 0
+    assert "model text-embedding-3-large, 3072 dimensions" in capsys.readouterr().out
+    assert _ingest("--dry-run", "--model", "text-embedding-3-small") == 0
+    assert "model text-embedding-3-small, 1536 dimensions" in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("database")

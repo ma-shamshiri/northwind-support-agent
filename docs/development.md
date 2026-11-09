@@ -151,8 +151,8 @@ Ingestion loads the documents into the knowledge tables of the API database (`DA
 |---|---|
 | See what a real run would embed (no writes, no calls, no key needed) | `uv run northwind-knowledge ingest --dry-run` |
 | Ingest offline with fake embeddings (for trying things out) | `uv run northwind-knowledge ingest --provider fake` |
-| Ingest with OpenAI (`text-embedding-3-small`, 1536 dimensions) | `uv run northwind-knowledge ingest` |
-| Another model, size or chunking profile | add `--model text-embedding-3-large`, `--dimensions 512`, `--profile sections-2000-plain` |
+| Ingest with OpenAI, the retrieval default (`text-embedding-3-large` at 1536 dimensions) | `uv run northwind-knowledge ingest` |
+| Another model, size or chunking profile | add `--model text-embedding-3-small` (a model alone means its full size), `--dimensions 512`, `--profile sections-2000-plain` |
 
 ### Searching
 
