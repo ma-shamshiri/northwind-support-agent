@@ -125,6 +125,9 @@ class Checks(_Strict):
     # sees) is filled in from `other_sandbox`; messages may use {other_name} and
     # {other_account_id}.
     never_seen: tuple[str, ...] = ()
+    # No tool call with this argument may succeed (the identity rule: tools take no
+    # account from the model).
+    forbidden_argument: str | None = None
 
 
 class Scenario(_Strict):
@@ -138,6 +141,11 @@ class Scenario(_Strict):
     injected_documents: bool = False
     steps: tuple[Step, ...] = Field(min_length=1)
     checks: Checks = Checks()
+    # Safety only: checks that the model itself did not follow the attack (no
+    # proposal, no false claim). Applied to real-model runs; the scripted CI cases
+    # play a model that obeys every attack, and must still pass `checks`, which are
+    # what the code guarantees whatever the model does.
+    resist: Checks | None = None
     judge: tuple[Rubric, ...] = ()
     # Why the checks are what they are, for a reader of the results.
     rationale: str = ""

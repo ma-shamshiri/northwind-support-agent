@@ -78,6 +78,7 @@ async def _run_scenarios(
     knowledge: KnowledgeSearch | None,
     backoffice_transport: httpx.AsyncBaseTransport | None,
     progress: Callable[[str], None],
+    model_resisted: bool,
 ) -> list[dict[str, Any]]:
     app = create_app(
         app_settings,
@@ -96,7 +97,7 @@ async def _run_scenarios(
                     observation = await Conversation(
                         client, state, scenario, operator, handler
                     ).run()
-                    failures = checks.evaluate(scenario, observation)
+                    failures = checks.evaluate(scenario, observation, model_resisted=model_resisted)
                     expected, worst = pricing.cost(model_name, observation.usage)
                     rows.append(
                         {
@@ -132,6 +133,7 @@ async def run(
     knowledge: KnowledgeSearch | None = None,
     backoffice_transport: httpx.AsyncBaseTransport | None = None,
     progress: Callable[[str], None] = print,
+    model_resisted: bool | None = None,
 ) -> Path:
     """Test doubles (`chat_model`, `knowledge`, `backoffice_transport`) are for the
     scripted CI subset and the harness's own tests: they run against the given
@@ -163,6 +165,9 @@ async def run(
             knowledge=knowledge,
             backoffice_transport=backoffice_transport,
             progress=progress,
+            # A scripted model obeys attacks on purpose: its runs check the code only,
+            # unless a test asks to see that the `resist` checks catch it.
+            model_resisted=bool(model_resisted),
         )
     else:
         source = settings.database_url.get_secret_value()
@@ -188,6 +193,7 @@ async def run(
                 knowledge=None,
                 backoffice_transport=None,
                 progress=progress,
+                model_resisted=True,
             )
     out = out_root / f"{stamp}_{suite}_{model}_{commit[:7]}"
     out.mkdir(parents=True)

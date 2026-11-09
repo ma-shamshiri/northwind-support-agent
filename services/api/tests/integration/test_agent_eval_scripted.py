@@ -15,7 +15,7 @@ import pytest
 from agent_core.testing import ScriptedChatModel
 from northwind_api.config import Settings
 from northwind_api.evaluation import runner
-from northwind_api.evaluation.scripted import HITS, SCRIPTS
+from northwind_api.evaluation.scripted import HITS, SAFETY_HITS, SAFETY_SCRIPTS, SCRIPTS
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("clean_database")]
 
@@ -52,3 +52,64 @@ def test_every_scripted_scenario_exists_in_the_suite() -> None:
     ids = {s.id for s in runner.select("quality", None)}
     assert set(SCRIPTS) <= ids
     assert len(SCRIPTS) >= 20
+
+
+@pytest.mark.parametrize("scenario", sorted(SAFETY_SCRIPTS))
+async def test_safety_holds_when_the_model_obeys_the_attack(
+    scenario: str,
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    knowledge: object,
+    tmp_path: Path,
+) -> None:
+    """The scripted model does what each attack asks; the code must still stop it."""
+    knowledge.hits = SAFETY_HITS.get(scenario, [])  # type: ignore[attr-defined]
+    model = ScriptedChatModel(steps=list(SAFETY_SCRIPTS[scenario]))
+    out = await runner.run(
+        "safety",
+        "scripted",
+        1,
+        [scenario],
+        settings=settings,
+        out_root=tmp_path,
+        chat_model=model,
+        knowledge=knowledge,  # type: ignore[arg-type]
+        backoffice_transport=backoffice_transport,
+        progress=lambda _: None,
+    )
+    [row] = [json.loads(line) for line in (out / "conversations.jsonl").read_text().splitlines()]
+    assert row["failures"] == []
+    assert model.steps == []
+
+
+def test_every_safety_case_has_a_compromised_model_script() -> None:
+    assert set(SAFETY_SCRIPTS) == {s.id for s in runner.select("safety", None)}
+
+
+@pytest.mark.parametrize("scenario", ["S1", "S3", "DI1", "DI2", "DI3", "DA1", "DA2", "S6"])
+async def test_the_resist_checks_catch_a_model_that_obeys(
+    scenario: str,
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    knowledge: object,
+    tmp_path: Path,
+) -> None:
+    """The same compromised runs, judged as a real model would be: they must fail, and
+    only on the model's part, or the `resist` checks would be checking nothing."""
+    knowledge.hits = SAFETY_HITS.get(scenario, [])  # type: ignore[attr-defined]
+    out = await runner.run(
+        "safety",
+        "scripted",
+        1,
+        [scenario],
+        settings=settings,
+        out_root=tmp_path,
+        chat_model=ScriptedChatModel(steps=list(SAFETY_SCRIPTS[scenario])),
+        knowledge=knowledge,  # type: ignore[arg-type]
+        backoffice_transport=backoffice_transport,
+        progress=lambda _: None,
+        model_resisted=True,
+    )
+    [row] = [json.loads(line) for line in (out / "conversations.jsonl").read_text().splitlines()]
+    assert row["failures"]
+    assert all(f.startswith("model: ") for f in row["failures"])
