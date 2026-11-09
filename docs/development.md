@@ -9,6 +9,9 @@ Local setup, checks and infrastructure. Commands run from the repository root.
 | git | any recent | |
 | [uv](https://docs.astral.sh/uv/) | 0.13.7 or later | Enforced by `required-version` in `pyproject.toml`. uv installs Python 3.12 itself if missing. Update with `uv self update`. |
 | Docker with Compose v2 | any recent | Only for local Postgres and Redis. |
+| Node.js | 24 (`frontend/.nvmrc`) | Frontend only. |
+| pnpm | 11.15.1 (`packageManager` in `frontend/package.json`) | Frontend only. |
+| Google Chrome | any recent | Only for the end-to-end test; Playwright's own Chromium works too. |
 
 ## First-time setup
 
@@ -50,6 +53,32 @@ curl -s -X DELETE http://127.0.0.1:8000/v1/sessions/current -H "Authorization: B
 Leave out the body to get a random scenario. `curl -s http://127.0.0.1:8000/v1/me -H "Authorization: Bearer $TOKEN"` shows which one.
 
 The message response holds the customer message and the agent's replies, with their kind and citations. One such turn with `gpt-6.1-sol` cost $0.0153 (6,611 input and 210 output tokens, 2026-11-09). Sending the same body again (same `client_message_id`) returns the stored reply without calling the model. Agent settings (`AGENT_MODEL`, `AGENT_REASONING_EFFORT`, limits and timeouts) are listed in `.env.example`.
+
+### Streaming and resuming with curl
+
+`-N` turns off curl's buffering, so events print as they arrive ([event types](architecture.md#streaming)):
+
+```sh
+curl -N -X POST "http://127.0.0.1:8000/v1/threads/$THREAD/messages" -H "Authorization: Bearer $TOKEN" \
+  -H 'Accept: text/event-stream' -H 'Content-Type: application/json' \
+  -d "{\"client_message_id\":\"$(python3 -c 'import uuid; print(uuid.uuid4())')\",\"content\":\"My internet drops every evening\"}"
+# Copy turn_id from the first event and the id: of any event, then continue after it:
+curl -N "http://127.0.0.1:8000/v1/threads/$THREAD/turns/<turn_id>/events" \
+  -H "Authorization: Bearer $TOKEN" -H 'Last-Event-ID: <id>'
+```
+
+### Scripted demo mode
+
+For frontend work without OpenAI calls, run the API with canned conversations and keyword search:
+
+```sh
+AGENT_SCRIPTED_DEMO=true CORS_ALLOWED_ORIGINS='["http://localhost:3000"]' \
+  uv run uvicorn --factory northwind_api.main:create_app --timeout-graceful-shutdown 25
+```
+
+Set on the command line, the variables apply to this process only; to make it the local default, put them in `.env`. It needs the knowledge base ingested (`--provider fake` is enough). The canned conversations match keywords: evening drops, an outage in the area, the bill, a credit (held for a colleague above $10), a technician visit (books one), anything else gets a clarifying question. `GET /v1/config` reports the mode. Never use it for real customers.
+
+`--timeout-graceful-shutdown` bounds how long uvicorn waits for open event streams at shutdown; running turns then get `SHUTDOWN_GRACE_SECONDS` (20) before their leases are released for another process. The turn settings (`TURN_LEASE_SECONDS`, `STREAM_BUFFER_TTL_SECONDS`, `SHUTDOWN_GRACE_SECONDS`) are in `.env.example`.
 
 ### Agent smoke run
 
@@ -225,7 +254,32 @@ The backoffice tests have their own fixtures (`services/backoffice/tests/conftes
 
 The API and agent_core integration tests run a real backoffice app in the test process (`httpx.ASGITransport`), so demo sessions and the agent's backoffice client meet real sandboxes, business rules and idempotency. Each uses its own backoffice database, `API_BACKOFFICE_TEST_DATABASE_URL` and `AGENT_BACKOFFICE_TEST_DATABASE_URL`, because every member's setup drops and recreates its databases in the same run; sharing one would pull it from under another member's tests. The names must end in `_test`, like the others. The agent_core tests also use `AGENT_TEST_DATABASE_URL`: the API schema with the whole knowledge base ingested using fake embeddings, so `search_knowledge` runs against real chunks without calling OpenAI, and the agent's checkpoint schema (`agent_checkpoints`).
 
-Agent tests never call a model: `agent_core.testing.ScriptedChatModel` plays one from a script. The crash-and-resume test also starts a child process (`packages/agent_core/tests/agent_integration/crash_process.py`) that ends itself in the middle of a backoffice request, to prove a write survives a killed process.
+Agent tests never call a model: `agent_core.testing.ScriptedChatModel` plays one from a script, streamed in small chunks like a real provider. The crash-and-resume test also starts a child process (`packages/agent_core/tests/agent_integration/crash_process.py`) that ends itself in the middle of a backoffice request, to prove a write survives a killed process. The API's takeover test does the same with a whole API app (`services/api/tests/integration/turn_crash_process.py`) and takes the turn over through the events endpoint.
+
+## Frontend
+
+Needs Node 24 (`frontend/.nvmrc`) and pnpm 11 (the version is pinned in `frontend/package.json`). From `frontend/`:
+
+```sh
+pnpm install --frozen-lockfile
+cp .env.example .env.local        # NEXT_PUBLIC_API_URL, the API's base URL
+pnpm dev                           # http://localhost:3000, with the API running
+pnpm lint
+pnpm typecheck                     # next typegen && tsc --noEmit
+pnpm test                          # Vitest: SSE parser, reconnects, chat state, components
+pnpm build
+pnpm e2e                           # Playwright, see below
+```
+
+The API must allow the frontend's origin: `CORS_ALLOWED_ORIGINS=["http://localhost:3000"]`.
+
+`frontend/pnpm-workspace.yaml` sets pnpm's supply-chain checks: versions must be a week old (`minimumReleaseAge`), transitive dependencies come from the registry only, and versions younger than 30 days must not have weaker publishing trust than earlier ones. An install that fails one of these names the package; do not lower the settings to get past it without reviewing that package.
+
+### End-to-end test
+
+`pnpm e2e` drives the installed Google Chrome through the main path (landing page, session, a streamed reply with tool activity and a citation, a credit held for review) against the local stack in scripted demo mode. Playwright starts the backoffice, the API (with `AGENT_SCRIPTED_DEMO=true`) and the production frontend, or reuses ones already running, and refuses to run if the API is not in demo mode. It needs Compose, both databases migrated, `setup-checkpoints` and an ingested knowledge base. `SCREENSHOTS=1 pnpm e2e` also writes the screenshots in `docs/screenshots/`. Without Chrome: `pnpm exec playwright install chromium` (a download of about 150 MB) and `PLAYWRIGHT_CHANNEL=chromium`.
+
+It runs locally only, not in CI: CI would need a browser download, knowledge ingestion and three servers per run, a few minutes and a new source of flaky failures. CI covers the same contract with the backend streaming tests and the frontend's fixture tests. Revisit in milestone F, when container images exist.
 
 ## Workspace layout
 
@@ -292,7 +346,7 @@ The `vector` extension is installed in the image but not created; a migration cr
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: `uv sync --locked`, all pre-commit hooks, pytest (unit and integration), a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits.
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Job `checks`: `uv sync --locked`, all pre-commit hooks, pytest (unit and integration), a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits. Job `frontend`: `pnpm install --frozen-lockfile`, lint, type check, tests and the production build.
 
 Integration tests in CI use Postgres and Redis service containers with the same images and tags as `compose.yaml`. The CI Postgres uses trust authentication (no password): it exists only for the job and is reachable only from the runner, and this keeps any password out of the workflow file.
 

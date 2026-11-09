@@ -6,15 +6,15 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2, agent turns M5) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn. |
-| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
-| Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
+| `services/api` | Exists (M2, agent turns M5, streaming A) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover. |
+| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages, turns and their leases; knowledge documents, chunks and embeddings. |
+| Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams (disposable). Backoffice: fault-injection rules, only when enabled. |
 | `packages/agent_core` | Exists (M5) | LangGraph agent graph with the Postgres checkpointer, typed backoffice client, tools, identity injection and the policy gate (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md) |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
-| `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
-| `services/voice` | Planned (M11) | LiveKit Agents worker. |
-| `frontend` | Planned (M6) | Next.js customer view and operator console. |
+| `services/worker` | Planned (milestone D) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
+| `services/voice` | Planned (milestone E) | LiveKit Agents worker. |
+| `frontend` | Exists (customer view, A); operator console planned (B) | Next.js and TypeScript: landing page and streaming chat (see [Frontend](#frontend)). |
 
 ## API service
 
@@ -26,7 +26,7 @@ Every error response has one shape, produced by the handlers in `northwind_api.e
 {"error": {"code": "not_found", "message": "Not Found", "details": null}}
 ```
 
-`details` is set only for validation errors, and lists the location, message and type of each problem without echoing the submitted value. Unhandled exceptions return a generic 500 and log the exception type, method and path; request headers and query strings are not logged. The engine uses `hide_parameters=True`, so SQL error messages do not contain bound values.
+`details` is set for validation errors and for `turn_in_progress` (`[{"turn_id": ...}]`, so a client can follow the running turn). For validation errors it lists the location, message and type of each problem without echoing the submitted value. Unhandled exceptions return a generic 500 and log the exception type, method and path; request headers and query strings are not logged. The engine uses `hide_parameters=True`, so SQL error messages do not contain bound values.
 
 ## Backoffice service
 
@@ -322,8 +322,8 @@ Example: a customer posts a message, `POST /v1/threads/{id}/messages`.
    - `auth.py` reads the bearer token, looks up its session by hash (`sessions.py`), and builds a `Principal`: user id, role and, for a demo customer, the backoffice account ID.
    - `require_role` rejects operators for this route (403).
 4. **Data access.** The route calls `threads.create_user_message`, which checks visibility (`Thread.owner_id = principal.user_id` for customers), inserts the message and its running turn idempotently and bumps `threads.updated_at` if it was new, then commits. A thread the caller may not see returns `None`.
-5. **Agent turn.** For a new message, `turns.run` builds the run context from the `Principal` and runs the graph (see [Agent turns](#agent-turns)); for a retry, `turns.view` returns the stored replies.
-6. **Response.** The route maps the result to a response model and status: 201 for a new message, 200 for a retry, 404 for an invisible thread, 409 for a conflicting retry or a turn in progress. Errors raised anywhere become the standard error format (`errors.py`). The database session closes, rolling back anything uncommitted.
+5. **Agent turn.** For a new message, the route builds the run context from the `Principal` and the runner (`runner.py`) starts the turn as a background task (see [Agent turns](#agent-turns)); for a retry, `turns.view` returns the stored replies, or the route follows the running turn.
+6. **Response.** With `Accept: text/event-stream`, the response is the turn's event stream (see [Streaming](#streaming)). Otherwise the route waits for the turn and maps the result to a response model and status: 201 for a new message, 200 for a retry, 404 for an invisible thread, 409 for a conflicting retry or a turn in progress. Errors raised anywhere become the standard error format (`errors.py`). The database session closes, rolling back anything uncommitted.
 
 Routes do HTTP only: parsing, status codes and response shapes. Queries and authorization rules live in the data-access modules (`sessions.py`, `threads.py`, `turns.py`), which take the `Principal` explicitly.
 
@@ -333,16 +333,16 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 |---|---|---|---|
 | Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox; expired rows and their sandboxes are not yet deleted (M10). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. Agent messages carry kind, citations, model and tokens. |
-| Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message; handoff cases recorded by the agent, no routing yet. |
+| Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message, with its lease (owner, expiry, attempt); handoff cases recorded by the agent, no routing yet. |
 | Agent checkpoints | `packages/agent_core`, written by the API process | Postgres (API database, schema `agent_checkpoints`) | LangGraph's working state per thread, including tool calls. Created by `setup-checkpoints`, outside Alembic. |
-| Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
+| Turn event buffers | `services/api` | Redis (`turn-events:<turn_id>`) | Streams of a turn's events for reconnecting clients; expire 10 minutes after the last event, 2 minutes after the turn ends. Losing them falls back to the stored messages. |
 | Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
 | Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
 | Knowledge documents, chunks, embeddings | `packages/knowledge` | Postgres (API database, `kb_*` tables) | Rebuilt from `knowledge_base/` by ingestion; the files in Git are the source. |
 
 ## Threads and idempotent messages
 
-Customers create threads and post messages; operators can list and read every thread but cannot write (403) until operator actions arrive in M7. Each new message runs one agent turn (see [Agent turns](#agent-turns)); streaming comes in M6.
+Customers create threads and post messages; operators can list and read every thread and its turn events but cannot write (403) until operator actions arrive in milestone B. Each new message runs one agent turn (see [Agent turns](#agent-turns)).
 
 Each new message carries a `client_message_id`, a UUID the client generates once per message and reuses when it retries (for example after a timeout, when it cannot know whether the first attempt was stored). The unique constraint on `(thread_id, client_message_id)` makes the retry safe:
 
@@ -353,22 +353,69 @@ Each new message carries a `client_message_id`, a UUID the client generates once
 
 ## Agent turns
 
-`POST /v1/threads/{id}/messages` (`northwind_api.turns`) returns `{"user_message": ..., "replies": [...]}`:
+`POST /v1/threads/{id}/messages` (`northwind_api.turns`, `runner.py`) returns `{"user_message": ..., "replies": [...], "turn_id": ...}`, or the turn's event stream with `Accept: text/event-stream`:
 
-1. The customer message and a `running` row in `agent_turns` are stored in one transaction. A partial unique index allows one running turn per thread: a second message meanwhile stores nothing and gets 409 `turn_in_progress` with `Retry-After`.
-2. The agent runs outside any database transaction, within `AGENT_TURN_TIMEOUT_SECONDS` (60). The run context gets the account from the session's user row. If an earlier run of the thread stopped mid-turn (a crash or a timeout), it is finished first, with the idempotency keys it already had; its reply is stored as a message of its own, prefixed "Before we continue, about your earlier message:", and shown before the new reply, so a side effect is never invisible to the customer.
-3. The replies are stored with their kind, citations, model and token counts, and the turn is marked `completed` or `failed`, in one transaction. A failure, a timeout or a model that ends without a valid reply stores the apology "Sorry, something went wrong while I was handling that. If I had started an action, I'll confirm its status in my next reply." and logs the exception type and message ID; the customer never sees a stack trace.
+1. The customer message and a `running` row in `agent_turns`, its lease held by this process, are stored in one transaction. A partial unique index allows one running turn per thread: a second message meanwhile stores nothing and gets 409 `turn_in_progress` with `Retry-After` and the running turn's ID.
+2. The runner starts the turn as a background task, so a client that disconnects never cancels it. The agent runs outside any database transaction, within `AGENT_TURN_TIMEOUT_SECONDS` (60), and its events go to the turn's buffer (see [Streaming](#streaming)). The run context gets the account from the session's user row. If an earlier run of the thread stopped mid-turn (a crash or a timeout), it is finished first, with the idempotency keys it already had; its reply is stored as a message of its own, prefixed "Before we continue, about your earlier message:", and shown before the new reply, so a side effect is never invisible to the customer.
+3. The replies are stored with their kind, citations, model and token counts, and the turn is marked `completed` or `failed`, in one transaction, which succeeds only for the turn's current attempt (see [Turn leases](#turn-leases)). A failure, a timeout or a model that ends without a valid reply stores the apology "Sorry, something went wrong while I was handling that. If I had started an action, I'll confirm its status in my next reply." and logs the exception type and message ID; the customer never sees a stack trace.
 
 | Request | Response |
 |---|---|
-| New message | 201 with the message and its replies |
-| Retry, turn finished | 200 with the stored message and replies; the agent does not run |
-| Retry, turn still running | 409 `turn_in_progress`, `Retry-After: 2` |
-| Retry or new message, turn `running` past its deadline plus 30 s (its process died) | The old turn is marked `failed` (`abandoned`) with an apology; nothing is re-run (M6 adds a lease for takeover) |
+| New message | 201 with the message and its replies, or its event stream |
+| Retry, turn finished | 200 with the stored message and replies (or the turn's events); the agent does not run |
+| Retry, turn still running | Streaming: 200, follows the running turn. Otherwise 409 `turn_in_progress`, `Retry-After: 2` |
+| Any request about a running turn whose lease expired (its process died) | That request takes the turn over and continues it (see [Turn leases](#turn-leases)) |
 | Demo session from before M5, without a sandbox | 409 `no_sandbox` |
-| No model configured (no `OPENAI_API_KEY`) | 503 `agent_unavailable`, nothing stored |
+| No model configured (no `OPENAI_API_KEY`, no scripted demo mode) | 503 `agent_unavailable`, nothing stored |
+| Server shutting down | 503 `shutting_down`, `Retry-After: 2` |
 
-The model is built from settings (`northwind_api.agent`): `AGENT_MODEL` (default `gpt-6.1-sol`, decision 9), `AGENT_REASONING_EFFORT` (`low`), `AGENT_MAX_OUTPUT_TOKENS`, `AGENT_MAX_MODEL_CALLS`, a 30-second timeout and one retry per model request. Query embeddings use the M4 default model. Customers see the reply text, kind and citations; tokens and model are stored for cost tracking (M9).
+The model is built from settings (`northwind_api.agent`): `AGENT_MODEL` (default `gpt-6.1-sol`, decision 9), `AGENT_REASONING_EFFORT` (`low`), `AGENT_MAX_OUTPUT_TOKENS`, `AGENT_MAX_MODEL_CALLS`, a 30-second timeout and one retry per model request. Query embeddings use the M4 default model. Customers see the reply text, kind and citations; tokens and model are stored for cost tracking (milestone D). The model is streamed (`stream_usage=True`, so token counts arrive with the stream).
+
+With `AGENT_SCRIPTED_DEMO=true` the API uses canned conversations (`northwind_api.demo`, on the M5 scripted model) and keyword search instead of OpenAI: no cost, for building and showing the frontend. The graph, the gate, the backoffice and streaming are the real ones. `GET /v1/config` (unauthenticated) reports the mode, the frontend shows a banner, and the API logs a warning at startup. It is never on by default.
+
+## Streaming
+
+[ADR 0005](adr/0005-streaming-and-turn-leases.md). A turn's events, in order:
+
+| Event | Data (besides `turn_id`, `attempt`) | For the client |
+|---|---|---|
+| `turn.started` | `thread_id`, `user_message_id` | Show that the assistant is working |
+| `tool.activity` | `label`, e.g. "Checking your connection history" (never a tool name or arguments) | A short indicator |
+| `reply.delta` | `text` | Append to the draft reply |
+| `reply.citations` | `message_id`, `citations` | Sources of a stored reply |
+| `turn.restarted` | `reason` | Another process took over: discard the draft |
+| `turn.completed` | `status`, `replies` (stored messages) | The record: replace the draft. Last event |
+| `error` | `code`, `message` | The turn could not be stored. Last event |
+
+How a reply reaches the screen: the agent node streams the model's response (`agent_core.graph._call_model`); while the arguments of the `respond` call arrive, `events.ReplyStream` re-parses them and emits only the new reply text; LangGraph's stream writer passes the event to `Agent.stream`; the runner appends it to the Redis stream `turn-events:<turn_id>`; every reader of the turn (`turn_events.follow`) reads new entries with a blocking `XREAD` and writes them to its HTTP response as SSE; the browser reads the response body through `fetch` (`frontend/src/lib/sse.ts`) and appends the text to the draft. Kind and citations are not streamed: `finalize` validates them, and they arrive with `reply.citations` and `turn.completed`.
+
+Reading: `POST .../messages` with `Accept: text/event-stream` streams the new turn (or, for a retried message, the existing one); `GET /v1/threads/{id}/turns/{turn_id}/events` reads a turn's events, from the start or after `Last-Event-ID`. Both apply the thread visibility rule: another customer's turn is 404, operators may read. Event IDs are Redis stream IDs, so `Last-Event-ID` is the position to continue from. A comment line (`: ping`) goes out whenever the reader waited without events, at most 15 seconds apart, so proxies keep the connection open.
+
+Buffer lifetime and loss: a buffer expires 10 minutes after its last event (`STREAM_BUFFER_TTL_SECONDS`) and 2 minutes after the turn ends. If it is missing, or its first event is neither `turn.started` nor `turn.restarted` (Redis lost the beginning), the reader falls back to Postgres: it polls the turn every second and sends one `turn.completed` (ID `pg-final`) with the stored messages. A failed Redis write is logged and the turn carries on.
+
+## Turn leases
+
+[ADR 0005](adr/0005-streaming-and-turn-leases.md). A running turn has a lease in its `agent_turns` row: `lease_owner` (host, process ID and a random suffix), `lease_expires_at` and `attempt`, compared with the database clock only (`leases.py`).
+
+- **Held and renewed.** The first lease is taken with the message. A heartbeat renews it every third of `TURN_LEASE_SECONDS` (15). A process that cannot renew for half the lease time cancels its own turn, so it has stopped before the lease can expire.
+- **Taken over.** Any request about a running turn with an expired lease (a reconnecting reader, also while it waits; a retried message; the thread's next message) runs one `UPDATE ... SET attempt = attempt + 1 ... WHERE lease_expires_at < now() RETURNING attempt`. Of several requests, Postgres lets exactly one change the row. The winner publishes `turn.restarted` and runs the turn: the checkpointed run of this message continues (its `HumanMessage` has the API message ID), a run that had finished has its outcome stored, a run that never started starts.
+- **Fenced.** Only the current attempt can store the outcome: the final `UPDATE` matches `attempt`, otherwise everything is rolled back. Before every write, the tools node awaits `AgentContext.before_write`, which checks the lease. A write that had been sent before the crash is resent with its idempotency key and replayed by the backoffice: one side effect.
+- **Bounded.** After three attempts, or three turn timeouts after the start, the turn ends with the apology (`error_code` `abandoned`).
+
+How the lease prevents two runners: to run a turn, a process must own its row's lease; owning it requires an expired lease and a successful atomic update; the previous owner stops itself before its lease can expire; and anything a late process still tries (store a reply, send a write) is checked against the current attempt first.
+
+Graceful shutdown: uvicorn stops accepting connections and waits for open responses up to `--timeout-graceful-shutdown`; then the lifespan refuses new turns, waits up to `SHUTDOWN_GRACE_SECONDS` (20) for running ones, cancels the rest and sets their leases to expire now, so another process can take them over immediately.
+
+## Frontend
+
+`frontend/`: Next.js 16 (App Router) and TypeScript (strict), pnpm, ESLint (`eslint-config-next`), Vitest with Testing Library for unit and component tests, Playwright for one end-to-end test. Plain CSS modules; no UI library.
+
+- `/`: what the demo is, a scenario choice (one per backoffice sandbox scenario, or random) and a note that all data is fictional. Starting creates a demo session and a thread.
+- `/chat`: the conversation. Replies stream into a draft with the activity label and a caret; the stored reply replaces it; sources fold out under a reply; `approval_pending` and `handoff` replies are marked "A colleague needs to review this" / "Passed to a colleague"; reconnecting and error states with retry.
+- `lib/api.ts` types and requests, `lib/sse.ts` the SSE parser (fetch body, any line ending, split chunks), `lib/turnStream.ts` send-and-follow with reconnects (`Last-Event-ID`, exponential backoff to 8 seconds, `Retry-After`), `lib/chatState.ts` the reducer from events to screen state.
+- Storage: the token, thread and the unanswered message in `sessionStorage` only (ADR 0001). After a reload the unanswered message is sent again with its original `client_message_id`, which attaches to the same turn.
+- Why `fetch`, not `EventSource`: `EventSource` cannot send the `Authorization` header (ADR 0001), only makes GET requests, and sends `Last-Event-ID` only on its own automatic reconnects. With `fetch` the token goes in the header, the message POST itself streams, and the client decides how and where to reconnect.
+- Accessibility: the transcript is an `aria-live` log that announces finished messages, not every streamed fragment; keyboard-only use with visible focus; reduced motion respected; works at 390 pixels wide without horizontal scrolling.
 
 ## Health versus readiness
 

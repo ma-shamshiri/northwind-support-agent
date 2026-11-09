@@ -39,18 +39,18 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, milestone D)
 services/voice/        LiveKit Agents worker                                       (planned, milestone E)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, tools, gate, backoffice client, checkpoints)
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
-frontend/              Next.js + TypeScript: customer view, operator console       (planned, A and B)
+frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view; console planned, B)
 knowledge_base/        Knowledge base source documents                             (exists)
 evals/                 Eval sets and harness                                       (exists: retrieval set; agent evals C)
 results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, milestone F)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0004)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0005, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
@@ -72,6 +72,10 @@ git config core.hooksPath .githooks
 | Install dependencies | `uv sync` |
 | Start Postgres and Redis | `docker compose up -d` (needs `.env`; stop with `docker compose down`) |
 | Run the API locally | `uv run uvicorn --factory northwind_api.main:create_app --reload` (needs Compose and `.env`) |
+| Run the API in scripted demo mode (no OpenAI calls) | `AGENT_SCRIPTED_DEMO=true CORS_ALLOWED_ORIGINS='["http://localhost:3000"]' uv run uvicorn --factory northwind_api.main:create_app` |
+| Frontend checks | in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
+| Frontend dev server | in `frontend/`: `pnpm dev` (http://localhost:3000; API must allow the origin) |
+| End-to-end browser test | in `frontend/`: `pnpm e2e` (local only; starts or reuses the stack in demo mode; `SCREENSHOTS=1` updates `docs/screenshots/`) |
 | Run the backoffice locally | `uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001 --reload` |
 | Apply database migrations | `uv run alembic upgrade head` (roll back: `uv run alembic downgrade base`) |
 | Check models match migrations | `uv run alembic check` |
