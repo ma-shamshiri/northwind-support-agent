@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -164,10 +164,14 @@ async def follow(
     turn_id: uuid.UUID,
     last_event_id: str | None,
     timings: ReaderTimings = DEFAULT_TIMINGS,
+    on_idle: Callable[[], Awaitable[object]] | None = None,
 ) -> AsyncIterator[bytes]:
     """The turn's events after `last_event_id` (all of them if None), until it ends.
 
-    Callers have already checked that the principal may see the turn.
+    Callers have already checked that the principal may see the turn. `on_idle` runs
+    whenever a wait brings no event: the API takes the turn over there if its
+    process died (runner.py), so a client that reconnected before the dead process's
+    lease ran out is not left waiting for events that will never come.
     """
     position = last_event_id or "0-0"
     # Events of an attempt older than the newest one seen come from a process that
@@ -176,7 +180,7 @@ async def follow(
     try:
         first = await buffer.first(turn_id)
         if first is None or first.type not in STARTS:
-            async for chunk in _from_postgres(sessions, turn_id, timings):
+            async for chunk in _from_postgres(sessions, turn_id, timings, on_idle):
                 yield chunk
             return
         pending = await buffer.after(turn_id, position)
@@ -195,15 +199,20 @@ async def follow(
                 if not await buffer.exists(turn_id):
                     break
                 yield PING
+                if on_idle is not None:
+                    await on_idle()
     except RedisError:
         logger.warning("turn %s: event buffer unavailable, reading Postgres", turn_id)
     # The buffer disappeared or failed while reading.
-    async for chunk in _from_postgres(sessions, turn_id, timings):
+    async for chunk in _from_postgres(sessions, turn_id, timings, on_idle):
         yield chunk
 
 
 async def _from_postgres(
-    sessions: async_sessionmaker[AsyncSession], turn_id: uuid.UUID, timings: ReaderTimings
+    sessions: async_sessionmaker[AsyncSession],
+    turn_id: uuid.UUID,
+    timings: ReaderTimings,
+    on_idle: Callable[[], Awaitable[object]] | None,
 ) -> AsyncIterator[bytes]:
     waited = 0.0
     while True:
@@ -233,6 +242,8 @@ async def _from_postgres(
                 ).encode()
                 return
         await asyncio.sleep(timings.poll_seconds)
+        if on_idle is not None:
+            await on_idle()
         waited += timings.poll_seconds
         if waited >= timings.ping_seconds:
             waited = 0.0

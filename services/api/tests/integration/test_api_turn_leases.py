@@ -161,18 +161,16 @@ async def test_a_turn_of_a_killed_process_is_taken_over_with_one_side_effect(
         turn_id, attempt = await _running_turn(db_engine, thread_id)
         assert attempt == 1
         url = f"/v1/threads/{thread_id}/turns/{turn_id}/events"
-        # While the dead process's lease has not run out, nobody takes over: a reader
-        # just waits. (A short read: the stream would wait for the turn's end.)
         with db_engine.connect() as conn:
             still_held = conn.execute(
                 text("SELECT lease_expires_at > now() FROM agent_turns WHERE id = :id"),
                 {"id": turn_id},
             ).scalar_one()
-        if still_held:
-            await asyncio.sleep(1.1)
-
-        # The client reconnects: its request finds the expired lease and takes over.
-        events = parse((await client.get(url, headers=auth)).text)
+        # The client reconnects at once, before the dead process's lease has run out:
+        # its reader waits, then takes the turn over when the lease expires.
+        assert still_held
+        async with asyncio.timeout(20):
+            events = parse((await client.get(url, headers=auth)).text)
 
     types = [e.type for e in events]
     restarted = types.index("turn.restarted")

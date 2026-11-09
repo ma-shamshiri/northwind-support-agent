@@ -29,7 +29,7 @@ from northwind_api.schemas import (
 )
 from northwind_api.sessions import Principal
 from northwind_api.state import AppState, get_state
-from northwind_api.turn_events import follow, valid_last_event_id
+from northwind_api.turn_events import DEFAULT_TIMINGS, ReaderTimings, follow, valid_last_event_id
 
 State = Annotated[AppState, Depends(get_state)]
 # Sent by a client resuming an event stream: the ID of the last event it received.
@@ -222,8 +222,22 @@ async def turn_events(
 def _event_stream(
     state: AppState, turn_id: uuid.UUID, last_event_id: str | None, status_code: int = 200
 ) -> StreamingResponse:
+    """Callers have checked that the principal may see the turn."""
+    runner = state.runner
+    timings = DEFAULT_TIMINGS
+    on_idle = None
+    if runner is not None:
+        # A reader waiting on a dead process's turn takes it over once the lease has
+        # run out: it checks at least twice per lease time.
+        timings = ReaderTimings(
+            ping_seconds=min(DEFAULT_TIMINGS.ping_seconds, runner.lease_seconds / 2)
+        )
+
+        async def on_idle() -> bool:
+            return await runner.take_over_if_expired(turn_id)
+
     return StreamingResponse(
-        follow(state.turn_events, state.session_factory, turn_id, last_event_id),
+        follow(state.turn_events, state.session_factory, turn_id, last_event_id, timings, on_idle),
         status_code=status_code,
         media_type="text/event-stream",
         # No caching, and no buffering by proxies such as nginx: events must arrive
