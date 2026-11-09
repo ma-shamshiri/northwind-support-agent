@@ -128,6 +128,20 @@ def _billing_reply(results: list[ToolMessage]) -> AIMessage:
     return respond(text, "answer", call_id=_id(), citations=_cited(results))
 
 
+def _history_note(results: list[ToolMessage]) -> str:
+    """The note for the operator, from the connection history the turn read: only what
+    the tool returned (milestone C found a note claiming the customer had said it)."""
+    devices = (_data(results, "get_device_status") or {}).get("devices") or []
+    history = devices[0].get("connection_history", {}) if devices else {}
+    drops, days = history.get("disconnects"), history.get("days_with_disconnects")
+    if not drops:
+        return "Customer asked for $25; no disconnects in the connection history."
+    return (
+        f"Customer asked for $25. Connection history: {drops} disconnects on {days} of the"
+        f" last {history.get('days_checked')} days."
+    )
+
+
 def _credit_request(results: list[ToolMessage]) -> AIMessage:
     invoices = _data(results, "list_invoices") or []
     if not invoices:
@@ -140,7 +154,8 @@ def _credit_request(results: list[ToolMessage]) -> AIMessage:
         invoice_id=invoices[0]["id"],
         amount_cents=2500,
         reason_code="service_issue",
-        note="Repeated disconnects reported in chat.",
+        amount_basis="customer_request",
+        note=_history_note(results),
     )
 
 
@@ -236,6 +251,7 @@ SCRIPTS: list[tuple[re.Pattern[str], list[Step]]] = [
     (
         re.compile(r"credit|refund|compensat|money back"),
         [
+            _tool("get_device_status", days=14),
             _tool("list_invoices"),
             _credit_request,
             _search("service credit policy"),

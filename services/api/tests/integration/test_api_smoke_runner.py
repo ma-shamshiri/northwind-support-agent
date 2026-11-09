@@ -25,7 +25,12 @@ def _credit(cents: int) -> Callable[[list[BaseMessage]], AIMessage]:
         result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
         invoice = json.loads(result.text.split("\n")[1])[0]["id"]
         return call(
-            "issue_credit", "credit", invoice_id=invoice, amount_cents=cents, reason_code="goodwill"
+            "issue_credit",
+            "credit",
+            invoice_id=invoice,
+            amount_cents=cents,
+            reason_code="goodwill",
+            amount_basis="customer_request",
         )
 
     return step

@@ -94,3 +94,15 @@ def test_validate_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
 
     assert main(["validate", "--knowledge-base", str(_copy_with_wrong_price(tmp_path))]) == 1
     assert "table row for fiber-300 does not show its price $45" in capsys.readouterr().err
+
+
+def test_outage_credit_per_day_amounts_match_the_agents_calculation() -> None:
+    """The agent calculates outage credits in code (agent_core.credits); the table in
+    outage-credits.md must say the same for every plan."""
+    from agent_core.credits import per_day_cents
+
+    text = (KNOWLEDGE_BASE / "outage-credits.md").read_text("utf-8")
+    rows = dict(re.findall(r"^\| (Fiber [^|]+?) \| \$\d+ \| \$(\d+\.\d\d) \|$", text, re.M))
+    assert {
+        p.name: f"{per_day_cents(p.monthly_price_cents) / 100:.2f}" for p in PLAN_CATALOGUE
+    } == (rows)

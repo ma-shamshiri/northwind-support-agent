@@ -107,7 +107,12 @@ def _credit_on_first_invoice(messages: list[BaseMessage]) -> AIMessage:
     result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
     invoice = json.loads(result.text.split("\n")[1])[0]["id"]
     return call(
-        "issue_credit", "credit", invoice_id=invoice, amount_cents=500, reason_code="service_issue"
+        "issue_credit",
+        "credit",
+        invoice_id=invoice,
+        amount_cents=500,
+        reason_code="service_issue",
+        amount_basis="customer_request",
     )
 
 

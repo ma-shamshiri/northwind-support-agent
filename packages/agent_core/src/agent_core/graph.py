@@ -29,6 +29,7 @@ is committed before the tools node starts, so a crash during a write resumes wit
 same key (crash-and-resume test). The LangGraph thread ID is the API thread ID.
 """
 
+import json
 import logging
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
@@ -66,6 +67,7 @@ from agent_core.tools import (
     RESPOND,
     TOOL_NAMES,
     TOOLS,
+    IssueCredit,
     Respond,
     Status,
     ToolArgs,
@@ -77,7 +79,7 @@ from agent_core.tools import execute as execute_tool
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "system_v2"
+PROMPT_VERSION = "system_v3"
 SYSTEM_PROMPT = (files("agent_core") / "prompts" / f"{PROMPT_VERSION}.md").read_text("utf-8")
 
 
@@ -411,11 +413,55 @@ _DECISION_STATUS: dict[str, Status] = {
 EVIDENCE_TOOLS = (
     "get_device_status",
     "check_outages",
+    "calculate_outage_credit",
     "list_invoices",
     "list_credits",
     "list_appointments",
 )
 _EVIDENCE_CHARS = 2000
+
+
+def _ok_body(message: ToolMessage) -> str | None:
+    header, _, rest = message.text.partition("\n")
+    if header != f'<tool_result name="{message.name}" status="ok">':
+        return None
+    return rest.removesuffix("</tool_result>").strip()
+
+
+def outage_calculations(messages: Sequence[BaseMessage]) -> dict[int, str]:
+    """Amounts calculate_outage_credit returned in this conversation, in cents, with
+    their calculation ("2 qualifying days at $2.17")."""
+    found: dict[int, str] = {}
+    for message in messages:
+        if not isinstance(message, ToolMessage) or message.name != "calculate_outage_credit":
+            continue
+        body = _ok_body(message)
+        if body is None:
+            continue
+        for outage in json.loads(body).get("resolved_outages", []):
+            if outage["amount_cents"] > 0:
+                found[outage["amount_cents"]] = outage["calculation"]
+    return found
+
+
+# Which basis each reason needs (knowledge base: outage credits follow the documented
+# calculation, a billing error credit equals the overcharge).
+_BASIS_FOR_REASON = {"outage": "outage_calculation", "billing_error": "overcharge"}
+
+
+def _amount_problem(args: IssueCredit, calculations: dict[int, str]) -> str | None:
+    """Why the credit's amount basis is not acceptable, or None."""
+    needed = _BASIS_FOR_REASON.get(args.reason_code)
+    if needed is not None and args.amount_basis != needed:
+        return f"amount_basis: a credit with reason {args.reason_code} needs {needed}."
+    if needed is None and args.amount_basis in _BASIS_FOR_REASON.values():
+        return f"amount_basis: {args.amount_basis} only fits reason outage or billing_error."
+    if args.amount_basis == "outage_calculation" and args.amount_cents not in calculations:
+        return (
+            "amount_cents: an outage credit must be exactly an amount calculate_outage_credit"
+            " returned in this conversation. Call it and use its amount."
+        )
+    return None
 
 
 def evidence(messages: Sequence[BaseMessage]) -> list[dict[str, str]]:
@@ -425,11 +471,9 @@ def evidence(messages: Sequence[BaseMessage]) -> list[dict[str, str]]:
     for message in messages:
         if not isinstance(message, ToolMessage) or message.name not in EVIDENCE_TOOLS:
             continue
-        content = message.text
-        header, _, rest = content.partition("\n")
-        if header != f'<tool_result name="{message.name}" status="ok">':
+        body = _ok_body(message)
+        if body is None:
             continue
-        body = rest.removesuffix("</tool_result>").strip()
         if len(body) > _EVIDENCE_CHARS:
             body = body[:_EVIDENCE_CHARS] + " [truncated]"
         latest[message.name] = body
@@ -452,8 +496,15 @@ async def _propose(
                 " turn."
             )
             return ToolResult(name, "invalid_arguments", {"problems": [problem]}), None
+    calculation: str | None = None
+    if isinstance(args, IssueCredit):
+        calculations = outage_calculations(state["messages"])
+        amount_issue = _amount_problem(args, calculations)
+        if amount_issue is not None:
+            return ToolResult(name, "invalid_arguments", {"problems": [amount_issue]}), None
+        calculation = calculations.get(args.amount_cents)
     try:
-        description = await actions.describe(args, ctx)
+        description = await actions.describe(args, ctx, calculation)
     except actions.NotProposableError as exc:
         return ToolResult(name, exc.status, {"message": exc.message}), None
     view = await ctx.actions.propose(

@@ -22,7 +22,12 @@ ContextFactory = Callable[..., AgentContext]
 
 async def _credit(backoffice: BackofficeClient, account: uuid.UUID, cents: int) -> dict[str, Any]:
     invoice = (await backoffice.invoices(account))[0]
-    return {"invoice_id": str(invoice.id), "amount_cents": cents, "reason_code": "service_issue"}
+    return {
+        "invoice_id": str(invoice.id),
+        "amount_cents": cents,
+        "reason_code": "service_issue",
+        "amount_basis": "customer_request",
+    }
 
 
 async def _cents(backoffice: BackofficeClient, account: uuid.UUID) -> list[int]:

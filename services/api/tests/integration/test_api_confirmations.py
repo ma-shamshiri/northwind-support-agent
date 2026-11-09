@@ -138,6 +138,7 @@ class World:
                 "invoice_id": str(invoice.id),
                 "amount_cents": cents,
                 "reason_code": "service_issue",
+                "amount_basis": "customer_request",
                 "note": "",
             },
             summary=f"A ${cents / 100:.2f} service credit",

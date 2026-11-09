@@ -39,6 +39,7 @@ TOOL_LABELS: dict[str, str] = {
     "list_plans": "Checking our plans",
     "get_device_status": "Checking your connection history",
     "check_outages": "Checking for outages in your area",
+    "calculate_outage_credit": "Working out an outage credit",
     "list_invoices": "Looking at your invoices",
     "list_credits": "Checking credits on your account",
     "list_appointments": "Checking your appointments",

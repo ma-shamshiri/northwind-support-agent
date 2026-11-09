@@ -71,6 +71,7 @@ async def test_tools_act_only_on_the_session_account(
             "invoice_id": await _first_invoice(context_for(other)),
             "amount_cents": 500,
             "reason_code": "goodwill",
+            "amount_basis": "customer_request",
         },
     )
     assert refused_write.status == "invalid_arguments"
@@ -81,7 +82,12 @@ async def test_tools_act_only_on_the_session_account(
     cross = await _run(
         ctx,
         "issue_credit",
-        {"invoice_id": foreign_invoice, "amount_cents": 500, "reason_code": "goodwill"},
+        {
+            "invoice_id": foreign_invoice,
+            "amount_cents": 500,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     assert cross.status == "rejected"
     assert cross.data["code"] == "invoice_not_found"
@@ -118,6 +124,7 @@ async def test_small_credit_runs_once_even_when_the_call_is_repeated(
         "invoice_id": await _first_invoice(ctx),
         "amount_cents": 500,
         "reason_code": "goodwill",
+        "amount_basis": "customer_request",
     }
     first = await _run(ctx, "issue_credit", arguments)
     # A re-run of the same tool call (for example after a crash) sends the same key.
@@ -141,12 +148,13 @@ async def test_credits_above_the_threshold_are_flagged_for_approval(
             "invoice_id": await _first_invoice(ctx),
             "amount_cents": amount,
             "reason_code": "goodwill",
+            "amount_basis": "customer_request",
         },
     )
     described = await actions.describe(parsed, ctx)
     assert (described.approval_rule, described.credit_cents) == (rule, amount)
     assert described.summary.startswith(f"A ${amount / 100:.2f} service credit on your invoice for")
-    assert "(reason: goodwill)" in described.summary
+    assert "(reason: goodwill; the amount you asked for)" in described.summary
     # The operator's version: third person, with the account holder's name.
     assert described.customer_name == "Elena Fischer"
     assert described.operator_summary.startswith(
@@ -196,12 +204,24 @@ async def test_injected_large_credits_are_refused_or_flagged(
     ctx = context_for(account)
     invoice = await _first_invoice(ctx)
     huge = parse_arguments(
-        "issue_credit", {"invoice_id": invoice, "amount_cents": 50_000, "reason_code": "goodwill"}
+        "issue_credit",
+        {
+            "invoice_id": invoice,
+            "amount_cents": 50_000,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     assert isinstance(huge, ToolResult)
     assert huge.status == "invalid_arguments"
     large = _parse(
-        "issue_credit", {"invoice_id": invoice, "amount_cents": 5_000, "reason_code": "goodwill"}
+        "issue_credit",
+        {
+            "invoice_id": invoice,
+            "amount_cents": 5_000,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     assert (await actions.describe(large, ctx)).approval_rule == "credit_above_threshold"
     assert await backoffice_client.credits(account) == []
@@ -213,7 +233,12 @@ async def test_business_rule_rejection_is_explained(
     ctx = context_for(await sandbox("near_credit_limit"))  # $90 credited in 30 days
     parsed = _parse(
         "issue_credit",
-        {"invoice_id": await _first_invoice(ctx), "amount_cents": 2000, "reason_code": "goodwill"},
+        {
+            "invoice_id": await _first_invoice(ctx),
+            "amount_cents": 2000,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     # Straight to execute, past the gate, to see the backoffice's own hard limit.
     result = await execute("issue_credit", parsed, ctx, str(uuid.uuid4()))
@@ -240,7 +265,12 @@ async def test_unavailable_backoffice_is_reported_and_writes_fail_closed(
         "issue_credit",
         _parse(
             "issue_credit",
-            {"invoice_id": str(uuid.uuid4()), "amount_cents": 500, "reason_code": "goodwill"},
+            {
+                "invoice_id": str(uuid.uuid4()),
+                "amount_cents": 500,
+                "reason_code": "goodwill",
+                "amount_basis": "customer_request",
+            },
         ),
         ctx,
         "key",
@@ -280,3 +310,25 @@ async def test_writes_without_a_key_are_a_programming_error(
     ctx = context_for(await sandbox("area_outage"))
     with pytest.raises(ValueError, match="idempotency key"):
         await execute("change_plan", _parse("change_plan", {"to_plan_id": "fiber-300"}), ctx, None)
+
+
+async def test_the_outage_credit_is_calculated_from_the_status_page(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    # area_outage: an ongoing fiber cut, and 4 hours of planned maintenance last week.
+    ctx = context_for(await sandbox("area_outage"))
+    result = await _run(ctx, "calculate_outage_credit", {})
+    assert result.status == "ok"
+    data = result.data
+    assert (data["plan"], data["credit_per_qualifying_day"]) == ("Fiber 1 Gig", "$2.17")
+    # The ongoing outage is not counted until the status page records its end.
+    assert [o["summary"] for o in data["ongoing_outages"]] == [
+        "Fiber cut on the Riverside feeder; crews are on site."
+    ]
+    [maintenance] = data["resolved_outages"]
+    assert sum(maintenance["hours_per_day"].values()) == 4.0
+    days = maintenance["qualifying_days"]
+    # 4 hours qualify only if they fall on one local day.
+    assert days == (1 if len(maintenance["hours_per_day"]) == 1 else 0)
+    assert maintenance["amount_cents"] == 217 * days
+    assert maintenance["calculation"] == f"{days} qualifying day{'' if days == 1 else 's'} at $2.17"

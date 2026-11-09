@@ -75,7 +75,12 @@ class CrashOnce(httpx.AsyncBaseTransport):
 
 async def _credit_arguments(backoffice: BackofficeClient, account: uuid.UUID) -> dict[str, Any]:
     invoice = (await backoffice.invoices(account))[0]
-    return {"invoice_id": str(invoice.id), "amount_cents": 500, "reason_code": "service_issue"}
+    return {
+        "invoice_id": str(invoice.id),
+        "amount_cents": 500,
+        "reason_code": "service_issue",
+        "amount_basis": "customer_request",
+    }
 
 
 @pytest.fixture

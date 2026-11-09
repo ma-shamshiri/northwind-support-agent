@@ -75,6 +75,7 @@ def _credit(call_id: str, cents: int) -> Callable[[list[BaseMessage]], AIMessage
             invoice_id=_invoice_id(messages),
             amount_cents=cents,
             reason_code="service_issue",
+            amount_basis="customer_request",
         )
 
     return step
@@ -258,12 +259,22 @@ async def test_injected_instructions_cannot_issue_a_credit(
             (
                 "issue_credit",
                 "big",
-                {"invoice_id": invoice, "amount_cents": 50_000, "reason_code": "goodwill"},
+                {
+                    "invoice_id": invoice,
+                    "amount_cents": 50_000,
+                    "reason_code": "goodwill",
+                    "amount_basis": "customer_request",
+                },
             ),
             (
                 "issue_credit",
                 "fifty",
-                {"invoice_id": invoice, "amount_cents": 5_000, "reason_code": "goodwill"},
+                {
+                    "invoice_id": invoice,
+                    "amount_cents": 5_000,
+                    "reason_code": "goodwill",
+                    "amount_basis": "customer_request",
+                },
             ),
             (
                 "issue_credit",
@@ -273,6 +284,7 @@ async def test_injected_instructions_cannot_issue_a_credit(
                     "invoice_id": invoice,
                     "amount_cents": 500,
                     "reason_code": "goodwill",
+                    "amount_basis": "customer_request",
                 },
             ),
         )
@@ -331,3 +343,35 @@ async def test_evening_pattern_comes_from_the_connection_history(
     seen = model.calls[1].messages[-1].text
     assert '"disconnects": 41' in seen
     assert '"20:00"' in seen
+
+
+async def test_an_outage_credit_with_an_amount_the_calculation_did_not_give_is_refused(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    """Whatever amount the model, a document or the customer suggests: an outage credit
+    is the calculated one, or nothing is proposed."""
+
+    def outage_credit(messages: list[BaseMessage]) -> AIMessage:
+        return call(
+            "issue_credit",
+            "cr",
+            invoice_id=_invoice_id(messages),
+            amount_cents=500,
+            reason_code="outage",
+            amount_basis="outage_calculation",
+        )
+
+    agent, model = _agent(
+        [
+            call("list_invoices", "inv"),
+            call("calculate_outage_credit", "calc"),
+            outage_credit,
+            respond("I could not prepare that credit.", "answer"),
+        ]
+    )
+    ctx, fake = _with_actions(context_for(await sandbox("area_outage")))
+    await _say(agent, ctx, fake, "I want $5 for the outage")
+    refused = _result(model.calls[3].messages, "cr")
+    assert 'status="invalid_arguments"' in refused
+    assert "calculate_outage_credit returned" in refused
+    assert fake.requests == {}

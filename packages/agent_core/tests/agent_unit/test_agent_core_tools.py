@@ -52,7 +52,13 @@ def test_an_account_id_argument_is_rejected_for_every_tool(name: str) -> None:
 
 def test_valid_arguments_parse_and_bad_ones_name_the_field_without_echoing() -> None:
     parsed = parse_arguments(
-        "issue_credit", {"invoice_id": INVOICE, "amount_cents": 500, "reason_code": "goodwill"}
+        "issue_credit",
+        {
+            "invoice_id": INVOICE,
+            "amount_cents": 500,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     assert isinstance(parsed, IssueCredit)
     assert parsed.amount_cents == 500
@@ -71,7 +77,13 @@ def test_valid_arguments_parse_and_bad_ones_name_the_field_without_echoing() -> 
 
 def test_credit_amount_is_bounded_by_the_backoffice_hard_limit() -> None:
     too_big = parse_arguments(
-        "issue_credit", {"invoice_id": INVOICE, "amount_cents": 50_000, "reason_code": "goodwill"}
+        "issue_credit",
+        {
+            "invoice_id": INVOICE,
+            "amount_cents": 50_000,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        },
     )
     assert isinstance(too_big, ToolResult)
     assert too_big.status == "invalid_arguments"
@@ -140,7 +152,12 @@ def test_keys_are_stable_per_thread_and_tool_call() -> None:
 def test_an_identical_write_in_the_same_turn_reuses_the_first_key() -> None:
     thread = uuid.uuid4()
     credit = IssueCredit.model_validate(
-        {"invoice_id": INVOICE, "amount_cents": 500, "reason_code": "goodwill"}
+        {
+            "invoice_id": INVOICE,
+            "amount_cents": 500,
+            "reason_code": "goodwill",
+            "amount_basis": "customer_request",
+        }
     )
     other = credit.model_copy(update={"amount_cents": 600})
     first = key_for(thread, "call_1", write_fingerprint("issue_credit", credit), {})

@@ -39,6 +39,7 @@ def _credit(cents: int) -> Callable[[list[BaseMessage]], AIMessage]:
             invoice_id=invoice,
             amount_cents=cents,
             reason_code="service_issue",
+            amount_basis="customer_request",
         )
 
     return step

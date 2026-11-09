@@ -99,20 +99,25 @@ class NotProposableError(Exception):
         self.message = message
 
 
-async def describe(args: ToolArgs, ctx: AgentContext) -> Description:
+async def describe(
+    args: ToolArgs, ctx: AgentContext, outage_calculation: str | None = None
+) -> Description:
     """The customer's and the operator's summaries of a proposed action, from
     backoffice data in the account's local time. Raises NotProposableError for a slot,
     appointment, invoice or plan the customer does not have, and when the backoffice
-    cannot be read."""
+    cannot be read. `outage_calculation` is code's calculation for an outage credit
+    ("2 qualifying days at $2.17"), named in the summaries."""
     try:
-        return await _describe(args, ctx)
+        return await _describe(args, ctx, outage_calculation)
     except BackofficeError:
         raise NotProposableError(
             "unavailable", "The system is temporarily unavailable; nothing was proposed."
         ) from None
 
 
-async def _describe(args: ToolArgs, ctx: AgentContext) -> Description:
+async def _describe(
+    args: ToolArgs, ctx: AgentContext, outage_calculation: str | None
+) -> Description:
     backoffice, account_id = ctx.backoffice, ctx.account_id
     account = await backoffice.account(account_id)
     name = account.customer_name
@@ -125,11 +130,19 @@ async def _describe(args: ToolArgs, ctx: AgentContext) -> Description:
         amount = f"${args.amount_cents / 100:.2f}"
         period = timefmt.period(invoice.period_start, invoice.period_end)
         reason = args.reason_code.replace("_", " ")
+        # How the amount was decided, said to both: never chosen silently (milestone C).
+        if args.amount_basis == "outage_calculation":
+            basis = theirs = outage_calculation or "the outage calculation"
+        elif args.amount_basis == "overcharge":
+            basis = theirs = "the amount overcharged"
+        else:
+            basis, theirs = "the amount you asked for", "the amount the customer asked for"
         return Description(
-            f"A {amount} service credit on your invoice for {period} (reason: {reason})",
+            f"A {amount} service credit on your invoice for {period} (reason: {reason}; {basis})",
             args.amount_cents,
             decision.rule,
-            f"{amount} service credit for {name} on the invoice for {period} (reason: {reason})",
+            f"{amount} service credit for {name} on the invoice for {period}"
+            f" (reason: {reason}; {theirs})",
             name,
         )
     if isinstance(args, ChangePlan):

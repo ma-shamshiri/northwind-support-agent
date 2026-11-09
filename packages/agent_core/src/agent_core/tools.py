@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agent_core import timefmt
+from agent_core import credits, timefmt
 from agent_core.backoffice import (
     BackofficeMisconfiguredError,
     BackofficeRejectedError,
@@ -147,6 +147,13 @@ class CheckOutages(ToolArgs):
     7 days."""
 
 
+class CalculateOutageCredit(ToolArgs):
+    """The outage credit the customer qualifies for, calculated from the status page as
+    the knowledge base defines it (4 hours or more on a local calendar day, one day of
+    service per qualifying day). Covers resolved outages of the last 7 days. Use its
+    amount for an outage credit; never calculate one yourself."""
+
+
 class ListInvoices(ToolArgs):
     """The customer's most recent invoices with their lines, totals and status."""
 
@@ -204,7 +211,23 @@ class IssueCredit(ToolArgs):
     invoice_id: uuid.UUID
     amount_cents: int = Field(gt=0, le=5000, strict=True, description="Whole cents, e.g. 500.")
     reason_code: CreditReason
-    note: str = Field(default="", max_length=500, description="Short reason for the record.")
+    amount_basis: Literal["outage_calculation", "overcharge", "customer_request"] = Field(
+        description=(
+            "Where the amount comes from: outage_calculation (the amount from"
+            " calculate_outage_credit, reason outage), overcharge (the amount we charged"
+            " too much, reason billing_error), or customer_request (the amount the"
+            " customer asked for)."
+        )
+    )
+    note: str = Field(
+        default="",
+        max_length=500,
+        description=(
+            "For the colleague who checks it: the reason, how the amount was worked out,"
+            " and the evidence (dates, counts, invoice line) from your tool results. Only"
+            " facts the customer said or the tools returned."
+        ),
+    )
 
 
 class ChangePlan(ToolArgs):
@@ -434,6 +457,50 @@ async def _check_outages(args: CheckOutages, ctx: AgentContext, _: str | None) -
     )
 
 
+async def _calculate_outage_credit(
+    args: CalculateOutageCredit, ctx: AgentContext, _: str | None
+) -> ToolResult:
+    account = await ctx.backoffice.account(ctx.account_id)
+    zone = ZoneInfo(account.service_area.timezone)
+    price = account.plan.monthly_price_cents
+    per_day = credits.per_day_cents(price)
+    resolved, ongoing = [], []
+    for outage in await ctx.backoffice.outages(ctx.account_id):
+        if outage.ended_at is None:
+            ongoing.append({"summary": outage.summary, "started": _local(outage.started_at, zone)})
+            continue
+        days = credits.outage_days(outage.started_at, outage.ended_at, zone)
+        qualifying = [d for d in days if d.qualifies]
+        cents = credits.outage_credit_cents(days, price)
+        resolved.append(
+            {
+                "summary": outage.summary,
+                "started": _local(outage.started_at, zone),
+                "ended": _local(outage.ended_at, zone),
+                "hours_per_day": {timefmt.calendar_date(d.day): d.hours for d in days},
+                "qualifying_days": len(qualifying),
+                "amount_cents": cents,
+                "amount": _money(cents),
+                "calculation": (
+                    f"{len(qualifying)} qualifying day{'' if len(qualifying) == 1 else 's'}"
+                    f" at {_money(per_day)}"
+                ),
+            }
+        )
+    return ToolResult(
+        "calculate_outage_credit",
+        "ok",
+        {
+            "plan": account.plan.name,
+            "credit_per_qualifying_day": _money(per_day),
+            "resolved_outages": resolved,
+            # Not counted until the status page records an end time.
+            "ongoing_outages": ongoing,
+            "rule": "4 hours or more on a local calendar day; one credit for the whole outage",
+        },
+    )
+
+
 async def _list_invoices(args: ListInvoices, ctx: AgentContext, _: str | None) -> ToolResult:
     invoices = (await ctx.backoffice.invoices(ctx.account_id))[: args.limit]
     return ToolResult(
@@ -647,6 +714,7 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("list_plans", ListPlans, _list_plans),
         ToolSpec("get_device_status", GetDeviceStatus, _get_device_status),
         ToolSpec("check_outages", CheckOutages, _check_outages),
+        ToolSpec("calculate_outage_credit", CalculateOutageCredit, _calculate_outage_credit),
         ToolSpec("list_invoices", ListInvoices, _list_invoices),
         ToolSpec("list_credits", ListCredits, _list_credits),
         ToolSpec("list_appointments", ListAppointments, _list_appointments),
