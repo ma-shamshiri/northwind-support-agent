@@ -2,7 +2,7 @@
 
 A production-style AI support agent for Northwind Fiber, a fictional regional internet provider. Customers use text chat or real-time voice to diagnose connectivity problems, answer account and billing questions, reschedule technician appointments, and request service credits or plan changes, with human approval for actions above policy limits. Operators review conversations and approve sensitive actions in a separate console. The company's business systems are a simulated backoffice service with idempotent write APIs and fault injection, so reliability can be tested honestly.
 
-Status: in development, milestone 4 (knowledge base and retrieval).
+Status: in development, milestone 5 (agent core).
 
 Scope, architecture, decisions and progress are tracked in [docs/implementation-plan.md](docs/implementation-plan.md).
 
