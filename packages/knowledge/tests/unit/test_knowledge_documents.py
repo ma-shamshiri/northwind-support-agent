@@ -105,6 +105,7 @@ def test_rejects_unknown_and_missing_keys(tmp_path: Path) -> None:
         (("# Sample document", "# Another title"), "the '# ' heading must equal the title"),
         (("### Detail", "## First step"), "duplicate section headings: first-step"),
         (("### Detail", "#### Detail"), "headings deeper than '###' are not used"),
+        (("## First step", "## Introduction"), "'Introduction' is reserved"),
     ],
 )
 def test_rejects_invalid_fields(tmp_path: Path, change: tuple[str, str], expected: str) -> None:
@@ -144,9 +145,10 @@ def test_load_reports_every_problem_and_checks_superseded_targets(tmp_path: Path
 
 
 def test_load_returns_documents_sorted_by_id(tmp_path: Path) -> None:
+    # By id, not file name: "sample-doc-2.md" sorts before "sample-doc.md".
     _write(tmp_path, "sample-doc", VALID)
-    _write(tmp_path, "another-doc", VALID.replace("id: sample-doc", "id: another-doc"))
-    assert [d.id for d in load_documents(tmp_path)] == ["another-doc", "sample-doc"]
+    _write(tmp_path, "sample-doc-2", VALID.replace("id: sample-doc", "id: sample-doc-2"))
+    assert [d.id for d in load_documents(tmp_path)] == ["sample-doc", "sample-doc-2"]
 
 
 def test_load_rejects_empty_directory(tmp_path: Path) -> None:

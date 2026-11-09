@@ -4,6 +4,11 @@ The URL comes from DATABASE_URL (environment or `.env`), or from
 `config.attributes["database_url"]` when tests run migrations programmatically
 against a test database.
 
+The target metadata is a list: the API's own tables and the knowledge tables
+(northwind_knowledge.models), which live in this database because the agent runs
+in the API service. One database, one migration history; `alembic check` compares
+both.
+
 Migrations run synchronously through the same psycopg 3 driver the app uses
 asynchronously; a migration is a short, one-off script, so the async template's
 extra machinery buys nothing. Each run is one transaction: Postgres supports
@@ -17,9 +22,10 @@ from sqlalchemy import create_engine, pool
 
 from northwind_api.config import DatabaseSettings
 from northwind_api.models import Base
+from northwind_knowledge.models import Base as KnowledgeBase
 
 config = context.config
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, KnowledgeBase.metadata]
 
 # Without alembic.ini there is no logging configuration; this makes the CLI print
 # which revisions it applies. It does nothing if logging is already configured.

@@ -8,6 +8,7 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "fastapi>=0.162.2",
     "northwind-agent-core",
+    "northwind-knowledge",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "redis>=8.1.0",
@@ -21,6 +22,7 @@ northwind-api = "northwind_api.cli:main"
 
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }
+northwind-knowledge = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

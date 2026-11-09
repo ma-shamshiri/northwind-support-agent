@@ -7,11 +7,12 @@ What exists now, how a request moves through it, and what is planned. The target
 | Component | Status | Role |
 |---|---|---|
 | `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
-| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages. |
+| PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | Skeleton | Agent graph (M5). |
+| `packages/agent_core` | Skeleton | Agent graph (M5). Holds the approval policy constant now. |
+| `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
-| `services/worker` | Planned (M4, M10) | Ingestion, outbox, online evaluation. |
+| `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
 | `services/voice` | Planned (M11) | LiveKit Agents worker. |
 | `frontend` | Planned (M6) | Next.js customer view and operator console. |
 
@@ -172,6 +173,37 @@ Money is stored as integer cents, never floats. Everything below an account or a
 
 Slot capacity is modelled as seat rows rather than a counter so that the database itself rules out overbooking: an appointment must reference an existing seat, and the partial unique index lets a seat hold only one booked appointment. No code path, buggy or concurrent, can book more appointments than a slot has seats.
 
+## Knowledge component
+
+Support documents are Markdown files in `knowledge_base/` (format and authorship: `knowledge_base/README.md`). `packages/knowledge` turns them into searchable rows in the API database. The tables live there because the agent runs in the API service; their models are defined in `northwind_knowledge.models`, and the API's Alembic chain migrates them (revision `0002`), so one database has one migration history. `northwind_knowledge` imports nothing from the API.
+
+### Consistency with the backoffice
+
+Documents restate facts the systems enforce. `northwind-knowledge validate` (and the same check in the test suite) compares every stated price, speed, credit limit, booking rule, device name and serial format with the backoffice plan catalogue, settings defaults and scenario constants, and the agent's approval policy (`agent_core.policy`). The backoffice is imported only by that check, never by retrieval code, so the boundary in ADR 0002 holds at runtime.
+
+### Ingestion
+
+```
+knowledge_base/*.md
+  -> load and validate (documents.py)
+  -> chunk per profile (chunking.py): split on ## sections, then ###, then paragraphs; max 2,000 characters
+  -> upsert kb_documents; replace a document's kb_chunks only where they differ
+  -> embed inputs that have no vector yet for (model, dimensions), batches of 128 (embeddings.py)
+  -> insert kb_embeddings; delete vectors no chunk references
+```
+
+Embeddings are content-addressed: `kb_embeddings` is keyed by (model, dimensions, SHA-256 of the exact input text). An unchanged knowledge base therefore needs no embedding calls, an edited section needs exactly one, and a vector can never stay attached to text it was not made from. Several models and dimensions live side by side in the same table; the `embedding` column has no fixed dimension, and a CHECK constraint ties each vector's length to its `dimensions` column.
+
+A chunk's embedded input can start with a short contextual header (document title and section path) so that a step like "Release the button" still names its device and procedure. The original text is stored separately for display and citations. Whether the header is used is part of the chunking profile (`sections-2000-ctx`, `sections-2000-plain`), so both can be evaluated.
+
+Identifiers such as `NW-G5e` and `E-104` are indexed in compact form (`nwg5e`, `e104`) through Postgres's `simple` text-search configuration, because the default parser splits `E-104` into `e` and `-104` and gives `NW-G5` and `NW-G5e` the shared term `nw`.
+
+| Table | Holds | Key constraints |
+|---|---|---|
+| `kb_documents` | One row per source document | Id is the file stem; status `current` or `superseded`; SHA-256 of the file. |
+| `kb_chunks` | Chunks per chunking profile | `(profile, document_id, ordinal)` unique; deleted with their document; generated `tsvector` with a GIN index. |
+| `kb_embeddings` | Vectors | Primary key `(model, dimensions, input_hash)`; vector length equals `dimensions`. No approximate index; exact search is measured before adding one. |
+
 ## Request flow
 
 Example: a customer posts a message, `POST /v1/threads/{id}/messages`.
@@ -196,6 +228,7 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 | Readiness only | `services/api` | Redis | Nothing is stored in Redis yet. |
 | Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
 | Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
+| Knowledge documents, chunks, embeddings | `packages/knowledge` | Postgres (API database, `kb_*` tables) | Rebuilt from `knowledge_base/` by ingestion; the files in Git are the source. |
 
 ## Threads and idempotent messages
 
@@ -221,7 +254,7 @@ A failing readiness response keeps the readiness shape (`{"status": "not_ready",
 
 ## Database
 
-The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension (unused until M4) and creates:
+The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component).
 
 | Table | Holds | Key constraints |
 |---|---|---|

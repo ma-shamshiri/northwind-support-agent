@@ -4,7 +4,12 @@ version = "0.1.0"
 description = "Knowledge base loading, chunking, embeddings, ingestion, retrieval and retrieval evaluation."
 requires-python = "==3.12.*"
 dependencies = [
+    "openai>=3.46.0",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.8",
+    "pydantic-settings>=2.16.2",
     "pyyaml>=6.0.3",
+    "sqlalchemy[asyncio]>=2.1.8",
 ]
 
 [project.scripts]

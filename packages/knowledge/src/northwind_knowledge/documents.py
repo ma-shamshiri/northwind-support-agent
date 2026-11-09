@@ -124,7 +124,7 @@ def load_documents(directory: Path) -> list[Document]:
     problems.extend(_cross_document_problems(documents))
     if problems:
         raise KnowledgeBaseError(problems)
-    return documents
+    return sorted(documents, key=lambda d: d.id)
 
 
 def parse_document(path: Path) -> tuple[Document | None, list[str]]:
@@ -227,6 +227,9 @@ def _body_problems(body: str, title: str) -> list[str]:
     slugs = [h.slug for h in found if h.level > 1]
     if duplicates := sorted({s for s in slugs if slugs.count(s) > 1}):
         errors.append(f"duplicate section headings: {', '.join(duplicates)}")
+    # Chunking names the text before the first section "Introduction".
+    if "introduction" in slugs:
+        errors.append("'Introduction' is reserved for the text before the first section")
     return errors
 
 

@@ -141,11 +141,24 @@ After adding or changing a document, check it:
 uv run northwind-knowledge validate
 ```
 
-The command checks front matter and structure, then compares every stated fact (plan prices and speeds, credit limits, booking rules, device names) with the backoffice plan catalogue (`northwind_backoffice.catalogue`), the backoffice settings defaults and the agent policy (`agent_core.policy`). It opens no connection and calls no API. The same check runs as a unit test.
+The command checks front matter and structure, then compares every stated fact (plan prices and speeds, credit limits, booking rules, device names, serial formats) with the backoffice plan catalogue (`northwind_backoffice.catalogue`), the backoffice settings defaults and scenario constants, and the agent policy (`agent_core.policy`). It opens no connection and calls no API. The same check runs as a unit test.
+
+### Ingestion
+
+Ingestion loads the documents into the knowledge tables of the API database (`DATABASE_URL`; run `uv run alembic upgrade head` first). It is incremental: only chunk texts without an embedding for the chosen model are sent to the embedding API, so re-running on an unchanged knowledge base costs nothing.
+
+| Task | Command |
+|---|---|
+| See what a real run would embed (no writes, no calls, no key needed) | `uv run northwind-knowledge ingest --dry-run` |
+| Ingest offline with fake embeddings (for trying things out) | `uv run northwind-knowledge ingest --provider fake` |
+| Ingest with OpenAI (`text-embedding-3-small`, 1536 dimensions) | `uv run northwind-knowledge ingest` |
+| Another model, size or chunking profile | add `--model text-embedding-3-large`, `--dimensions 512`, `--profile sections-2000-plain` |
+
+**Cost.** Only real ingestion and evaluation runs call OpenAI, and only they need `OPENAI_API_KEY`. Tests and CI never call it: they use a deterministic fake provider, and the test fixtures blank the key. Each real run prints the token count the API reported; record it with the run. Run `--dry-run` first to see how many inputs and characters would be sent.
 
 ## Database migrations
 
-The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`.
+The schema is created and changed only by Alembic migrations in `services/api/migrations/versions/`, never by hand. A migration is a versioned script that moves the schema from one revision to the next (and back), so every database, local, CI or cloud, reaches the same schema by running the same scripts in order. Alembic records the applied revision in the `alembic_version` table. The Alembic configuration is `[tool.alembic]` in the root `pyproject.toml`; the connection comes from `DATABASE_URL`. The chain also covers the knowledge tables: `env.py` compares against both the API models and `northwind_knowledge.models`.
 
 | Task | Command |
 |---|---|
@@ -161,7 +174,7 @@ Autogenerate only drafts: always read and edit the generated file before committ
 
 | Tests | Needs | Command |
 |---|---|---|
-| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL`, `BACKOFFICE_TEST_DATABASE_URL` and `BACKOFFICE_TEST_REDIS_URL` in `.env` | `uv run pytest` |
+| All | Compose running, `TEST_DATABASE_URL`, `REDIS_URL`, `BACKOFFICE_TEST_DATABASE_URL`, `BACKOFFICE_TEST_REDIS_URL` and `KNOWLEDGE_TEST_DATABASE_URL` in `.env` | `uv run pytest` |
 | Unit only | Nothing | `uv run pytest -m "not integration"` |
 
 Integration tests (marker `integration`) run against a real Postgres and Redis, never SQLite: SQLite differs from Postgres exactly where these tests matter (constraints, concurrency, types). At the start of each run, the test setup drops and recreates the database named in `TEST_DATABASE_URL` on the local Postgres, so the name must end in `_test`; the setup refuses any other name. If `TEST_DATABASE_URL` or `REDIS_URL` is missing, integration tests fail instead of being skipped, so a misconfigured CI job cannot pass silently.
@@ -169,6 +182,8 @@ Integration tests (marker `integration`) run against a real Postgres and Redis, 
 The test setup migrates the test database to the latest revision once per run. Before each integration test that uses the database, all tables are truncated, so every test starts empty. Truncation is used instead of rolling back a transaction per test, because the concurrency tests need several real connections that commit. Migration round-trip tests use a separate scratch database (`<name>_scratch_test`), so they never disturb the shared test schema.
 
 Each test builds its own app, connection pool and Redis client through the in-process HTTP client (`httpx.ASGITransport`), so no state is shared between tests through the app.
+
+The knowledge integration tests use `KNOWLEDGE_TEST_DATABASE_URL`, recreated at the start of each run and migrated with the API's migrations, because the knowledge tables are part of the API schema. Their fixtures are in `packages/knowledge/tests/integration/conftest.py`.
 
 The backoffice tests have their own fixtures (`services/backoffice/tests/conftest.py`) and their own test database, `BACKOFFICE_TEST_DATABASE_URL`, recreated at the start of each run in the same way. They generate fresh service tokens for every run, so no token value is stored in any file, locally or in CI. Fault-injection tests use `BACKOFFICE_TEST_REDIS_URL` (a Redis database of their own) and delete only `backoffice:faults:*` keys.
 
