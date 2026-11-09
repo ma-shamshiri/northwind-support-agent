@@ -238,7 +238,8 @@ async def test_the_record_shows_the_action_the_reason_the_conversation_and_the_a
     assert body["summary"].startswith("A $25.00 service credit on your invoice for")
     assert body["arguments"]["amount_cents"] == 2500
     assert body["arguments"]["note"] == "Evening drops for a week."
-    assert body["policy"] == {"needs_approval": True, "rule": "credit_above_threshold"}
+    assert body["policy"]["rule"] == "credit_above_threshold"
+    assert (body["policy"]["issued_cents"], body["policy"]["window_days"]) == (0, 7)
     assert [m["role"] for m in body["messages"]][:2] == ["user", "assistant"]
     kinds = [(e["kind"], e["name"]) for e in body["trace"]]
     assert kinds[:4] == [

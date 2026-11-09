@@ -319,7 +319,13 @@ async def test_a_large_credit_waits_for_an_operator_with_its_reason(world: World
     confirmed, _ = await world.confirm(request, later)
     assert confirmed is not None
     assert confirmed.status == S.PENDING_APPROVAL
-    assert confirmed.policy == {"needs_approval": True, "rule": "credit_above_threshold"}
+    assert confirmed.policy is not None
+    assert (confirmed.policy["needs_approval"], confirmed.policy["rule"]) == (
+        True,
+        "credit_above_threshold",
+    )
+    # The other credits are added up anyway, for the operator's review.
+    assert (confirmed.policy["issued_cents"], confirmed.policy["waiting_cents"]) == (0, 0)
     with world.db_engine.connect() as conn:
         seconds = conn.scalar(
             text(

@@ -246,20 +246,21 @@ class ActionService:
         self, db: AsyncSession, request: ActionRequest, ctx: AgentContext
     ) -> dict[str, Any]:
         """The binding policy decision, stored on the request."""
-        if request.approval_rule is not None:
-            return {"needs_approval": True, "rule": request.approval_rule}
+        static = request.approval_rule
         if request.credit_cents is None:
-            return {"needs_approval": False, "rule": None}
+            return {"needs_approval": static is not None, "rule": static}
+        # Credits: the account's other recent credits are added up even when the
+        # amount alone needs approval, so the operator sees them when deciding.
         try:
             combined = await self.combined_credits(db, request, ctx)
         except BackofficeError:
             logger.warning("credit history unavailable; request %s goes to review", request.id)
-            return {"needs_approval": True, "rule": POLICY_UNAVAILABLE}
+            return {"needs_approval": True, "rule": static or POLICY_UNAVAILABLE}
         others = combined["issued_cents"] + combined["waiting_cents"]
         decision = review_credit(request.credit_cents, others)
         return {
-            "needs_approval": not decision.allowed,
-            "rule": decision.rule,
+            "needs_approval": static is not None or not decision.allowed,
+            "rule": static or decision.rule,
             "message": decision.message,
             "amount_cents": request.credit_cents,
             **combined,
