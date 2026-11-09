@@ -66,6 +66,7 @@ from agent_core.tools import (
     IssueCredit,
     Respond,
     ToolResult,
+    excerpt,
     parse_arguments,
 )
 from agent_core.tools import execute as execute_tool
@@ -294,6 +295,7 @@ def build_graph(
                     "section_slug": hit.section_slug,
                     "title": hit.title,
                     "section": hit.section,
+                    "excerpt": excerpt(hit.text),
                 }
             usage["embedding_tokens"] += result.embedding_tokens
             results.append(_tool_message(result, call_id))

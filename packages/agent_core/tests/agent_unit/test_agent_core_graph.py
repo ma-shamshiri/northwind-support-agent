@@ -69,6 +69,7 @@ async def test_answer_from_search_with_citations(
             "section_slug": "check-the-connection-history",
             "title": "Title",
             "section": "Heading",
+            "excerpt": "Relevant text.",
         }
     ]
     assert knowledge.queries == ["drops every evening"]

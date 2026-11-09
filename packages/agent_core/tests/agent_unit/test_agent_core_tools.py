@@ -191,4 +191,4 @@ def test_connection_history_is_summarised_in_local_time() -> None:
     assert summary["disconnects_by_hour_of_day"] == {"19:00": 3}
     assert (summary["median_drop_minutes"], summary["longest_drop_minutes"]) == (5.0, 6.0)
     assert len(summary["last_events"]) == 5
-    assert summary["last_events"][-1]["at"].endswith("19:36")
+    assert summary["last_events"][-1]["at"] == "Tuesday, November 3, 7:36 p.m."

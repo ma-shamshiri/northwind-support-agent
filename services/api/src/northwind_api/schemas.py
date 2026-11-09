@@ -106,6 +106,9 @@ class CitationOut(BaseModel):
     section_slug: str
     title: str
     section: str
+    # The cited text, for the customer to check. Empty for replies stored before
+    # milestone B, which kept only the title and section.
+    excerpt: str = ""
 
 
 class MessageOut(BaseModel):

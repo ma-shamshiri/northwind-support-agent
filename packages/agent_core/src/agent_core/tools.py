@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from agent_core import timefmt
 from agent_core.backoffice import (
     BackofficeMisconfiguredError,
     BackofficeRejectedError,
@@ -51,6 +52,9 @@ Status = Literal["ok", "rejected", "unavailable", "approval_required", "invalid_
 # Retrieved text per section given to the model; sections are at most 2,000
 # characters (M4 chunking), so most arrive whole.
 MAX_SECTION_CHARS = 1200
+# The cited text a customer can expand under a source: long enough to check the
+# claim, short enough to read on a phone.
+EXCERPT_CHARS = 600
 MAX_SLOTS = 10
 MAX_CREDITS = 10
 RECENT_EVENTS = 5
@@ -255,12 +259,21 @@ class ToolSpec:
     write: bool = False
 
 
+def excerpt(text: str) -> str:
+    """The start of a cited section, cut at a word boundary."""
+    text = text.strip()
+    if len(text) <= EXCERPT_CHARS:
+        return text
+    cut = text[:EXCERPT_CHARS].rsplit(maxsplit=1)[0].rstrip(" ,;:")
+    return cut + " ..."
+
+
 def _money(cents: int) -> str:
     return f"-${-cents / 100:.2f}" if cents < 0 else f"${cents / 100:.2f}"
 
 
-def _local(moment: datetime, zone: ZoneInfo) -> str:
-    return moment.astimezone(zone).strftime("%Y-%m-%d %H:%M")
+def _local(value: datetime, zone: ZoneInfo) -> str:
+    return timefmt.moment(value, zone)
 
 
 async def _search_knowledge(args: SearchKnowledge, ctx: AgentContext, _: str | None) -> ToolResult:
@@ -351,7 +364,7 @@ async def _get_device_status(args: GetDeviceStatus, ctx: AgentContext, _: str | 
             {
                 "model": device.model,
                 "serial_number": device.serial_number,
-                "installed_on": device.installed_at.astimezone(zone).date().isoformat(),
+                "installed_on": timefmt.calendar_date(device.installed_at.astimezone(zone).date()),
                 "connection_history": summarise_events(events, zone, args.days),
             }
         )
@@ -391,8 +404,8 @@ async def _list_invoices(args: ListInvoices, ctx: AgentContext, _: str | None) -
         [
             {
                 "id": str(invoice.id),
-                "period": f"{invoice.period_start} to {invoice.period_end}",
-                "due_on": invoice.due_on.isoformat(),
+                "period": timefmt.period(invoice.period_start, invoice.period_end),
+                "due_on": timefmt.calendar_date(invoice.due_on),
                 "status": invoice.status,
                 "total": _money(invoice.total_cents),
                 "lines": [
@@ -406,6 +419,7 @@ async def _list_invoices(args: ListInvoices, ctx: AgentContext, _: str | None) -
 
 
 async def _list_credits(args: ListCredits, ctx: AgentContext, _: str | None) -> ToolResult:
+    zone = await _zone(ctx)
     credits = (await ctx.backoffice.credits(ctx.account_id))[:MAX_CREDITS]
     return ToolResult(
         "list_credits",
@@ -415,7 +429,7 @@ async def _list_credits(args: ListCredits, ctx: AgentContext, _: str | None) -> 
                 "amount": _money(credit.amount_cents),
                 "reason": credit.reason_code,
                 "invoice_id": str(credit.invoice_id),
-                "issued_on": credit.created_at.date().isoformat(),
+                "issued_on": timefmt.calendar_date(credit.created_at.astimezone(zone).date()),
             }
             for credit in credits
         ],
@@ -438,8 +452,7 @@ def _appointment(appointment: Any, zone: ZoneInfo) -> dict[str, Any]:
         "id": str(appointment.id),
         "status": appointment.status,
         "reason": appointment.reason,
-        "window": f"{_local(appointment.starts_at, zone)} to"
-        f" {appointment.ends_at.astimezone(zone):%H:%M}",
+        "window": timefmt.window(appointment.starts_at, appointment.ends_at, zone),
     }
 
 
@@ -457,8 +470,7 @@ async def _find_appointment_slots(
             "slots": [
                 {
                     "slot_id": str(slot.id),
-                    "window": f"{_local(slot.starts_at, zone)} to"
-                    f" {slot.ends_at.astimezone(zone):%H:%M}",
+                    "window": timefmt.window(slot.starts_at, slot.ends_at, zone),
                 }
                 for slot in slots
             ],
@@ -562,7 +574,7 @@ async def _change_plan(args: ChangePlan, ctx: AgentContext, key: str | None) -> 
         {
             "from_plan_id": change.from_plan_id,
             "to_plan_id": change.to_plan_id,
-            "effective_on": change.effective_on.isoformat(),
+            "effective_on": timefmt.calendar_date(change.effective_on),
         },
         replayed=written.replayed,
     )

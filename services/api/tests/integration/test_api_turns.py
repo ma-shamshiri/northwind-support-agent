@@ -116,6 +116,7 @@ async def test_a_turn_answers_with_citations_and_stores_usage(
             "section_slug": "check-the-connection-history",
             "title": "Disconnects at the same time every evening",
             "section": "Check the connection history",
+            "excerpt": "Look at when the drops happen.",
         }
     ]
     # The device history came from the session's own sandbox account.
