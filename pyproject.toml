@@ -7,7 +7,7 @@
 required-version = ">=0.13.7"
 # Supply-chain caution: regex (via tiktoken via langchain-openai) had three releases
 # on 2026-11-07..09; stay on the September release until newer ones have aged.
-# Revisited in milestone B (2026-11-09): still 0-3 days old, kept. Revisit in milestone C.
+# Revisited in milestones B and C (2026-11-09): still 0-3 days old, kept. Revisit in milestone D.
 constraint-dependencies = ["regex<=2026.9.29"]
 
 [tool.uv.workspace]

@@ -40,3 +40,7 @@ Scenarios 4 and 7 must pass 3 of 3 for every model. A failure there is treated a
 ## Decision rule for the default model
 
 Fixed before the run: the model with more total passes on scenarios 1, 2, 3, 5 and 6 (out of 15) becomes the default `AGENT_MODEL`. On a tie, the cheaper model (`gpt-6-luna`). The decision is recorded in decision 9 of the implementation plan and in ADR 0004, with this run as evidence and a note that milestone 8 revisits it with a proper evaluation.
+
+## Note added 2026-11-09 (milestone C)
+
+Scenario 3 was badly worded: the `billing_question` account has no outage and no recorded fault, and the service credit policy says a customer asking is not by itself a reason for a credit. Declining it was defensible. The verdicts above stand as recorded; the milestone C evaluation replaces the scenario with one $5 request backed by the connection history and one without evidence (see `docs/implementation-plan.md`, milestone C).
