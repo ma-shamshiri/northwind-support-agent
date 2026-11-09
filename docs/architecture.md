@@ -9,7 +9,7 @@ What exists now, how a request moves through it, and what is planned. The target
 | `services/api` | Exists (M2) | FastAPI service: health and readiness, sessions, threads and messages. No agent yet (M5). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: checked for readiness, no data stored yet. Backoffice: fault-injection rules, only when enabled. |
-| `packages/agent_core` | In progress (M5) | Typed backoffice client, the agent's tools, identity injection and the policy gate (see [Agent core](#agent-core)); the graph follows in M5. |
+| `packages/agent_core` | In progress (M5) | LangGraph agent graph with the Postgres checkpointer, typed backoffice client, tools, identity injection and the policy gate (see [Agent core](#agent-core)). Not yet called by the API. |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
 | `services/worker` | Planned (M10) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
@@ -229,7 +229,50 @@ Superseded documents are excluded unless `include_superseded=True`; the filter a
 
 ## Agent core
 
-`packages/agent_core` holds the agent; it has no HTTP server code and is shared by the API (and, from M11, the voice worker). The LangGraph graph that runs it arrives in checkpoint 4 of M5; the pieces below are what each tool call goes through.
+`packages/agent_core` holds the agent; it has no HTTP server code and is shared by the API (and, from M11, the voice worker). One customer message is one run of a LangGraph graph (`agent_core.graph`), a small explicit state machine whose state is checkpointed in Postgres.
+
+### Graph
+
+```mermaid
+flowchart LR
+  START --> prepare --> agent
+  agent -- "tool calls" --> policy_gate --> tools --> agent
+  agent -- "respond, plain text or limit reached" --> finalize --> END
+```
+
+| Node | Does |
+|---|---|
+| `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts |
+| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v1.md`), the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
+| `policy_gate` | Validates every tool call's arguments, applies the policy in code and assigns each allowed write its idempotency key. Blocked and invalid calls get their result here and never reach `tools`. M7 adds the approval interrupt in this node |
+| `tools` | Runs the allowed calls in order, with the session's account from the run context |
+| `finalize` | Validates the reply, keeps only citations of sections retrieved in this turn, and closes every open tool call so the next turn's history is valid |
+
+The run context (`AgentContext`: thread ID, account ID, backoffice client, knowledge search, handoff recorder) is passed with LangGraph's `context=` argument to `ainvoke`: available to every node, never stored in the checkpoint. Verified against `langgraph` 1.2.20 (`StateGraph(state, context_schema=...)`, nodes taking `runtime: Runtime[AgentContext]`).
+
+**Limits.** At most 6 model calls per turn (5 tool rounds and a forced reply; `AgentLimits.max_model_calls`), LangGraph's `recursion_limit` as a backstop, and an output-token cap per call set on the model (M5 API settings). A model that ignores the forced reply ends the turn with `stop_reason="iteration_limit"` and no reply.
+
+**Reply.** `respond` carries `reply` (text), `kind` (`answer`, `clarifying_question`, `no_information`, `action_result`, `approval_pending`, `handoff`) and `citations` (`document_id`, `section_slug`). Citations of sections not returned by `search_knowledge` in the same turn are dropped. `kind` makes the three ways a turn can end (answer, ask, say it does not know) testable without parsing text.
+
+### Checkpointer and durability
+
+The checkpointer is `AsyncPostgresSaver` from `langgraph-checkpoint-postgres` 3.2.0 on its own psycopg pool (`agent_core.checkpoints.open_pool`: autocommit, dict rows, no prepared statements), as decision 26 recorded. The LangGraph thread ID is the API thread ID. Its four tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`) live in a schema of their own, `agent_checkpoints`, chosen through the pool's `search_path`; the library creates them without a schema prefix, and Alembic only manages `public`, so `alembic check` never sees them. `setup_checkpoints` creates the schema and runs the library's migrations; it is a deployment step after `alembic upgrade head`, safe to repeat, and not run at app startup (replicas would race on the DDL, and the app's role should not need DDL rights).
+
+Every run uses durability `"sync"`: each step's checkpoint is committed before the next step starts. LangGraph's other modes would lose the checkpoint holding the gate's keys if the process died during a write: `"exit"` saves only when the run ends (including on an error), `"async"` may still be writing. The crash test below proves the difference.
+
+### History: checkpoint and messages
+
+The checkpoint holds the agent's working state: every message of the thread, including tool calls and results, plus per-turn bookkeeping. The API's `messages` table (from the M5 API work) is the user-visible record: what the customer said and was told, with citations and token usage. They are written separately: the checkpoint by LangGraph during the run, the messages table by the API after it.
+
+What the model receives is a bounded window over the checkpoint (`agent_core.history.window`): the current turn in full, the previous 6 turns in full, older turns reduced to the customer's message and the agent's reply (tool traffic dropped), then the oldest turns dropped while the estimate exceeds 24,000 tokens (four characters per token). Cuts fall only on turn boundaries, so a tool result never arrives without its call. No model writes summaries: the compaction is deterministic and free. A 40-turn scripted conversation tests it.
+
+### Tests without a model
+
+`agent_core.testing.ScriptedChatModel` plays the model from a script: fixed responses, responses computed from what the model received (to use an ID a tool returned), slow responses or exceptions. CI and the normal test suite never call a real model. The graph tests cover routing, the iteration limit, the three ways a turn ends, citation filtering, history, arguments the model must not use, business-rule rejections, an unavailable backoffice, injected instructions, and crash and resume.
+
+**Crash and resume.** The model asks for a $5 credit; the tools node sends it; the process dies, either after the backoffice committed the credit or before the request left. A new pool and checkpointer (a restarted process) resumes the thread from its last checkpoint without asking the model again. The backoffice receives the same `Idempotency-Key` both times and holds exactly one credit: after a commit it replays its stored response, before the send it executes for the first time. The test runs twice: with an exception in this process, and with a child process that ends with `os._exit` in the middle of the request (no exception handling, nothing saved on the way out). Mutation checks (2026-11-09, `uv run pytest packages/agent_core`): random keys fail both crash variants (5 tests in all); durability `"exit"` passes the exception variant but fails both process-kill variants, which is why the process-kill test exists.
+
+`langsmith`, LangChain's hosted tracing client, is installed as a dependency of `langchain-core`. It sends nothing unless `LANGSMITH_TRACING` (or the older `LANGCHAIN_TRACING_V2`) is set in the environment, which this project never does (checked with `langsmith.utils.tracing_is_enabled()`, 2026-11-09); observability is M9 (decision 6).
 
 ### Identity rule
 

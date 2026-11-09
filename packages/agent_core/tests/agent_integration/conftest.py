@@ -21,12 +21,14 @@ import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import create_engine, make_url, text
@@ -34,6 +36,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from agent_core.backoffice import BackofficeClient
+from agent_core.checkpoints import open_pool, setup_checkpoints
 from agent_core.context import AgentContext, KnowledgeSearch
 from agent_core.knowledge import KnowledgeRetriever
 from northwind_backoffice.config import Settings as BackofficeSettings
@@ -108,15 +111,24 @@ def backoffice_settings(test_environment: _TestEnvironment) -> BackofficeSetting
 
 
 @pytest.fixture
-async def backoffice_http(
+async def backoffice_transport(
     backoffice_settings: BackofficeSettings,
-) -> AsyncIterator[httpx.AsyncClient]:
-    """An HTTP client whose requests reach a real backoffice app in this process."""
+) -> AsyncIterator[httpx.AsyncBaseTransport]:
+    """Transport to a real backoffice app in this process, with its lifespan running."""
     app = create_backoffice_app(backoffice_settings)
     async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport, base_url=BACKOFFICE_TEST_URL) as http:
-            yield http
+        yield httpx.ASGITransport(app=app, raise_app_exceptions=False)
+
+
+@pytest.fixture
+async def backoffice_http(
+    backoffice_transport: httpx.AsyncBaseTransport,
+) -> AsyncIterator[httpx.AsyncClient]:
+    """An HTTP client whose requests reach the in-process backoffice."""
+    async with httpx.AsyncClient(
+        transport=backoffice_transport, base_url=BACKOFFICE_TEST_URL
+    ) as http:
+        yield http
 
 
 Sandbox = Callable[[str], Awaitable[uuid.UUID]]
@@ -228,3 +240,32 @@ def context_for(
         )
 
     return build
+
+
+@pytest.fixture(scope="session")
+def checkpoint_database_url(knowledge_database_url: str) -> str:
+    """The same database with the checkpoint schema set up, as the deployment step
+    `setup-checkpoints` does. Run twice to show it is safe to repeat."""
+    asyncio.run(setup_checkpoints(knowledge_database_url))
+    asyncio.run(setup_checkpoints(knowledge_database_url))
+    return knowledge_database_url
+
+
+CheckpointerFactory = Callable[[], AbstractAsyncContextManager[AsyncPostgresSaver]]
+
+
+@pytest.fixture
+def postgres_checkpointer(checkpoint_database_url: str) -> CheckpointerFactory:
+    """Opens a fresh pool and checkpointer, as a newly started process would."""
+
+    @asynccontextmanager
+    async def open_checkpointer() -> AsyncIterator[AsyncPostgresSaver]:
+        pool = open_pool(checkpoint_database_url, max_size=2)
+        await pool.open()
+        try:
+            # The pool is typed for tuple rows; dict_row is set in its connection kwargs.
+            yield AsyncPostgresSaver(pool)  # type: ignore[arg-type]
+        finally:
+            await pool.close()
+
+    return open_checkpointer

@@ -5,6 +5,9 @@ description = "Agent graph, tools, policies and model client shared by the API a
 requires-python = "==3.12.*"
 dependencies = [
     "httpx>=0.28.1",
+    "langchain-core>=1.7.6",
+    "langgraph>=1.2.20",
+    "langgraph-checkpoint-postgres>=3.2.0",
     "northwind-knowledge",
     "pydantic>=2.14.3",
 ]
