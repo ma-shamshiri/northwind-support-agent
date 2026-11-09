@@ -162,6 +162,14 @@ uv run northwind-knowledge search "my internet drops every evening"
 
 prints the top results of keyword, vector and hybrid search side by side (`-k` sets how many, `--include-superseded` adds superseded documents). Vector and hybrid search embed the query, a single small OpenAI call. To experiment offline, ingest with `--provider fake` and search with `--provider fake`; fake embeddings only reflect shared words, so the vector column is not meaningful then.
 
+### Evaluating retrieval
+
+```sh
+uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid
+```
+
+runs the presets over the development questions and writes a dated folder under `results/retrieval/`. Commit first (or pass `--allow-dirty`, which is recorded). Question set, metrics, presets, the held-out rules and the output files are described in [evaluation.md](evaluation.md). `--provider fake` with `--results-dir` outside the repository runs everything offline, for trying the runner; such results are not meaningful and are not committed.
+
 **Cost.** Only real ingestion, searches and evaluation runs call OpenAI, and only they need `OPENAI_API_KEY`. Tests and CI never call it: they use a deterministic fake provider, and the test fixtures blank the key. Each real run prints the token count the API reported; record it with the run. Run `--dry-run` first to see how many inputs and characters would be sent.
 
 ## Database migrations

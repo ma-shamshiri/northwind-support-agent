@@ -1,0 +1,750 @@
+# Retrieval evaluation set for the Northwind Fiber knowledge base.
+#
+# Each question is labelled with the document and section (heading slug) that answer
+# it; labels are mapped to chunks at evaluation time, so they survive re-chunking. A
+# label on a '## ' section also covers its '### ' subsections. Each entry in
+# `relevant` is one part of the answer: either one section, or `any_of` a list of
+# sections that each fully answer that part. A question needs every entry (so a
+# multi-document question needs two or more). Unanswerable questions have no labels:
+# they are excluded from recall metrics and kept for answer-level evaluation (M8).
+#
+# split: dev is used while tuning; heldout is run once for the final comparison.
+
+version: 1
+built_how: >-
+  All questions and labels were AI-drafted, from the list of documents and
+  sections; none were written by a person. Questions are phrased like customer
+  chat messages (vague, wrong terms, typos, very short). The project author
+  reviews and corrects every question and label; reviewed, reviewed_by and
+  reviewed_on below record that review.
+reviewed: true
+reviewed_by: Mohammad Shamshiri
+reviewed_on: 2026-11-09
+questions:
+  - id: q001
+    question: "what does E-104 mean on my gateway"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-104-gateway-not-activated}
+      - {document: nw-g5e-error-codes, section: e-104-login-rejected}
+  - id: q002
+    question: "nw-g5e error E104"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5e-error-codes, section: e-104-login-rejected}
+  - id: q003
+    question: "NW-G5 says E-104 after i plugged in the replacement one"
+    category: identifier
+    split: heldout
+    relevant:
+      - {document: nw-g5-error-codes, section: e-104-gateway-not-activated}
+  - id: q004
+    question: "E-107 what is that"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-107-overheating}
+  - id: q005
+    question: "gateway shows E-110 and the wifi is gone"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-110-wi-fi-radio-fault}
+  - id: q006
+    question: "E-108 on the black router"
+    category: identifier
+    split: heldout
+    relevant:
+      - {document: nw-g5e-error-codes, section: e-108-wi-fi-switched-off}
+  - id: q007
+    question: "error E-109"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5e-error-codes, section: e-109-firmware-too-old}
+  - id: q008
+    question: "E-103 no internet"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-103-no-internet-address}
+  - id: q009
+    question: "E-105 firmware failed what do i do"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5-error-codes, section: e-105-firmware-update-failed}
+          - {document: gateway-firmware-updates, section: e-105-firmware-update-failed}
+  - id: q010
+    question: "how do i factory reset a NW-G5e"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5e-reset, section: factory-reset-the-nw-g5e}
+  - id: q011
+    question: "NW-ONT2 PON light keeps flashing"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-ont2-lights, section: pon-flashing}
+  - id: q012
+    question: "NW-M2 light is amber"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-m2-mesh-setup, section: extender-light-meanings}
+  - id: q013
+    question: "bridge mode on NW-G5"
+    category: identifier
+    split: heldout
+    relevant:
+      - {document: own-router-bridge-mode, section: bridge-mode-on-the-nw-g5}
+  - id: q014
+    question: "E-106 memory full"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5e-error-codes, section: e-106-memory-full}
+  - id: q015
+    question: "price of fiber-2000"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: plans-catalogue, section: current-plans}
+  - id: q016
+    question: "serial on the label starts with NWG5E, which model is that"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5e-overview, section: how-to-tell-it-apart-from-the-nw-g5}
+          - {document: nw-g5e-reset, section: introduction}
+          - {document: nw-g5e-error-codes, section: introduction}
+  - id: q017
+    question: "whats the right way to wipe the white router back to factory and still end up with my old wifi name"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: nw-g5-factory-reset, section: factory-reset-steps}
+      - any_of:
+          - {document: nw-g5-setup-after-reset, section: restore-the-wi-fi-name-and-password}
+          - {document: faq-wifi-password, section: how-do-i-change-the-wi-fi-name-or-password}
+  - id: q018
+    question: "internet drops every evening, can i get some money back for it"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: evening-disconnects, section: credits}
+      - {document: service-credit-policy, section: when-a-credit-is-appropriate}
+  - id: q019
+    question: "if i go up to the faster gig plan halfway thru the month whats my bill gonna look like"
+    category: multi_document
+    split: heldout
+    relevant:
+      - {document: changing-plans, section: upgrades}
+      - any_of:
+          - {document: proration, section: how-the-amount-is-calculated}
+          - {document: proration, section: worked-example}
+  - id: q020
+    question: "moving house next month, do i pay installation again and do i take the box on the wall"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: installation-options, section: when-professional-installation-is-free}
+          - {document: moving-home, section: step-3-book-the-installation}
+          - {document: moving-home, section: introduction}
+      - any_of:
+          - {document: moving-home, section: equipment}
+          - {document: faq-general, section: who-owns-the-box-on-the-wall-where-the-fiber-comes-in}
+  - id: q021
+    question: "cancelling - what do i have to send back and when do i get the last bill"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: returning-equipment, section: what-to-return-and-what-stays}
+          - {document: cancelling-service, section: returning-equipment}
+      - any_of:
+          - {document: final-bill, section: what-the-final-bill-contains}
+          - {document: cancelling-service, section: the-final-bill}
+  - id: q022
+    question: "the outage in my area lasted 3 days, how much credit is that and does someone have to approve it"
+    category: multi_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: outage-credits, section: amount-per-day}
+          - {document: outage-credits, section: examples}
+      - any_of:
+          - {document: service-credit-policy, section: approval}
+          - {document: credit-approval-process, section: which-credits-need-approval}
+  - id: q023
+    question: "technician never showed up yesterday, can i rebook and get something for the trouble"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: missed-appointments, section: technician-missed-the-window}
+      - {document: rescheduling-appointments, section: moving-an-appointment}
+  - id: q024
+    question: "autopay failed and now my bill is overdue, is there a late fee"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: autopay, section: failed-autopay-charges}
+      - {document: late-payments, section: no-late-fee}
+  - id: q025
+    question: "red light on the fiber box and nothing works, i need someone to come out"
+    category: multi_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: red-los-light, section: step-3-book-a-technician}
+          - {document: nw-ont2-lights, section: los-red}
+      - {document: booking-appointments, section: how-to-book}
+  - id: q026
+    question: "smart plug wont connect and i have the old black router"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: smart-home-devices, section: setup-on-the-nw-g5e}
+      - {document: wifi-bands, section: how-the-nw-g5e-handles-the-bands}
+  - id: q027
+    question: "wifi is weak upstairs, can i get an extender and what does it cost"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: wifi-range, section: step-3-add-mesh-extenders-nw-g5-only}
+      - any_of:
+          - {document: nw-m2-mesh-setup, section: who-gets-one-and-what-it-costs}
+          - {document: plans-catalogue, section: what-the-monthly-price-includes}
+  - id: q028
+    question: "why is there a professional installation charge on my first bill, and when will my outage credit show up"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: one-off-charges, section: professional-installation}
+          - {document: installation-options, section: professional-installation}
+      - {document: credits-on-invoice, section: when-a-credit-appears}
+  - id: q029
+    question: "speed test on wifi says 400 on the gig plan, is that normal or should i complain"
+    category: multi_document
+    split: heldout
+    relevant:
+      - {document: speed-test-method, section: testing-on-wi-fi}
+      - {document: advertised-speeds, section: why-wi-fi-is-slower-than-wired}
+  - id: q030
+    question: "the power went out on our street and now the internet is down, is that an outage"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: after-power-cut, section: area-power-cuts}
+      - {document: outage-status, section: if-nothing-is-listed}
+  - id: q031
+    question: "im fighting a charge on my bill, is it still gonna get taken automatically"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: disputing-a-charge, section: paying-while-a-dispute-is-open}
+      - {document: autopay, section: disputed-amounts}
+  - id: q032
+    question: "my internet keeps cutting out every night around 8"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: evening-disconnects, section: causes-of-whole-connection-drops}
+          - {document: evening-disconnects, section: check-the-connection-history}
+          - {document: evening-disconnects, section: confirm-what-the-customer-means}
+  - id: q033
+    question: "net is super slow at night when everyones streaming"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: evening-slowdowns, section: separate-wi-fi-from-the-network}
+          - {document: evening-slowdowns, section: improving-evening-wi-fi}
+          - {document: evening-slowdowns, section: questions-to-ask}
+  - id: q034
+    question: "the little box where the fiber comes in has a red light"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-ont2-lights, section: los-red}
+          - {document: red-los-light, section: introduction}
+          - {document: red-los-light, section: step-1-check-for-an-area-outage}
+  - id: q035
+    question: "how come im paying for last month"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: billing-cycle-and-due-dates, section: common-questions}
+          - {document: billing-cycle-and-due-dates, section: when-invoices-are-issued}
+  - id: q036
+    question: "can you knock some money off my bill, the wifi has been garbage all week"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: service-credit-policy, section: when-a-credit-is-appropriate}
+  - id: q037
+    question: "missed my bill this month whats gonna happen"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: late-payments, section: the-timeline}
+  - id: q038
+    question: "do i have to sign up for a year"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: contract-terms, section: no-minimum-term}
+          - {document: faq-general, section: is-there-a-contract-or-minimum-term}
+  - id: q039
+    question: "is it actually unlimited or do you cap me after a certain amount"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: faq-general, section: is-there-a-data-cap}
+          - {document: fair-use, section: what-customers-can-do}
+  - id: q040
+    question: "my ps5 lags like crazy online"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: gaming-latency, section: wired-connection-first}
+          - {document: gaming-latency, section: questions-to-ask}
+          - {document: gaming-latency, section: port-forwarding-and-nat-type}
+  - id: q041
+    question: "zoom freezes every time i share my screen"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: video-call-quality, section: upload-matters}
+          - {document: video-call-quality, section: improve-the-wi-fi}
+          - {document: video-call-quality, section: questions-to-ask}
+  - id: q042
+    question: "printer wont get on the wifi but everything else is fine"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: one-device-cannot-connect, section: device-does-not-see-the-network}
+          - {document: one-device-cannot-connect, section: questions-to-ask-first}
+  - id: q043
+    question: "some websites work and others just spin forever"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: websites-not-loading, section: narrow-it-down}
+          - {document: websites-not-loading, section: flush-the-dns-cache-on-the-device}
+          - {document: websites-not-loading, section: check-the-gateway-first}
+  - id: q044
+    question: "after the storm knocked the power out the internet never came back"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: after-power-cut, section: restart-in-the-right-order}
+          - {document: after-power-cut, section: check-the-power-to-our-equipment}
+          - {document: after-power-cut, section: questions-to-ask}
+  - id: q045
+    question: "the tech is coming tomorow but i cant be home"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: rescheduling-appointments, section: moving-an-appointment}
+          - {document: rescheduling-appointments, section: the-2-hours-rule}
+  - id: q046
+    question: "can i keep my internet if i move across town"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: moving-home, section: step-1-check-the-new-address}
+          - {document: moving-home, section: introduction}
+          - {document: new-address-availability, section: running-the-check}
+  - id: q047
+    question: "i want to quit northwind"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: cancelling-service, section: taking-the-request}
+          - {document: cancelling-service, section: introduction}
+  - id: q048
+    question: "forgot the wifi password"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: faq-wifi-password, section: where-do-i-find-my-wi-fi-name-and-password}
+  - id: q049
+    question: "random text says theyll shut my internet off today unless i send them gift cards, is that you guys??"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: faq-account-security, section: i-received-a-message-asking-me-to-confirm-my-details-is-it-real}
+  - id: q050
+    question: "whats the cheapest plan"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: plans-catalogue, section: current-plans}
+  - id: q051
+    question: "the light on my modem is blinking orange"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-g5-overview, section: light-bar-meanings}
+          - {document: gateway-firmware-updates, section: flashing-amber-outside-the-update-window}
+          - {document: nw-g5e-overview, section: the-four-lights}
+  - id: q052
+    question: "the last agent said the credit would go back on my card"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: service-credit-policy, section: introduction}
+          - {document: credits-on-invoice, section: introduction}
+          - {document: credits-on-invoice, section: questions-to-expect}
+  - id: q053
+    question: "is it bad to keep the router in a cupboard"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-g5-overview, section: placement}
+          - {document: nw-g5-error-codes, section: e-107-overheating}
+          - {document: nw-g5e-overview, section: placement}
+  - id: q054
+    question: "can i talk to an actual human"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: faq-general, section: when-can-i-reach-a-person}
+  - id: q055
+    question: "paying for 2 gig but my laptop only ever gets about 940"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: advertised-speeds, section: device-and-cable-limits}
+          - {document: speed-test-method, section: reading-the-results}
+          - {document: slow-speeds, section: common-causes}
+  - id: q056
+    question: "does someone have to come install it or can i just do it myself"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: installation-options, section: self-install-kit}
+  - id: q057
+    question: "internet just dies randomly a few times a day"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: intermittent-drops, section: check-the-connection-history}
+          - {document: intermittent-drops, section: questions-to-ask-first}
+  - id: q058
+    question: "what day does my bill come out"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: billing-cycle-and-due-dates, section: when-invoices-are-issued}
+  - id: q059
+    question: "how long do i have to pay once the bill shows up"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: billing-cycle-and-due-dates, section: when-payment-is-due}
+  - id: q060
+    question: "can i move my bill to later in the month, the 1st is bad for me"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: billing-cycle-and-due-dates, section: changing-the-billing-date}
+  - id: q061
+    question: "how do i make it just take the money automatically every month"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: autopay, section: setting-up-autopay}
+  - id: q062
+    question: "can i pay with my visa or is it bank only"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: payment-methods, section: accepted-methods}
+  - id: q063
+    question: "how many times am i allowed to switch plans"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: changing-plans, section: the-30-day-limit}
+          - {document: faq-general, section: how-often-can-i-change-my-plan}
+  - id: q064
+    question: "if i go down to a cheaper plan when does it kick in"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: changing-plans, section: downgrades}
+  - id: q065
+    question: "How much does professional installation cost?"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: installation-options, section: professional-installation}
+          - {document: one-off-charges, section: professional-installation}
+          - {document: one-off-charges, section: the-charges}
+  - id: q066
+    question: "what happens if i still havent paid a month after its due, do you cut me off"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: late-payments, section: the-timeline}
+  - id: q067
+    question: "what times can the tech come"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: booking-appointments, section: booking-rules}
+  - id: q068
+    question: "how far out can i schedule the tech guy"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: booking-appointments, section: booking-rules}
+  - id: q069
+    question: "How late can I still cancel a technician appointment?"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: rescheduling-appointments, section: the-2-hours-rule}
+          - {document: rescheduling-appointments, section: cancelling-an-appointment}
+  - id: q070
+    question: "do i need to be there when your guy comes or can i leave a key"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: technician-visit, section: before-the-visit}
+          - {document: booking-appointments, section: what-to-tell-the-customer}
+  - id: q071
+    question: "do i have to pay for the repair guy to come out"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: technician-visit, section: cost}
+          - {document: one-off-charges, section: the-charges}
+  - id: q072
+    question: "What happens if the technician misses the appointment?"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: missed-appointments, section: technician-missed-the-window}
+  - id: q073
+    question: "how do you work out what i get back for the outage"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: outage-credits, section: amount-per-day}
+          - {document: outage-credits, section: examples}
+  - id: q074
+    question: "can any rep give me money off or does a manager have to ok it"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: credit-approval-process, section: which-credits-need-approval}
+          - {document: service-credit-policy, section: approval}
+  - id: q075
+    question: "whats the most you guys will take off my bill in a month"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: service-credit-policy, section: hard-limits}
+          - {document: credit-approval-process, section: hard-limits}
+  - id: q076
+    question: "when do you do your maintenance stuff, i dont want it in the middle of my work calls"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: planned-maintenance, section: when-planned-work-happens}
+          - {document: outage-status, section: planned-maintenance}
+  - id: q077
+    question: "How often are updates given during an outage?"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: outage-communication, section: update-cadence}
+  - id: q078
+    question: "cancelled last week, how do i send the router back"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: returning-equipment, section: how-to-return}
+  - id: q079
+    question: "what if i just keep the router after cancelling, do i get charged"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: returning-equipment, section: unreturned-equipment-charges}
+          - {document: cancelling-service, section: returning-equipment}
+          - {document: one-off-charges, section: the-charges}
+  - id: q080
+    question: "are your speeds the same both ways? i upload a lot of video"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: plans-catalogue, section: symmetric-speeds}
+          - {document: faq-general, section: is-the-upload-as-fast-as-the-download}
+  - id: q081
+    question: "whats the right way to check my speed, the numbers keep jumping around"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: speed-test-method, section: running-the-test}
+  - id: q082
+    question: "moving to a new place, can you tell me if you cover that street"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: new-address-availability, section: running-the-check}
+          - {document: moving-home, section: step-1-check-the-new-address}
+  - id: q083
+    question: "theres a charge on my bill i dont recognise, how do i fight it"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: disputing-a-charge, section: recording-a-dispute}
+  - id: q084
+    question: "whats on the last bill after i cancel"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: final-bill, section: what-the-final-bill-contains}
+  - id: q085
+    question: "can i plug in my own netgear instead of yours"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: own-router-bridge-mode, section: what-we-support}
+          - {document: faq-general, section: can-i-use-my-own-router}
+  - id: q086
+    question: "What should I do if one website does not load?"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: websites-not-loading, section: one-website-fails}
+  - id: q087
+    question: "why does my wifi list show my network twice, one ending in 5G"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: faq-wifi-password, section: why-do-i-have-two-wi-fi-networks}
+          - {document: wifi-bands, section: how-the-nw-g5e-handles-the-bands}
+  - id: q088
+    question: "What information should be collected before a problem is escalated?"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: before-escalating, section: always}
+  - id: q089
+    question: "do you offer tv or streaming bundles"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q090
+    question: "can i add a home phone line"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q091
+    question: "what plans do you have for offices"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: q092
+    question: "can i put my service on hold for the winter while im away"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q093
+    question: "is there a referral bonus if my neighbour signs up"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q094
+    question: "do you support ipv6"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: q095
+    question: "where is your head office"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q096
+    question: "how many devices can be connected to the wifi at the same time"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q097
+    question: "do you sell mobile phone plans"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: q098
+    question: "can i get a student discount"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q099
+    question: "is there a store i can walk into"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q100
+    question: "can i get my invoices posted to me on paper"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q101
+    question: "how do i set up chromecast on my tv"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: q102
+    question: "what is the latency to servers in europe"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: q103
+    question: "can i get a second gateway for my garage office"
+    category: unanswerable
+    split: dev
+    relevant: []

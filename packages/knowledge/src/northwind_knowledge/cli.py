@@ -5,6 +5,8 @@
     uv run northwind-knowledge ingest [--profile P] [--model M] [--dimensions N]
     uv run northwind-knowledge ingest --provider fake
     uv run northwind-knowledge search "my internet drops every evening" [-k 5]
+    uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid
+    uv run northwind-knowledge overlap
 
 `validate` checks every document's front matter and structure, then its consistency
 with the backoffice and the agent policy (facts.py). It prints every problem and
@@ -16,6 +18,15 @@ makes paid API calls, but only for chunks that have no embedding yet; `--dry-run
 reports how many inputs and characters would be embedded without calling anything.
 `--provider fake` uses the offline test embeddings.
 
+`eval` runs configurations (presets in evaluation/runner.py) over one split of the
+question set and writes a dated folder under results/retrieval/. It refuses to run
+with uncommitted changes (outside results/) unless --allow-dirty, which is recorded.
+The held-out split needs --confirm-heldout and a reviewed question set, and runs only
+once per question set version.
+
+`overlap` prints how much the questions' wording overlaps with their labelled
+sections, per category (evaluation/overlap.py). Local only: no connection, no API.
+
 `search` prints keyword, vector and hybrid results side by side. Vector and hybrid
 search embed the query, which is one small paid call with the OpenAI provider; use
 `--provider fake` against a database ingested with `--provider fake` to stay offline.
@@ -25,7 +36,10 @@ Paths are relative to the current directory; run commands from the repository ro
 
 import argparse
 import asyncio
+import shutil
+import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -42,6 +56,23 @@ from northwind_knowledge.embeddings import (
     EmbeddingProvider,
     FakeEmbeddings,
     OpenAIEmbeddings,
+)
+from northwind_knowledge.evaluation.dataset import (
+    DEFAULT_DATASET,
+    DatasetError,
+    Split,
+    load_dataset,
+)
+from northwind_knowledge.evaluation.overlap import question_overlaps, summarise_overlap
+from northwind_knowledge.evaluation.runner import (
+    DEFAULT_RESULTS_DIR,
+    PRESETS,
+    CoverageError,
+    RunContext,
+    previous_heldout_runs,
+    run_evaluation,
+    with_fake_embeddings,
+    write_run,
 )
 from northwind_knowledge.facts import check_documents
 from northwind_knowledge.ingest import IngestReport, ingest
@@ -186,6 +217,120 @@ async def _search(args: argparse.Namespace) -> int:
     return 0
 
 
+def _git(*args: str) -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git is needed to record the commit of an evaluation run")
+    # Fixed arguments, no shell: nothing from the user reaches the command line.
+    return subprocess.run(  # noqa: S603
+        [git, *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+async def _eval(args: argparse.Namespace, argv: list[str]) -> int:
+    try:
+        settings = KnowledgeSettings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+    try:
+        documents = load_documents(args.knowledge_base)
+        dataset = load_dataset(args.dataset, documents)
+    except (KnowledgeBaseError, DatasetError) as exc:
+        sys.stderr.write("".join(f"{problem}\n" for problem in exc.problems))
+        return 1
+
+    split = Split(args.split)
+    commit = _git("rev-parse", "HEAD")
+    # Results are written under results/, so earlier result folders do not count.
+    dirty = bool(_git("status", "--porcelain", "--", ".", ":(exclude)results"))
+    if dirty and not args.allow_dirty:
+        sys.stderr.write(
+            "Uncommitted changes: commit first so the run names the exact code, or pass"
+            " --allow-dirty (recorded in the results).\n"
+        )
+        return 2
+    if split is Split.HELDOUT:
+        if not args.confirm_heldout:
+            sys.stderr.write(
+                "The held-out split is run once, for the final comparison;"
+                " pass --confirm-heldout.\n"
+            )
+            return 2
+        if not dataset.reviewed:
+            sys.stderr.write("The question set is not marked reviewed; review it first.\n")
+            return 2
+        if earlier := previous_heldout_runs(args.results_dir, dataset):
+            sys.stderr.write(
+                f"Version {dataset.version} of the question set already has a held-out run:"
+                f" {', '.join(str(p) for p in earlier)}\n"
+            )
+            return 2
+    if not dataset.reviewed:
+        sys.stderr.write("Note: the question set is not yet marked reviewed.\n")
+
+    configs = [PRESETS[name] for name in args.config]
+    if args.provider == "fake":
+        configs = [with_fake_embeddings(c) for c in configs]
+    elif settings.openai_api_key is None and any(c.method.value != "keyword" for c in configs):
+        sys.stderr.write("OPENAI_API_KEY is not set; it is needed for --provider openai.\n")
+        return 2
+
+    opened: list[OpenAIEmbeddings] = []
+
+    def providers(model: str, dimensions: int) -> EmbeddingProvider:
+        if args.provider == "fake":
+            return FakeEmbeddings(dimensions=dimensions, model=model)
+        if settings.openai_api_key is None:
+            raise RuntimeError("OPENAI_API_KEY is not set")
+        provider = OpenAIEmbeddings(settings.openai_api_key.get_secret_value(), model, dimensions)
+        opened.append(provider)
+        return provider
+
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        run = await run_evaluation(session_factory(engine), dataset, split, configs, providers)
+    except CoverageError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 2
+    finally:
+        await engine.dispose()
+        for provider in opened:
+            await provider.close()
+
+    context = RunContext(
+        command="uv run northwind-knowledge " + " ".join(argv),
+        commit=commit,
+        dirty=dirty,
+        created_at=datetime.now(UTC),
+    )
+    folder = write_run(args.results_dir, run, dataset, documents, context)
+    summary = (folder / "summary.md").read_text()
+    overall = summary.split("## Overall\n\n", 1)[1].split("\n\n", 1)[0]
+    sys.stdout.write(f"{overall}\n\nWrote {folder}\n")
+    return 0
+
+
+def _overlap(args: argparse.Namespace) -> int:
+    try:
+        documents = load_documents(args.knowledge_base)
+        dataset = load_dataset(args.dataset, documents)
+    except (KnowledgeBaseError, DatasetError) as exc:
+        sys.stderr.write("".join(f"{problem}\n" for problem in exc.problems))
+        return 1
+    summary = summarise_overlap(question_overlaps(dataset, documents))
+    lines = [
+        f"Question set {args.dataset} version {dataset.version} (sha256 {dataset.sha256[:12]})",
+        "| Category | Questions | Mean overlap | Above 60% |",
+        "|---|---|---|---|",
+    ]
+    lines += [
+        f"| {name} | {s.questions} | {s.mean:.0%} | {s.above_60} |" for name, s in summary.items()
+    ]
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
 _COLUMN = 40
 
 
@@ -241,6 +386,26 @@ def main(argv: list[str] | None = None) -> int:
     search_cmd.add_argument(
         "--include-superseded", action="store_true", help="also search superseded documents"
     )
+    eval_cmd = commands.add_parser("eval", help="evaluate retrieval configurations")
+    eval_cmd.add_argument("--split", choices=[s.value for s in Split], required=True)
+    eval_cmd.add_argument(
+        "--config",
+        action="append",
+        choices=sorted(PRESETS),
+        required=True,
+        help="repeat to compare several configurations in one run",
+    )
+    eval_cmd.add_argument("--provider", choices=["openai", "fake"], default="openai")
+    eval_cmd.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    eval_cmd.add_argument("--knowledge-base", type=Path, default=DEFAULT_KNOWLEDGE_BASE)
+    eval_cmd.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
+    eval_cmd.add_argument("--allow-dirty", action="store_true")
+    eval_cmd.add_argument("--confirm-heldout", action="store_true")
+    overlap_cmd = commands.add_parser(
+        "overlap", help="word overlap between questions and their labelled sections"
+    )
+    overlap_cmd.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    overlap_cmd.add_argument("--knowledge-base", type=Path, default=DEFAULT_KNOWLEDGE_BASE)
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -249,6 +414,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_ingest(args))
     if args.command == "search":
         return asyncio.run(_search(args))
+    if args.command == "overlap":
+        return _overlap(args)
+    if args.command == "eval":
+        return asyncio.run(_eval(args, sys.argv[1:] if argv is None else argv))
     raise AssertionError(f"unhandled command {args.command}")
 
 
