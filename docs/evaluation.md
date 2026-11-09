@@ -72,6 +72,26 @@ All metrics use the top 10 results and count answer parts (label groups). A part
 
 Every metric is reported overall and per category, as the mean over the scored questions. Unit tests check each metric against small examples computed by hand (`packages/knowledge/tests/unit/test_knowledge_metrics.py`).
 
+## Uncertainty
+
+With about 60 scored questions per split, a few questions going one way or the other move a metric by several points. Every summary therefore reports, for recall@5 and MRR:
+
+- **95% bootstrap confidence intervals:** the questions are resampled with replacement 2,000 times with a fixed seed (20261109), the mean is recomputed each time, and the interval runs from the 2.5th to the 97.5th percentile of those means.
+- **Paired comparisons** between every pair of configurations in a run:
+  - Per-question wins, losses and ties.
+  - The difference of the means with a paired bootstrap interval: each resample uses the same questions for both configurations.
+
+A difference counts as **supported** only when its paired interval excludes 0. Otherwise it may be chance on this set, and it is not used to choose between configurations.
+
+The statistics are computed from `per_question.jsonl` alone (`northwind_knowledge.evaluation.stats`), so they can be recomputed for a saved run without new searches or API calls:
+
+```sh
+uv run northwind-knowledge report results/retrieval/<run>
+uv run northwind-knowledge compare results/retrieval/<run> results/retrieval/<run> --out results/retrieval/comparisons/<name>.md
+```
+
+`compare` pairs configurations from several runs on the same question set version and split; it refuses runs on different question sets.
+
 ## Running an evaluation
 
 Prerequisites:
@@ -91,6 +111,7 @@ Configurations are named presets in `packages/knowledge/src/northwind_knowledge/
 | `vector`, `hybrid` | vector, hybrid | default: `text-embedding-3-small`, 1536 dimensions, contextual header on |
 | `vector-plain`, `hybrid-plain` | vector, hybrid | contextual header off (profile `sections-2000-plain`) |
 | `vector-large`, `hybrid-large` | vector, hybrid | `text-embedding-3-large`, 3072 dimensions |
+| `vector-large-1536` | vector | `text-embedding-3-large` shortened to 1536 dimensions |
 | `vector-small-512`, `hybrid-small-512` | vector, hybrid | `text-embedding-3-small` shortened to 512 dimensions |
 
 Each run writes `results/retrieval/<UTC time>_<split>_<commit>/`:

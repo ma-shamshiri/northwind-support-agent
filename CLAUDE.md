@@ -80,6 +80,7 @@ git config core.hooksPath .githooks
 | Validate the knowledge base | `uv run northwind-knowledge validate` |
 | Ingest the knowledge base | `uv run northwind-knowledge ingest --dry-run` first; real run calls OpenAI (paid, needs approval); `--provider fake` offline |
 | Evaluate retrieval | `uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid` (commit first; held-out split once only) |
+| Recompute or compare saved runs | `uv run northwind-knowledge report <run>`; `... compare <run> ... --out <file>` (no API calls) |
 | Compare search methods | `uv run northwind-knowledge search "<query>"` (one small OpenAI call; `--provider fake` offline) |
 | Create an operator account | `uv run northwind-api create-operator` (reads `OPERATOR_EMAIL`, `OPERATOR_PASSWORD`) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |

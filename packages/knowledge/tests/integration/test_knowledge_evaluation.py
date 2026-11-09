@@ -16,6 +16,8 @@ from northwind_knowledge.evaluation.runner import (
     PRESETS,
     CoverageError,
     RunContext,
+    compare_runs,
+    refresh_run,
     run_evaluation,
     with_fake_embeddings,
     write_run,
@@ -167,3 +169,57 @@ def test_heldout_needs_confirmation_review_and_a_first_run(
     # A second held-out run on the same version is refused.
     assert _eval(tmp_path, *arguments) == 2
     assert "already has a held-out run" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("ingested")
+async def test_statistics_are_written_and_recomputed_identically(
+    sessions: Sessions, tmp_path: Path
+) -> None:
+    documents = load_documents(KNOWLEDGE_BASE)
+    dataset = load_dataset(DATASET, documents)
+    run = await run_evaluation(sessions, dataset, Split.DEV, CONFIGS, _fake)
+    context = RunContext("uv run northwind-knowledge eval", "b" * 40, False, datetime.now(UTC))
+    folder = write_run(tmp_path / "results", run, dataset, documents, context)
+
+    meta = json.loads((folder / "run.json").read_text())
+    stats = meta["statistics"]
+    assert stats["resamples"] >= 1000
+    assert set(stats["intervals"]) == {"keyword", "vector", "hybrid"}
+    mrr = stats["intervals"]["vector"]["mrr"]
+    assert mrr["low"] <= mrr["mean"] <= mrr["high"]
+    assert mrr["mean"] == pytest.approx(meta["configs"][1]["overall"]["mrr"], abs=1e-4)
+    assert [(c["a"], c["b"]) for c in stats["comparisons"]] == [
+        ("keyword", "vector"),
+        ("keyword", "hybrid"),
+        ("vector", "hybrid"),
+    ]
+    pair = stats["comparisons"][0]["mrr"]
+    assert pair["wins"] + pair["losses"] + pair["ties"] == stats["comparisons"][0]["questions"]
+    summary = (folder / "summary.md").read_text()
+    assert "## Uncertainty (95% bootstrap intervals)" in summary
+    assert "## Paired comparisons" in summary
+
+    # Recomputing from the saved per-question records gives the same numbers.
+    refresh_run(folder, "uv run northwind-knowledge report <run>")
+    again = json.loads((folder / "run.json").read_text())["statistics"]
+    assert again.pop("computed_by") == "uv run northwind-knowledge report <run>"
+    assert again == stats
+    assert "Statistics recomputed from `per_question.jsonl`" in (folder / "summary.md").read_text()
+
+    # Two runs compare across folders; a name in both gets its folder as a suffix.
+    second = write_run(
+        tmp_path / "results",
+        run,
+        dataset,
+        documents,
+        RunContext("uv run northwind-knowledge eval", "c" * 40, False, datetime.now(UTC)),
+    )
+    text = compare_runs([folder, second], "uv run northwind-knowledge compare")
+    assert f"| keyword ({folder.name}) |" in text
+    assert "| A | B | n |" in text
+
+    other = json.loads((second / "run.json").read_text())
+    other["dataset"]["sha256"] = "0" * 64
+    (second / "run.json").write_text(json.dumps(other))
+    with pytest.raises(ValueError, match="same question set"):
+        compare_runs([folder, second], "uv run northwind-knowledge compare")

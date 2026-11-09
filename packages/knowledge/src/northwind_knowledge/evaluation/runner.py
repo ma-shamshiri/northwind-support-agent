@@ -8,7 +8,8 @@ under `results/retrieval/`:
   all summary metrics
 - `per_question.jsonl`: per configuration and question, the top 10 chunks, the rank
   of each label and the question's metrics
-- `summary.md`: the tables, with how the question set was built
+- `summary.md`: the tables, with how the question set was built, 95% bootstrap
+  intervals for recall@5 and MRR, and paired per-question comparisons (stats.py)
 
 These folders are committed: they are the evidence behind any number quoted.
 
@@ -48,6 +49,13 @@ from northwind_knowledge.evaluation.metrics import (
     Summary,
     score,
     summarise,
+)
+from northwind_knowledge.evaluation.stats import (
+    CONFIDENCE,
+    RESAMPLES,
+    SEED,
+    bootstrap_interval,
+    paired_comparison,
 )
 from northwind_knowledge.models import KbChunk, KbEmbedding
 from northwind_knowledge.retrieval import Method, RetrievalConfig, RetrievedChunk, search
@@ -97,6 +105,8 @@ def _presets() -> dict[str, EvalConfig]:
         # A second model, and a shortened vector of the default model.
         EvalConfig("vector-large", Method.VECTOR, model=large, dimensions=3072),
         EvalConfig("hybrid-large", Method.HYBRID, model=large, dimensions=3072),
+        # The large model shortened to the small model's size.
+        EvalConfig("vector-large-1536", Method.VECTOR, model=large, dimensions=1536),
         EvalConfig("vector-small-512", Method.VECTOR, dimensions=512),
         EvalConfig("hybrid-small-512", Method.HYBRID, dimensions=512),
     ]
@@ -332,13 +342,13 @@ def write_run(
             for r in run.results
         ],
     }
+    records = [
+        _question_json(result.config, item) for result in run.results for item in result.questions
+    ]
+    meta["statistics"] = compute_statistics(records, [r.config.name for r in run.results])
     (folder / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
-
     with (folder / "per_question.jsonl").open("w") as out:
-        for result in run.results:
-            for item in result.questions:
-                out.write(json.dumps(_question_json(result.config, item)) + "\n")
-
+        out.writelines(json.dumps(record) + "\n" for record in records)
     (folder / "summary.md").write_text(render_summary(meta))
     return folder
 
@@ -433,6 +443,15 @@ def render_summary(meta: dict[str, Any]) -> str:
         lines += [f"### {category}", "", header, rule]
         lines += [_metric_row(c["name"], c["by_category"][category]) for c in meta["configs"]]
         lines.append("")
+    if "statistics" in meta:
+        lines += _statistics_markdown(meta["statistics"])
+        if "computed_by" in meta["statistics"]:
+            lines += [
+                "",
+                "Statistics recomputed from `per_question.jsonl` after the run, without new"
+                f" searches or API calls: `{meta['statistics']['computed_by']}`.",
+            ]
+        lines.append("")
     lines += ["## Search latency (ms, excluding query embedding)", ""]
     lines += ["| Configuration | p50 | p95 | max |", "|---|---|---|---|"]
     for config in meta["configs"]:
@@ -450,3 +469,156 @@ def render_summary(meta: dict[str, Any]) -> str:
         for config in meta["configs"]
     ]
     return "\n".join(lines) + "\n"
+
+
+# --- Statistics from per-question records ----------------------------------------
+
+STAT_METRICS = ("recall@5", "mrr")
+
+
+def _per_question(records: Sequence[dict[str, Any]], config: str) -> dict[str, dict[str, float]]:
+    """Scored questions of one configuration: id -> {recall@5, mrr}."""
+    return {
+        r["id"]: {"recall@5": r["metrics"]["recall@5"], "mrr": r["metrics"]["reciprocal_rank"]}
+        for r in records
+        if r["config"] == config and "metrics" in r
+    }
+
+
+def compute_statistics(records: Sequence[dict[str, Any]], configs: Sequence[str]) -> dict[str, Any]:
+    """Bootstrap intervals per configuration and paired comparisons between every pair,
+    computed only from per-question records, so saved runs can be recomputed."""
+    values = {name: _per_question(records, name) for name in configs}
+    intervals = {
+        name: {
+            metric: vars(bootstrap_interval([q[metric] for q in per.values()]))
+            for metric in STAT_METRICS
+        }
+        for name, per in values.items()
+    }
+    comparisons = []
+    for i, a in enumerate(configs):
+        for b in configs[i + 1 :]:
+            ids = sorted(values[a].keys() & values[b].keys())
+            entry: dict[str, Any] = {"a": a, "b": b, "questions": len(ids)}
+            for metric in STAT_METRICS:
+                result = paired_comparison(
+                    [values[a][q][metric] for q in ids], [values[b][q][metric] for q in ids]
+                )
+                entry[metric] = {
+                    "wins": result.wins,
+                    "losses": result.losses,
+                    "ties": result.ties,
+                    "difference": vars(result.difference),
+                    "supported": result.supported,
+                }
+            comparisons.append(entry)
+    return {
+        "method": "percentile bootstrap over questions; paired for comparisons",
+        "confidence": CONFIDENCE,
+        "resamples": RESAMPLES,
+        "seed": SEED,
+        "intervals": intervals,
+        "comparisons": comparisons,
+    }
+
+
+def refresh_run(folder: Path, command: str) -> None:
+    """Recomputes a saved run's statistics from its per-question records and rewrites
+    `summary.md`. Nothing is searched or embedded again; the recomputation is noted in
+    run.json and the summary."""
+    meta = json.loads((folder / "run.json").read_text())
+    lines = (folder / "per_question.jsonl").read_text().splitlines()
+    records = [json.loads(line) for line in lines]
+    meta["statistics"] = compute_statistics(records, [c["name"] for c in meta["configs"]])
+    meta["statistics"]["computed_by"] = command
+    (folder / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
+    (folder / "summary.md").write_text(render_summary(meta))
+
+
+def compare_runs(folders: Sequence[Path], command: str) -> str:
+    """A Markdown comparison of configurations from several runs on the same question
+    set version and split. A configuration name that occurs in more than one run is
+    suffixed with its run folder."""
+    metas = [json.loads((f / "run.json").read_text()) for f in folders]
+    if len({(m["dataset"]["sha256"], m["split"]) for m in metas}) != 1:
+        raise ValueError("runs must use the same question set (sha256) and split")
+    counts: dict[str, int] = {}
+    for meta in metas:
+        for config in meta["configs"]:
+            counts[config["name"]] = counts.get(config["name"], 0) + 1
+    names: list[str] = []
+    records: list[dict[str, Any]] = []
+    for folder, meta in zip(folders, metas, strict=True):
+        for line in (folder / "per_question.jsonl").read_text().splitlines():
+            record = json.loads(line)
+            if counts[record["config"]] > 1:
+                record["config"] = f"{record['config']} ({folder.name})"
+            records.append(record)
+        for config in meta["configs"]:
+            name = config["name"]
+            names.append(name if counts[name] == 1 else f"{name} ({folder.name})")
+    first = metas[0]
+    lines = [
+        f"# Retrieval comparison: {first['split']} split",
+        "",
+        f"- Command: `{command}`",
+        f"- Question set version {first['dataset']['version']}"
+        f" (sha256 `{first['dataset']['sha256'][:12]}`)",
+        "- Runs:",
+        *[
+            f"  - `{f.name}`: commit `{m['git']['commit'][:12]}`,"
+            f" configurations {', '.join(c['name'] for c in m['configs'])}"
+            for f, m in zip(folders, metas, strict=True)
+        ],
+        "",
+        *_statistics_markdown(compute_statistics(records, names)),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _interval_text(interval: dict[str, float]) -> str:
+    return f"{interval['mean']:.3f} [{interval['low']:.3f}, {interval['high']:.3f}]"
+
+
+def _signed_interval(interval: dict[str, float]) -> str:
+    return f"{interval['mean']:+.3f} [{interval['low']:+.3f}, {interval['high']:+.3f}]"
+
+
+def _statistics_markdown(stats: dict[str, Any]) -> list[str]:
+    confidence = f"{stats['confidence']:.0%}"
+    lines = [
+        f"## Uncertainty ({confidence} bootstrap intervals)",
+        "",
+        f"Questions resampled with replacement, {stats['resamples']} resamples, seed"
+        f" {stats['seed']}. Mean [low, high].",
+        "",
+        "| Configuration | Recall@5 | MRR |",
+        "|---|---|---|",
+    ]
+    for name, metrics in stats["intervals"].items():
+        lines.append(
+            f"| {name} | {_interval_text(metrics['recall@5'])} | {_interval_text(metrics['mrr'])} |"
+        )
+    if stats["comparisons"]:
+        lines += [
+            "",
+            "## Paired comparisons",
+            "",
+            "Per question, A against B on the same questions: wins / losses / ties, and the"
+            f" difference of the means (A minus B) with its paired {confidence} interval."
+            " **Supported** means the interval excludes 0; otherwise the difference may be"
+            " chance on this set.",
+            "",
+            "| A | B | n | Recall@5 W/L/T | Recall@5 difference | MRR W/L/T | MRR difference |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for c in stats["comparisons"]:
+            cells = []
+            for metric in STAT_METRICS:
+                m = c[metric]
+                mark = " **supported**" if m["supported"] else ""
+                cells.append(f"{m['wins']}/{m['losses']}/{m['ties']}")
+                cells.append(_signed_interval(m["difference"]) + mark)
+            lines.append(f"| {c['a']} | {c['b']} | {c['questions']} | " + " | ".join(cells) + " |")
+    return lines

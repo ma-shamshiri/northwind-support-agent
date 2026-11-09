@@ -7,6 +7,8 @@
     uv run northwind-knowledge search "my internet drops every evening" [-k 5]
     uv run northwind-knowledge eval --split dev --config keyword --config vector --config hybrid
     uv run northwind-knowledge overlap
+    uv run northwind-knowledge report results/retrieval/<run>
+    uv run northwind-knowledge compare results/retrieval/<run> ... --out <file>.md
 
 `validate` checks every document's front matter and structure, then its consistency
 with the backoffice and the agent policy (facts.py). It prints every problem and
@@ -23,6 +25,11 @@ question set and writes a dated folder under results/retrieval/. It refuses to r
 with uncommitted changes (outside results/) unless --allow-dirty, which is recorded.
 The held-out split needs --confirm-heldout and a reviewed question set, and runs only
 once per question set version.
+
+`report` recomputes a saved run's statistics (bootstrap intervals, paired
+comparisons) from its per_question.jsonl and rewrites its summary.md. `compare` writes
+the same statistics across several runs on one question set and split. Neither
+searches or calls an API.
 
 `overlap` prints how much the questions' wording overlaps with their labelled
 sections, per category (evaluation/overlap.py). Local only: no connection, no API.
@@ -69,7 +76,9 @@ from northwind_knowledge.evaluation.runner import (
     PRESETS,
     CoverageError,
     RunContext,
+    compare_runs,
     previous_heldout_runs,
+    refresh_run,
     run_evaluation,
     with_fake_embeddings,
     write_run,
@@ -311,6 +320,24 @@ async def _eval(args: argparse.Namespace, argv: list[str]) -> int:
     return 0
 
 
+def _report(args: argparse.Namespace, argv: list[str]) -> int:
+    command = "uv run northwind-knowledge " + " ".join(argv)
+    if args.command == "report":
+        for folder in args.runs:
+            refresh_run(folder, command)
+            sys.stdout.write(f"Recomputed {folder / 'summary.md'}\n")
+        return 0
+    try:
+        text = compare_runs(args.runs, command)
+    except ValueError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 2
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(text)
+    sys.stdout.write(f"Wrote {args.out}\n")
+    return 0
+
+
 def _overlap(args: argparse.Namespace) -> int:
     try:
         documents = load_documents(args.knowledge_base)
@@ -406,6 +433,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     overlap_cmd.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     overlap_cmd.add_argument("--knowledge-base", type=Path, default=DEFAULT_KNOWLEDGE_BASE)
+    report_cmd = commands.add_parser(
+        "report", help="recompute a saved run's statistics and summary (no API calls)"
+    )
+    report_cmd.add_argument("runs", type=Path, nargs="+")
+    compare_cmd = commands.add_parser(
+        "compare", help="compare configurations across saved runs (no API calls)"
+    )
+    compare_cmd.add_argument("runs", type=Path, nargs="+")
+    compare_cmd.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -414,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_ingest(args))
     if args.command == "search":
         return asyncio.run(_search(args))
+    if args.command in ("report", "compare"):
+        return _report(args, sys.argv[1:] if argv is None else argv)
     if args.command == "overlap":
         return _overlap(args)
     if args.command == "eval":
