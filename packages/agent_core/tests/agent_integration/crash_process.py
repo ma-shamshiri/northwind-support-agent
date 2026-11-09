@@ -1,9 +1,10 @@
 """Child process for the process-kill crash test (test_agent_core_crash_resume.py).
 
-Runs one agent turn with the Postgres checkpointer and an in-process backoffice. When
-the tools node sends the credit, the process ends with os._exit: no exception, no
-cleanup, no chance for LangGraph to save anything on the way out, as with a killed
-pod or a power loss. Only what was committed before that moment survives.
+Runs one confirmed action request through the action graph with the Postgres
+checkpointer and an in-process backoffice. When `execute` sends the credit, the
+process ends with os._exit: no exception, no cleanup, no chance for LangGraph to save
+anything on the way out, as with a killed pod or a power loss. Only what was committed
+before that moment survives.
 
 Arguments arrive as one JSON object on stdin (not argv, so the test's throwaway tokens
 do not show in the process list). The child prints the idempotency key it sent, then
@@ -18,15 +19,13 @@ import uuid
 from typing import Any
 
 import httpx
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import SecretStr
 
+from agent_core.actions import ActionRunner
 from agent_core.backoffice import BackofficeClient
 from agent_core.checkpoints import open_pool
 from agent_core.context import AgentContext, KnowledgeResult
-from agent_core.graph import Agent
-from agent_core.testing import ScriptedChatModel, call
 from northwind_backoffice.config import Settings as BackofficeSettings
 from northwind_backoffice.main import create_app
 
@@ -60,14 +59,6 @@ class _NoHandoffs:
         raise AssertionError("not used")
 
 
-def _credit(messages: list[BaseMessage]) -> AIMessage:
-    result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
-    invoice = json.loads(result.text.split("\n")[1])[0]["id"]
-    return call(
-        "issue_credit", "credit", invoice_id=invoice, amount_cents=500, reason_code="service_issue"
-    )
-
-
 async def main(args: dict[str, Any]) -> None:
     settings = BackofficeSettings(
         _env_file=None,
@@ -81,7 +72,7 @@ async def main(args: dict[str, Any]) -> None:
         transport = _Killer(httpx.ASGITransport(app=app), after_commit=args["after_commit"])
         http = httpx.AsyncClient(transport=transport, base_url="http://backoffice.test")
         ctx = AgentContext(
-            thread_id=uuid.UUID(args["thread_id"]),
+            thread_id=uuid.uuid4(),
             account_id=uuid.UUID(args["account_id"]),
             backoffice=BackofficeClient(http, settings.agent_token),
             knowledge=_NoKnowledge(),
@@ -89,11 +80,12 @@ async def main(args: dict[str, Any]) -> None:
         )
         pool = open_pool(args["checkpoint_database_url"], max_size=2)
         await pool.open()
-        model = ScriptedChatModel(steps=[call("list_invoices", "inv"), _credit])
         # The pool is typed for tuple rows; dict_row is set in its connection kwargs.
-        agent = Agent(model, model_name="scripted", checkpointer=AsyncPostgresSaver(pool))  # type: ignore[arg-type]
-        await agent.run(ctx, "Please credit $5 for yesterday")
-    raise AssertionError("the turn should have been cut off")
+        runner = ActionRunner(AsyncPostgresSaver(pool))  # type: ignore[arg-type]
+        await runner.advance(
+            ctx, uuid.UUID(args["request_id"]), "issue_credit", args["arguments"], "confirmed"
+        )
+    raise AssertionError("the execution should have been cut off")
 
 
 if __name__ == "__main__":

@@ -3,12 +3,14 @@ and a mode the client can see."""
 
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import Engine, text
 
 from agent_core.context import KnowledgeHit
 from northwind_api.config import Settings
@@ -47,10 +49,16 @@ async def demo_client(
             yield client
 
 
-async def _ask(client: httpx.AsyncClient, scenario: str, content: str) -> list[Any]:
+async def _conversation(client: httpx.AsyncClient, scenario: str) -> tuple[dict[str, str], str]:
     session = await client.post("/v1/sessions/demo", json={"scenario": scenario})
     auth = {"Authorization": f"Bearer {session.json()['token']}"}
     thread_id = (await client.post("/v1/threads", json={}, headers=auth)).json()["id"]
+    return auth, thread_id
+
+
+async def _say(
+    client: httpx.AsyncClient, auth: dict[str, str], thread_id: str, content: str
+) -> list[Any]:
     response = await client.post(
         f"/v1/threads/{thread_id}/messages",
         json={"client_message_id": str(uuid.uuid4()), "content": content},
@@ -58,6 +66,16 @@ async def _ask(client: httpx.AsyncClient, scenario: str, content: str) -> list[A
     )
     assert response.status_code == 201, response.text
     return _events(response.text)
+
+
+async def _ask(client: httpx.AsyncClient, scenario: str, content: str) -> list[Any]:
+    auth, thread_id = await _conversation(client, scenario)
+    return await _say(client, auth, thread_id, content)
+
+
+def _reply(events: list[Any]) -> dict[str, Any]:
+    [reply] = events[-1][1]["replies"]
+    return dict(reply)
 
 
 async def test_the_mode_is_off_by_default_and_visible_without_a_session(
@@ -96,14 +114,52 @@ async def test_evening_disconnects_streams_activity_and_cites_what_it_searched(
     assert [c["document_id"] for c in reply["citations"]] == ["evening-disconnects"]
 
 
-async def test_a_large_credit_is_held_for_a_colleague(demo_client: httpx.AsyncClient) -> None:
-    events = await _ask(demo_client, "billing_question", "Can I get a credit for last week?")
+async def test_a_large_credit_is_confirmed_and_then_waits_for_a_colleague(
+    demo_client: httpx.AsyncClient, db_engine: Engine
+) -> None:
+    auth, thread_id = await _conversation(demo_client, "billing_question")
+    proposal = _reply(await _say(demo_client, auth, thread_id, "Can I get a credit for last week?"))
+    assert proposal["kind"] == "confirmation_request"
+    assert proposal["action_request_id"] is not None
+    assert "A $25.00 service credit on your invoice for" in proposal["content"]
+    assert "Shall I go ahead?" in proposal["content"]
+
+    events = await _say(demo_client, auth, thread_id, "Yes, please")
     labels = [data["label"] for kind, data in events if kind == "tool.activity"]
-    # The policy gate held the $25 credit: it never ran, so it shows no activity.
-    assert "Applying a credit to your account" not in labels
-    [reply] = events[-1][1]["replies"]
-    assert reply["kind"] == "approval_pending"
-    assert "colleague" in reply["content"]
+    assert labels == ["Carrying out your request"]
+    reply = _reply(events)
+    assert (reply["kind"], reply["action_request_id"]) == (
+        "approval_pending",
+        proposal["action_request_id"],
+    )
+    assert "waiting for a colleague's approval" in reply["content"]
+    with db_engine.connect() as conn:
+        status = conn.scalar(
+            text("SELECT status FROM action_requests WHERE id = :id"),
+            {"id": proposal["action_request_id"]},
+        )
+    assert status == "pending_approval"
+
+
+async def test_a_booking_offers_slots_asks_and_books_after_the_customer_confirms(
+    demo_client: httpx.AsyncClient,
+) -> None:
+    auth, thread_id = await _conversation(demo_client, "evening_disconnects")
+    offer = _reply(await _say(demo_client, auth, thread_id, "Please book a technician visit"))
+    assert offer["kind"] == "clarifying_question"
+    assert "Which one suits you?" in offer["content"]
+    # Readable local times, never "2026-11-10 08:00".
+    assert re.search(
+        r"1\. \w+day, \w+ \d+, (8 a\.m\. to noon|1 p\.m\. to 5 p\.m\.)", offer["content"]
+    )
+
+    proposal = _reply(await _say(demo_client, auth, thread_id, "The first one"))
+    assert proposal["kind"] == "confirmation_request"
+    assert "A technician visit on " in proposal["content"]
+
+    booked = _reply(await _say(demo_client, auth, thread_id, "Yes"))
+    assert booked["kind"] == "action_result"
+    assert booked["content"].startswith("Done: A technician visit on ")
 
 
 @pytest.mark.parametrize(
@@ -111,7 +167,6 @@ async def test_a_large_credit_is_held_for_a_colleague(demo_client: httpx.AsyncCl
     [
         ("billing_question", "Why is my bill so high this month?", "installation"),
         ("area_outage", "Is there an outage in my area?", "known outage"),
-        ("evening_disconnects", "Please book a technician visit", "booked a technician visit"),
         ("billing_question", "Hello", "tell me a little more"),
     ],
 )

@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -26,8 +26,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from agent_core import gate
-from agent_core.testing import ScriptedChatModel, respond
+from agent_core import actions
+from agent_core.testing import ScriptedChatModel, call, respond
 from northwind_api import leases, turns
 from northwind_api.config import Settings
 from northwind_api.leases import LeaseLostError
@@ -103,6 +103,14 @@ class _RecordCredits(httpx.AsyncBaseTransport):
         return await self.inner.handle_async_request(request)
 
 
+def _credit_on_first_invoice(messages: list[BaseMessage]) -> AIMessage:
+    result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
+    invoice = json.loads(result.text.split("\n")[1])[0]["id"]
+    return call(
+        "issue_credit", "credit", invoice_id=invoice, amount_cents=500, reason_code="service_issue"
+    )
+
+
 async def _running_turn(engine: Engine, thread_id: str) -> tuple[str, int]:
     with engine.connect() as conn:
         row = conn.execute(
@@ -124,12 +132,26 @@ async def test_a_turn_of_a_killed_process_is_taken_over_with_one_side_effect(
     db_engine: Engine,
 ) -> None:
     recorder = _RecordCredits(backoffice_transport)
-    # What the model says once the taken-over run continues after the credit.
-    chat_model.steps += [respond("Your $5 credit has been applied.", "action_result")]
+    chat_model.steps += [
+        # This process proposes the credit; the child process confirms it.
+        call("list_invoices", "inv"),
+        _credit_on_first_invoice,
+        respond("I can credit $5.00. Shall I go ahead?", "confirmation_request"),
+        # What the model says once the taken-over run continues after the credit.
+        respond("Your $5 credit has been applied.", "action_result"),
+    ]
     async with client_for(short_lease, recorder) as client:
         token = await _session(client)
         auth = _bearer(token)
         thread_id = await _thread(client, auth)
+        proposal = await client.post(
+            f"/v1/threads/{thread_id}/messages",
+            json={"client_message_id": str(uuid.uuid4()), "content": "Credit $5 for yesterday"},
+            headers=auth,
+        )
+        [asked] = proposal.json()["replies"]
+        request_id = asked["action_request_id"]
+        assert asked["kind"] == "confirmation_request"
         client_message_id = str(uuid.uuid4())
 
         child = await asyncio.create_subprocess_exec(
@@ -150,7 +172,8 @@ async def test_a_turn_of_a_killed_process_is_taken_over_with_one_side_effect(
             "token": token,
             "thread_id": thread_id,
             "client_message_id": client_message_id,
-            "content": "Please credit $5 for yesterday",
+            "content": "Yes please",
+            "request_id": request_id,
         }
         stdout, stderr = await asyncio.wait_for(
             child.communicate(json.dumps(arguments).encode()), timeout=60
@@ -209,7 +232,7 @@ async def test_a_turn_of_a_killed_process_is_taken_over_with_one_side_effect(
     # One credit: the taken-over run resent it with the same key, and the backoffice
     # replayed its stored result instead of crediting again.
     assert [c["amount_cents"] for c in credits.json()] == [500]
-    expected = gate.idempotency_key(uuid.UUID(thread_id), "credit")
+    expected = actions.action_key(uuid.UUID(request_id))
     assert sent_key == expected
     assert recorder.keys == [expected]
 

@@ -210,7 +210,12 @@ async def test_unknown_tool_and_unparseable_arguments_are_answered(
 async def test_plain_text_and_invalid_replies(offline_context: ContextFactory) -> None:
     agent, _ = _agent([AIMessage(content="Hello there.")])
     plain = await agent.run(offline_context(), "Hi")
-    assert plain.reply == {"reply": "Hello there.", "kind": "answer", "citations": []}
+    assert plain.reply == {
+        "reply": "Hello there.",
+        "kind": "answer",
+        "citations": [],
+        "action_request_id": None,
+    }
 
     agent, _ = _agent([call("respond", "c1", reply="Hi", kind="cheerful")])
     invalid = await agent.run(offline_context(), "Hi")
@@ -258,12 +263,27 @@ async def test_long_conversation_stays_within_the_window(offline_context: Contex
     assert sum(isinstance(m, HumanMessage) for m in await _messages(agent, ctx)) == turns
 
 
-@pytest.mark.parametrize("kind", ["answer", "action_result", "approval_pending", "handoff"])
-async def test_every_reply_kind_is_accepted(offline_context: ContextFactory, kind: str) -> None:
+@pytest.mark.parametrize("kind", ["answer", "clarifying_question", "no_information", "handoff"])
+async def test_reply_kinds_about_the_conversation_are_kept(
+    offline_context: ContextFactory, kind: str
+) -> None:
     agent, _ = _agent([respond("Done.", kind)])
     outcome = await agent.run(offline_context(), "Hi")
     assert outcome.reply is not None
     assert outcome.reply["kind"] == kind
+
+
+@pytest.mark.parametrize("kind", ["action_result", "approval_pending", "confirmation_request"])
+async def test_claims_about_actions_need_an_action_in_the_turn(
+    offline_context: ContextFactory, kind: str
+) -> None:
+    """A model that says it did something, or that something awaits approval, when no
+    action request changed in this turn: the customer sees a plain answer instead of
+    an "applied" or "under review" card (finding 1 of milestone A)."""
+    agent, _ = _agent([respond("I've passed this to a colleague.", kind)])
+    outcome = await agent.run(offline_context(), "Hi")
+    assert outcome.reply is not None
+    assert (outcome.reply["kind"], outcome.reply["action_request_id"]) == ("answer", None)
 
 
 class _LostTurnError(Exception):

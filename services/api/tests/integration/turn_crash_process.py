@@ -1,7 +1,8 @@
 """Child process for the turn takeover test (test_api_turn_leases.py).
 
-Runs the real API app with an in-process backoffice and posts one customer message.
-When the turn's credit has been committed by the backoffice, the process ends with
+Runs the real API app with an in-process backoffice and posts the customer's "yes" to
+a credit proposed earlier. The model confirms it, and the action graph sends the credit.
+When the credit has been committed by the backoffice, the process ends with
 os._exit: no exception, no cleanup, no lease release, as with a killed pod. The parent
 then takes the turn over through the API.
 
@@ -17,7 +18,6 @@ import sys
 from typing import Any
 
 import httpx
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from pydantic import SecretStr
 
 from agent_core.context import KnowledgeResult
@@ -48,14 +48,6 @@ class _NoKnowledge:
         raise AssertionError("not used")
 
 
-def _credit(messages: list[BaseMessage]) -> AIMessage:
-    result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
-    invoice = json.loads(result.text.split("\n")[1])[0]["id"]
-    return call(
-        "issue_credit", "credit", invoice_id=invoice, amount_cents=500, reason_code="service_issue"
-    )
-
-
 async def main(args: dict[str, Any]) -> None:
     backoffice = create_backoffice_app(
         BackofficeSettings(
@@ -75,7 +67,7 @@ async def main(args: dict[str, Any]) -> None:
         backoffice_agent_token=SecretStr(args["agent_token"]),
         turn_lease_seconds=args["lease_seconds"],
     )
-    model = ScriptedChatModel(steps=[call("list_invoices", "inv"), _credit])
+    model = ScriptedChatModel(steps=[call("confirm_action", "ok", request_id=args["request_id"])])
     async with backoffice.router.lifespan_context(backoffice):
         transport = _KillAfterCredit(httpx.ASGITransport(app=backoffice))
         app = create_app(

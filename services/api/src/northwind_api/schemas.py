@@ -127,6 +127,8 @@ class MessageOut(BaseModel):
     # failed) and the knowledge-base sections it cites.
     kind: str | None = None
     citations: list[CitationOut] | None = None
+    # The action request this message proposes or reports on (milestone B).
+    action_request_id: uuid.UUID | None = None
 
 
 class MessageListOut(BaseModel):

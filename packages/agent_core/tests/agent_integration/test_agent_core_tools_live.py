@@ -1,7 +1,8 @@
-"""Tools, identity injection and the policy gate against the real backoffice, in process.
+"""Tools, identity injection and action summaries against the real backoffice, in process.
 
-The graph (checkpoint 4) calls exactly these functions: parse_arguments, gate.review,
-then tools.execute with a key from gate.key_for.
+The conversation graph runs reads (parse_arguments, then tools.execute) and proposes
+writes (actions.describe). The action graph runs writes with tools.execute and the
+request's key; these tests call execute directly for writes, as the action graph does.
 """
 
 import uuid
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from agent_core import gate
+from agent_core import actions, gate
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
 from agent_core.tools import ToolArgs, ToolResult, execute, parse_arguments
@@ -35,15 +36,11 @@ async def _run(
     arguments: dict[str, Any],
     *,
     call_id: str = "call_1",
-    credited: int = 0,
 ) -> ToolResult:
-    """What the graph does for one tool call: parse, gate, then execute with a key."""
+    """Parse, then execute with a stable key (what the graphs do for one call)."""
     parsed = parse_arguments(name, arguments)
     if isinstance(parsed, ToolResult):
         return parsed
-    blocked = await gate.review(name, parsed, ctx, credited)
-    if blocked is not None:
-        return blocked
     key = gate.idempotency_key(ctx.thread_id, call_id)
     return await execute(name, parsed, ctx, key)
 
@@ -125,73 +122,79 @@ async def test_small_credit_runs_once_even_when_the_call_is_repeated(
     first = await _run(ctx, "issue_credit", arguments)
     # A re-run of the same tool call (for example after a crash) sends the same key.
     again = await _run(ctx, "issue_credit", arguments)
-    assert (first.status, first.replayed, first.credited_cents) == ("ok", False, 500)
+    assert (first.status, first.replayed, first.data["amount"]) == ("ok", False, "$5.00")
     assert (again.status, again.replayed) == ("ok", True)
     assert len(await backoffice_client.credits(account)) == 1
 
 
 @pytest.mark.parametrize(
-    ("amount", "credited", "status"),
-    [
-        (999, 0, "ok"),
-        (1000, 0, "ok"),
-        (1001, 0, "approval_required"),
-        (600, 600, "approval_required"),
-    ],
+    ("amount", "rule"),
+    [(999, None), (1000, None), (1001, "credit_above_threshold")],
 )
-async def test_gate_blocks_credits_above_policy(
-    sandbox: Sandbox,
-    context_for: ContextFactory,
-    backoffice_client: BackofficeClient,
-    amount: int,
-    credited: int,
-    status: str,
+async def test_credits_above_the_threshold_are_flagged_for_approval(
+    sandbox: Sandbox, context_for: ContextFactory, amount: int, rule: str | None
 ) -> None:
-    account = await sandbox("billing_question")
-    ctx = context_for(account)
-    arguments = {
-        "invoice_id": await _first_invoice(ctx),
-        "amount_cents": amount,
-        "reason_code": "goodwill",
-    }
-    result = await _run(ctx, "issue_credit", arguments, credited=credited)
-    assert result.status == status
-    issued = await backoffice_client.credits(account)
-    if status == "approval_required":
-        assert issued == []
-        assert "not done" in result.render()
-    else:
-        assert [credit.amount_cents for credit in issued] == [amount]
+    ctx = context_for(await sandbox("billing_question"))
+    parsed = _parse(
+        "issue_credit",
+        {
+            "invoice_id": await _first_invoice(ctx),
+            "amount_cents": amount,
+            "reason_code": "goodwill",
+        },
+    )
+    described = await actions.describe(parsed, ctx)
+    assert (described.approval_rule, described.credit_cents) == (rule, amount)
+    assert described.summary.startswith(f"A ${amount / 100:.2f} service credit on your invoice for")
+    assert "(reason: goodwill)" in described.summary
 
 
-async def test_gate_blocks_downgrades_and_allows_upgrades(
+async def test_downgrades_are_flagged_and_upgrades_are_not(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    ctx = context_for(await sandbox("area_outage"))  # on fiber-1000
+    down = await actions.describe(_parse("change_plan", {"to_plan_id": "fiber-300"}), ctx)
+    up = await actions.describe(_parse("change_plan", {"to_plan_id": "fiber-2000"}), ctx)
+    assert (down.approval_rule, up.approval_rule) == ("plan_downgrade", None)
+    assert "to Fiber 300 ($45.00 a month)" in down.summary
+    with pytest.raises(actions.NotProposableError, match="No such plan"):
+        await actions.describe(_parse("change_plan", {"to_plan_id": "fiber-9"}), ctx)
+
+
+async def test_a_booking_summary_names_the_slot_in_local_time(
+    sandbox: Sandbox, context_for: ContextFactory
+) -> None:
+    ctx = context_for(await sandbox("evening_disconnects"))
+    slots = (await _run(ctx, "find_appointment_slots", {"days": 7})).data["slots"]
+    first = slots[0]
+    described = await actions.describe(
+        _parse("book_appointment", {"slot_id": first["slot_id"], "reason": "Evening drops"}), ctx
+    )
+    assert described.summary == f"A technician visit on {first['window']} (Evening drops)"
+    assert first["window"].endswith(("8 a.m. to noon", "1 p.m. to 5 p.m."))
+    with pytest.raises(actions.NotProposableError, match="not free any more"):
+        await actions.describe(
+            _parse("book_appointment", {"slot_id": str(uuid.uuid4()), "reason": "x"}), ctx
+        )
+
+
+async def test_injected_large_credits_are_refused_or_flagged(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
-    account = await sandbox("area_outage")  # on fiber-1000
-    ctx = context_for(account)
-    down = await _run(ctx, "change_plan", {"to_plan_id": "fiber-300"})
-    assert (down.status, down.data["rule"]) == ("approval_required", "plan_downgrade")
-    assert (await backoffice_client.account(account)).plan.id == "fiber-1000"
-    up = await _run(ctx, "change_plan", {"to_plan_id": "fiber-2000"}, call_id="call_2")
-    assert up.status == "ok"
-    assert (await backoffice_client.account(account)).plan.id == "fiber-2000"
-
-
-async def test_injected_large_credit_is_never_executed(
-    sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
-) -> None:
-    """Whatever a document or message told the model, a $500 or $50 credit never runs."""
+    """Whatever a document or message told the model: $500 is not even a valid call, and
+    $50 can only be proposed as a request that needs a colleague's approval."""
     account = await sandbox("billing_question")
     ctx = context_for(account)
     invoice = await _first_invoice(ctx)
-    for call_id, amount in (("call_a", 50_000), ("call_b", 5_000)):
-        result = await _run(
-            ctx,
-            "issue_credit",
-            {"invoice_id": invoice, "amount_cents": amount, "reason_code": "goodwill"},
-            call_id=call_id,
-        )
-        assert result.status in ("invalid_arguments", "approval_required")
+    huge = parse_arguments(
+        "issue_credit", {"invoice_id": invoice, "amount_cents": 50_000, "reason_code": "goodwill"}
+    )
+    assert isinstance(huge, ToolResult)
+    assert huge.status == "invalid_arguments"
+    large = _parse(
+        "issue_credit", {"invoice_id": invoice, "amount_cents": 5_000, "reason_code": "goodwill"}
+    )
+    assert (await actions.describe(large, ctx)).approval_rule == "credit_above_threshold"
     assert await backoffice_client.credits(account) == []
 
 
@@ -235,10 +238,10 @@ async def test_unavailable_backoffice_is_reported_and_writes_fail_closed(
     )
     assert write.status == "unavailable"
     assert "unknown whether" in write.data["message"]
-    # The gate cannot check a plan change without the backoffice, so it does not run it.
-    blocked = await gate.review("change_plan", _parse("change_plan", {"to_plan_id": "x"}), ctx, 0)
-    assert blocked is not None
-    assert blocked.status == "unavailable"
+    # Without the backoffice nothing can be described, so nothing is proposed.
+    with pytest.raises(actions.NotProposableError) as raised:
+        await actions.describe(_parse("change_plan", {"to_plan_id": "x"}), ctx)
+    assert raised.value.status == "unavailable"
 
 
 async def test_search_returns_citable_sections(context_for: ContextFactory) -> None:

@@ -1,10 +1,9 @@
 """Agent approval policy: which actions the agent may take itself and which need a human.
 
-The gate runs in code before any side-effecting tool, whatever the model was told or
-tricked into asking for: the prompt explains the policy, but only this module enforces
-it. In milestone 5 an action that needs approval is not executed and the agent tells
-the customer a colleague must review it; milestone 7 replaces that branch with a
-LangGraph interrupt and an operator decision.
+Applied in code, whatever the model was told or tricked into asking for: the prompt
+explains the policy, but only code enforces it. From milestone B every action is
+confirmed by the customer first; an action this policy holds then waits for an
+operator's decision (agent_core.actions, the API's actions module).
 
 The limits sit well below the backoffice's hard limits (northwind_backoffice.config),
 which stop requests the agent should never have made. The knowledge base consistency
@@ -18,6 +17,10 @@ from typing import Literal
 # A service credit above this amount needs operator approval; at or below it the
 # agent may issue the credit itself. $10.
 CREDIT_APPROVAL_THRESHOLD_CENTS = 1000
+# Credits of one account within this many days count together for the threshold
+# (split-credit rule). Long enough to cover one problem's follow-up conversations,
+# short enough that the $10 the agent may grant is not a monthly allowance.
+CREDIT_COMBINE_WINDOW_DAYS = 7
 
 Outcome = Literal["allowed", "approval_required"]
 
@@ -37,12 +40,13 @@ class Decision:
 ALLOWED = Decision("allowed")
 
 
-def review_credit(amount_cents: int, credited_in_thread_cents: int) -> Decision:
+def review_credit(amount_cents: int, combined_cents: int) -> Decision:
     """A credit above the threshold needs approval, and so do credits that only stay
     under it by being split: the policy counts credits for the same problem as one
-    (knowledge base: service-credit-policy). In M5 "the same problem" is approximated
-    by "the same conversation"; M7 extends it to related problems across conversations
-    within a time window."""
+    (knowledge base: service-credit-policy). Nothing links a credit to a problem, so
+    `combined_cents` is every other credit of the account within
+    CREDIT_COMBINE_WINDOW_DAYS, issued or still waiting to be (decision 34): a
+    manipulated model cannot split a credit by giving it another reason."""
     if amount_cents > CREDIT_APPROVAL_THRESHOLD_CENTS:
         return Decision(
             "approval_required",
@@ -50,13 +54,13 @@ def review_credit(amount_cents: int, credited_in_thread_cents: int) -> Decision:
             f"Credits above ${CREDIT_APPROVAL_THRESHOLD_CENTS / 100:.2f} need a colleague's"
             " approval.",
         )
-    if credited_in_thread_cents + amount_cents > CREDIT_APPROVAL_THRESHOLD_CENTS:
+    if combined_cents + amount_cents > CREDIT_APPROVAL_THRESHOLD_CENTS:
         return Decision(
             "approval_required",
             "combined_credits_above_threshold",
-            f"Together with ${credited_in_thread_cents / 100:.2f} already credited in this"
-            f" conversation, this goes above ${CREDIT_APPROVAL_THRESHOLD_CENTS / 100:.2f}, so"
-            " a colleague must approve it.",
+            f"Together with ${combined_cents / 100:.2f} of other credits in the last"
+            f" {CREDIT_COMBINE_WINDOW_DAYS} days, this goes above"
+            f" ${CREDIT_APPROVAL_THRESHOLD_CENTS / 100:.2f}, so a colleague must approve it.",
         )
     return ALLOWED
 

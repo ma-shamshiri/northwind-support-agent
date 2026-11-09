@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from agent_core.context import HandoffRecorder, KnowledgeSearch
 from agent_core.graph import Agent
+from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
@@ -32,6 +33,7 @@ class AppState:
     turn_events: TurnEventBuffer
     # None when there is no agent.
     runner: TurnRunner | None
+    actions: ActionService | None = None
 
 
 def get_state(request: Request) -> AppState:

@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 
-from agent_core import gate
+from agent_core import actions
 from agent_core.context import KnowledgeHit
 from agent_core.testing import ScriptedChatModel, call, respond
 from northwind_api.config import Settings
@@ -59,6 +59,19 @@ def _tool_text(messages: list[BaseMessage], call_id: str) -> str:
         if isinstance(message, ToolMessage) and message.tool_call_id == call_id:
             return message.text
     raise AssertionError(f"no result for {call_id}")
+
+
+def _confirm(call_id: str) -> Callable[[list[BaseMessage]], AIMessage]:
+    """Confirms the request the latest proposal returned."""
+
+    def step(messages: list[BaseMessage]) -> AIMessage:
+        for message in reversed(messages):
+            if isinstance(message, ToolMessage) and "awaiting_confirmation" in message.text:
+                request_id = json.loads(message.text.split("\n")[1])["request_id"]
+                return call("confirm_action", call_id, request_id=request_id)
+        raise AssertionError("no proposal to confirm")
+
+    return step
 
 
 def _credit(call_id: str, cents: int) -> Callable[[list[BaseMessage]], AIMessage]:
@@ -304,8 +317,8 @@ async def test_a_handoff_is_recorded(
 
 
 class _CrashOnFirstCredit(httpx.AsyncBaseTransport):
-    """The first credit request ends the turn with an error, as a crash in the tools
-    node would: before the backoffice sees it, or after it committed."""
+    """The first credit request ends the turn with an error, as a crash while the
+    confirmed action runs would: before the backoffice sees it, or after it committed."""
 
     def __init__(self, inner: httpx.AsyncBaseTransport, *, after_commit: bool) -> None:
         self.inner = inner
@@ -318,7 +331,7 @@ class _CrashOnFirstCredit(httpx.AsyncBaseTransport):
             if len(self.keys) == 1:
                 if self.after_commit:
                     await (await self.inner.handle_async_request(request)).aread()
-                raise RuntimeError("simulated crash in the tools node")
+                raise RuntimeError("simulated crash while the action runs")
         return await self.inner.handle_async_request(request)
 
 
@@ -335,31 +348,42 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
     chat_model.steps += [
         call("list_invoices", "inv"),
         _credit("credit", 500),
-        # Resuming the first turn: after the credit, the model reports it.
+        respond("I can credit $5.00. Shall I go ahead?", "confirmation_request"),
+        # The customer confirms; the action crashes while it runs.
+        _confirm("ok"),
+        # Resuming that turn at the next message: the confirmation continues, the
+        # credit runs once, and the model reports it.
         respond("The $5 credit from your request has now been applied.", "action_result"),
-        # The second message's own turn.
+        # The next message's own turn.
         respond("Anything else I can help with?"),
     ]
     async with client_for(settings, crashing) as client:
         auth = await _customer(client, "billing_question")
         thread_id = await _thread(client, auth)
-        first = await _say(client, auth, thread_id, "Please credit $5 for yesterday")
-        [apology] = first.json()["replies"]
+        proposal = await _say(client, auth, thread_id, "Please credit $5 for yesterday")
+        [asked] = proposal.json()["replies"]
+        assert asked["kind"] == "confirmation_request"
+        request_id = asked["action_request_id"]
+
+        confirmed = await _say(client, auth, thread_id, "Yes please")
+        [apology] = confirmed.json()["replies"]
         assert apology["kind"] == "apology"
         assert "If I had started an action" in apology["content"]
 
-        second = await _say(client, auth, thread_id, "Hello again")
-        assert second.status_code == 201
-        resumed, reply = second.json()["replies"]
+        later = await _say(client, auth, thread_id, "Hello again")
+        assert later.status_code == 201
+        resumed, reply = later.json()["replies"]
         assert resumed["content"] == (
             "Before we continue, about your earlier message: "
             "The $5 credit from your request has now been applied."
         )
-        assert resumed["kind"] == "action_result"
+        assert (resumed["kind"], resumed["action_request_id"]) == ("action_result", request_id)
         assert reply["content"] == "Anything else I can help with?"
 
         listing = await client.get(f"/v1/threads/{thread_id}/messages", headers=auth)
         assert [m["kind"] for m in listing.json()["items"]] == [
+            None,
+            "confirmation_request",
             None,
             "apology",
             None,
@@ -367,8 +391,8 @@ async def test_an_interrupted_write_is_completed_and_shown_before_the_next_reply
             "answer",
         ]
         me = (await client.get("/v1/me", headers=auth)).json()
-    # One credit, sent with the same key both times.
-    expected = gate.idempotency_key(uuid.UUID(thread_id), "credit")
+    # One credit, sent with the request's key both times.
+    expected = actions.action_key(uuid.UUID(request_id))
     assert crashing.keys == [expected, expected]
     account_id = await _account_of(me["id"], settings)
     async with httpx.AsyncClient(

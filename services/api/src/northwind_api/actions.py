@@ -63,7 +63,7 @@ def _expires(seconds: int) -> object:
     return func.now() + timedelta(seconds=seconds)
 
 
-async def _audit(
+async def audit(
     db: AsyncSession,
     request_id: uuid.UUID,
     event: AuditEventType,
@@ -94,6 +94,8 @@ async def create(
     credit_cents: int | None,
     proposed_turn_id: uuid.UUID,
     ttl_seconds: int,
+    tool_call_id: str,
+    approval_rule: str | None = None,
     details: dict[str, Any] | None = None,
 ) -> ActionRequest:
     """A new proposal. An earlier proposal of the thread still waiting for the customer
@@ -120,13 +122,15 @@ async def create(
         arguments=arguments,
         summary=summary,
         credit_cents=credit_cents,
+        tool_call_id=tool_call_id,
+        approval_rule=approval_rule,
         status=S.PROPOSED,
         proposed_turn_id=proposed_turn_id,
         expires_at=_expires(ttl_seconds),
     )
     db.add(request)
     await db.flush()
-    await _audit(db, request.id, AuditEventType.PROPOSED, ActorType.AGENT, None, details)
+    await audit(db, request.id, AuditEventType.PROPOSED, ActorType.AGENT, None, details)
     await db.refresh(request)
     return request
 
@@ -159,7 +163,7 @@ async def transition(
     )
     if changed is None:
         raise ActionConflictError
-    await _audit(db, request_id, event, actor, actor_user_id, details)
+    await audit(db, request_id, event, actor, actor_user_id, details)
     return changed
 
 
@@ -200,7 +204,7 @@ async def expire_overdue(
         )
     )
     for request in expired:
-        await _audit(db, request.id, AuditEventType.EXPIRED, ActorType.SYSTEM, None, None)
+        await audit(db, request.id, AuditEventType.EXPIRED, ActorType.SYSTEM, None, None)
         db.add(
             Message(
                 thread_id=request.thread_id,

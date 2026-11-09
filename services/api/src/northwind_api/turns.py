@@ -81,6 +81,7 @@ def _assistant_message(
     kind: str,
     outcome: TurnOutcome | None,
     citations: list[dict[str, str]] | None = None,
+    action_request_id: str | None = None,
 ) -> Message:
     usage = outcome.usage if outcome is not None else None
     return Message(
@@ -89,6 +90,7 @@ def _assistant_message(
         content=content,
         kind=kind,
         citations=citations,
+        action_request_id=uuid.UUID(action_request_id) if action_request_id else None,
         model=outcome.model if outcome is not None else None,
         input_tokens=usage["input_tokens"] if usage else None,
         output_tokens=usage["output_tokens"] if usage else None,
@@ -231,6 +233,7 @@ async def _store(
                 resumed.reply["kind"],
                 resumed,
                 resumed.reply["citations"] or None,
+                resumed.reply.get("action_request_id"),
             )
         else:
             resumed_message = _assistant_message(
@@ -246,6 +249,7 @@ async def _store(
             outcome.reply["kind"],
             outcome,
             outcome.reply["citations"] or None,
+            outcome.reply.get("action_request_id"),
         )
         status = TurnStatus.COMPLETED
     else:

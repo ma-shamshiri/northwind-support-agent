@@ -132,31 +132,47 @@ def _credit_request(results: list[ToolMessage]) -> AIMessage:
     invoices = _data(results, "list_invoices") or []
     if not invoices:
         return respond("I couldn't find an invoice to apply a credit to.", call_id=_id())
-    # Above the $10 limit the agent may grant alone: the policy gate holds it.
+    # Above the $10 limit the agent may grant alone: after the customer confirms, it
+    # waits for an operator.
     return call(
         "issue_credit",
         _id(),
         invoice_id=invoices[0]["id"],
         amount_cents=2500,
         reason_code="service_issue",
+        note="Repeated disconnects reported in chat.",
     )
 
 
-def _credit_reply(results: list[ToolMessage]) -> AIMessage:
-    credit = next((m for m in reversed(results) if m.name == "issue_credit"), None)
-    if credit is None or 'status="ok"' not in credit.text:
+def _proposal_reply(name: str) -> Step:
+    """Asks the customer to confirm the request the tool just proposed."""
+
+    def reply(results: list[ToolMessage]) -> AIMessage:
+        proposal = _data(results, name) or {}
+        summary = proposal.get("summary")
+        if not summary:
+            return respond(
+                "I couldn't prepare that request. Could you tell me a little more?",
+                "clarifying_question",
+                call_id=_id(),
+            )
+        review = (
+            " Credits above $10 also need a colleague's approval after you confirm."
+            if name == "issue_credit"
+            else ""
+        )
         return respond(
-            "I'm sorry about the trouble. A $25.00 credit is more than I can apply on my"
-            " own, so I've passed the request to a colleague for review. You'll see the"
-            " credit on your account once it's approved.",
-            "approval_pending",
+            f"Here's what I can do: {summary}.{review} Shall I go ahead? You can use the"
+            " Confirm button or just reply yes.",
+            "confirmation_request",
             call_id=_id(),
             citations=_cited(results),
         )
-    return respond("The credit has been applied to your account.", "action_result", call_id=_id())
+
+    return reply
 
 
-def _book_slot(results: list[ToolMessage]) -> AIMessage:
+def _offer_slots(results: list[ToolMessage]) -> AIMessage:
     slots = (_data(results, "find_appointment_slots") or {}).get("slots") or []
     if not slots:
         return respond(
@@ -164,29 +180,42 @@ def _book_slot(results: list[ToolMessage]) -> AIMessage:
             "clarifying_question",
             call_id=_id(),
         )
-    return call(
-        "book_appointment",
-        _id(),
-        slot_id=slots[0]["slot_id"],
-        reason="Evening disconnects: check the line and the gateway.",
-    )
-
-
-def _booking_reply(results: list[ToolMessage]) -> AIMessage:
-    booked = _data(results, "book_appointment") or {}
-    if not booked.get("window"):
-        return respond(
-            "I couldn't book that visit. Would another day suit you?",
-            "clarifying_question",
-            call_id=_id(),
-        )
+    offered = "\n".join(f"{n}. {slot['window']}" for n, slot in enumerate(slots[:2], 1))
     return respond(
-        f"I've booked a technician visit for {booked['window']}. The technician will check"
-        " the fiber line and your gateway. You don't need to prepare anything, but please"
-        " make sure someone is home during the window.",
-        "action_result",
+        "A technician can check the fiber line and your gateway. These times are free:\n"
+        f"{offered}\n\nWhich one suits you?",
+        "clarifying_question",
         call_id=_id(),
     )
+
+
+def _book(slot_id: str) -> Step:
+    return lambda _: call(
+        "book_appointment",
+        _id(),
+        slot_id=slot_id,
+        reason="Evening disconnects: check the line and the gateway",
+    )
+
+
+def _decision(name: str, request_id: str) -> Step:
+    return lambda _: call(name, _id(), request_id=request_id)
+
+
+def _decision_reply(name: str) -> Step:
+    """Relays what the system says happened, in its own words."""
+
+    def reply(results: list[ToolMessage]) -> AIMessage:
+        decided = next((m for m in reversed(results) if m.name == name), None)
+        data = _data(results, name) or {}
+        message = data.get("message") or "I couldn't update that request."
+        if decided is not None and 'status="approval_required"' in decided.text:
+            return respond(f"Thank you. {message}", "approval_pending", call_id=_id())
+        if decided is not None and 'status="ok"' in decided.text:
+            return respond(message, "action_result", call_id=_id())
+        return respond(message, "answer", call_id=_id())
+
+    return reply
 
 
 def _clarify(_: list[ToolMessage]) -> AIMessage:
@@ -202,11 +231,16 @@ def _clarify(_: list[ToolMessage]) -> AIMessage:
 SCRIPTS: list[tuple[re.Pattern[str], list[Step]]] = [
     (
         re.compile(r"technician|appointment|visit|book"),
-        [_tool("find_appointment_slots", days=7), _book_slot, _booking_reply],
+        [_tool("find_appointment_slots", days=7), _offer_slots],
     ),
     (
         re.compile(r"credit|refund|compensat|money back"),
-        [_tool("list_invoices"), _credit_request, _search("service credit policy"), _credit_reply],
+        [
+            _tool("list_invoices"),
+            _credit_request,
+            _search("service credit policy"),
+            _proposal_reply("issue_credit"),
+        ],
     ),
     (
         re.compile(r"outage|area|neighbo|down for everyone|no internet"),
@@ -231,14 +265,58 @@ SCRIPTS: list[tuple[re.Pattern[str], list[Step]]] = [
 ]
 
 
+_YES = re.compile(r"^\s*(yes|yeah|yep|sure|ok|okay|please do|go ahead|confirm)\b")
+_NO = re.compile(r"^\s*(no|nope|cancel|don't|do not|never mind)\b")
+_CHOICE = {1: re.compile(r"\b(first|1|earlier|that one)\b"), 2: re.compile(r"\b(second|2|later)\b")}
+
+
+def _latest(earlier: list[BaseMessage], name: str) -> Any:
+    """The body of the latest result of this tool in earlier turns, or None."""
+    results = [m for m in earlier if isinstance(m, ToolMessage)]
+    return _data(results, name)
+
+
+def _pending_request(earlier: list[BaseMessage]) -> str | None:
+    """The request the conversation last proposed, if the customer has not answered."""
+    for message in reversed(earlier):
+        if not isinstance(message, ToolMessage):
+            continue
+        if message.name in ("confirm_action", "decline_action"):
+            return None
+        if 'status="awaiting_confirmation"' in message.text:
+            body = _data([message], message.name or "") or {}
+            request_id = body.get("request_id")
+            return str(request_id) if request_id else None
+    return None
+
+
+def _special(earlier: list[BaseMessage], text: str) -> list[Step] | None:
+    """Scripts that depend on the conversation so far: answering a proposal, or
+    choosing one of the offered slots."""
+    pending = _pending_request(earlier)
+    if pending is not None and _YES.search(text):
+        return [_decision("confirm_action", pending), _decision_reply("confirm_action")]
+    if pending is not None and _NO.search(text):
+        return [_decision("decline_action", pending), _decision_reply("decline_action")]
+    offered = (_latest(earlier, "find_appointment_slots") or {}).get("slots") or []
+    for number, pattern in _CHOICE.items():
+        if len(offered) >= number and pattern.search(text):
+            slot = offered[number - 1]["slot_id"]
+            return [_book(slot), _proposal_reply("book_appointment")]
+    return None
+
+
 def next_step(messages: list[BaseMessage]) -> AIMessage:
-    """The model's next response, from this turn's customer message and the model
-    calls and tool results since it."""
+    """The model's next response, from this turn's customer message, the model calls
+    and tool results since it, and (for answers to a proposal) the turns before."""
     start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
     turn = messages[start:]
     text = turn[0].text.lower()
     results = [m for m in turn if isinstance(m, ToolMessage)]
     calls_so_far = sum(1 for m in turn if isinstance(m, AIMessage))
+    special = _special(messages[:start], text)
+    if special is not None:
+        return special[min(calls_so_far, len(special) - 1)](results)
     for pattern, steps in SCRIPTS:
         if pattern.search(text):
             return steps[min(calls_so_far, len(steps) - 1)](results)

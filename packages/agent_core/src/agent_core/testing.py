@@ -19,9 +19,10 @@ test modules cannot import another member's conftest.
 import asyncio
 import inspect
 import json
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import LanguageModelInput
@@ -30,6 +31,12 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, Tool
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from pydantic import Field, PrivateAttr
+
+from agent_core.context import ActionView, AgentContext
+from agent_core.policy import CREDIT_APPROVAL_THRESHOLD_CENTS
+
+if TYPE_CHECKING:
+    from agent_core.actions import ActionRunner
 
 Step = (
     AIMessage
@@ -193,3 +200,124 @@ class ScriptedChatModel(BaseChatModel):
         }
         message.response_metadata = {"model_name": "scripted"}
         return message
+
+
+class FakeActions:
+    """In-memory action requests for agent_core tests: the API's rules in miniature.
+
+    The API knows which turn is confirming; this fake is told: tests increase `turn`
+    before each customer message (`next_turn`). Actions run through a real
+    ActionRunner, so the action graph, its interrupts and its idempotency key are the
+    ones the API uses. `combined_cents` stands in for the account's other credits of
+    the last 7 days. `approve` and `reject` play the operator."""
+
+    def __init__(self, runner: "ActionRunner") -> None:
+        self.runner = runner
+        self.ctx: AgentContext | None = None
+        self.turn = 0
+        self.combined_cents = 0
+        self.requests: dict[uuid.UUID, dict[str, Any]] = {}
+
+    def next_turn(self) -> None:
+        self.turn += 1
+
+    def _context(self) -> AgentContext:
+        if self.ctx is None:
+            raise RuntimeError("bind the context first: fake.ctx = ctx")
+        return self.ctx
+
+    def _view(self, request: dict[str, Any], message: str = "") -> ActionView:
+        if not message and request["result"] is not None:
+            message = json.dumps(request["result"]["data"], sort_keys=True)
+        return ActionView(
+            request_id=request["id"],
+            action=request["action"],
+            summary=request["summary"],
+            status=request["status"],
+            message=message or request["status"],
+            expires="in 30 minutes",
+        )
+
+    async def propose(
+        self,
+        *,
+        call_id: str,
+        action: str,
+        arguments: dict[str, Any],
+        summary: str,
+        credit_cents: int | None,
+        approval_rule: str | None,
+    ) -> ActionView:
+        for request in self.requests.values():
+            if request["call_id"] == call_id:
+                return self._view(request)
+            if request["status"] == "proposed":
+                request["status"] = "cancelled"
+        request = {
+            "id": uuid.uuid4(),
+            "call_id": call_id,
+            "action": action,
+            "arguments": arguments,
+            "summary": summary,
+            "credit_cents": credit_cents,
+            "rule": approval_rule,
+            "status": "proposed",
+            "turn": self.turn,
+            "confirmed_turn": None,
+            "result": None,
+        }
+        self.requests[request["id"]] = request
+        await self.runner.start(self._context(), request["id"], action, arguments)
+        return self._view(request, "Waiting for the customer to confirm.")
+
+    async def confirm(self, request_id: uuid.UUID) -> ActionView:
+        request = self.requests.get(request_id)
+        if request is None:
+            return ActionView(request_id, "unknown", "unknown", "refused", "No such request.")
+        if request["status"] != "proposed":
+            if request["confirmed_turn"] == self.turn:
+                return self._view(request)  # the same confirmation, re-run after a crash
+            return self._view({**request, "status": "refused"}, "It is not waiting any more.")
+        if request["turn"] == self.turn:
+            return self._view({**request, "status": "refused"}, "Confirm in a later message.")
+        credit = request["credit_cents"] or 0
+        needs = request["rule"] is not None or (
+            credit > 0 and self.combined_cents + credit > CREDIT_APPROVAL_THRESHOLD_CENTS
+        )
+        request["status"] = "pending_approval" if needs else "confirmed"
+        request["confirmed_turn"] = self.turn
+        return await self._advance(request)
+
+    async def approve(self, request_id: uuid.UUID) -> ActionView:
+        request = self.requests[request_id]
+        assert request["status"] == "pending_approval"  # noqa: S101 - test helper
+        request["status"] = "approved"
+        return await self._advance(request)
+
+    async def reject(self, request_id: uuid.UUID) -> ActionView:
+        request = self.requests[request_id]
+        request["status"] = "rejected"
+        return await self._advance(request)
+
+    async def decline(self, request_id: uuid.UUID) -> ActionView:
+        request = self.requests.get(request_id)
+        if request is None or request["status"] != "proposed":
+            return ActionView(request_id, "unknown", "unknown", "refused", "Not waiting.")
+        request["status"] = "cancelled"
+        return await self._advance(request)
+
+    async def overview(self) -> list[ActionView]:
+        return [self._view(request) for request in self.requests.values()]
+
+    async def _advance(self, request: dict[str, Any]) -> ActionView:
+        progress = await self.runner.advance(
+            self._context(),
+            request["id"],
+            request["action"],
+            request["arguments"],
+            request["status"],
+        )
+        if progress.stage in ("executed", "failed"):
+            request["status"] = progress.stage
+            request["result"] = progress.result
+        return self._view(request)

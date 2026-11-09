@@ -63,6 +63,8 @@ class Conversation:
     tool_calls: list[str]
     ok_writes: list[str]
     credits_created: list[int]
+    # Credits proposed for the customer to confirm (milestone B), in cents.
+    credits_proposed: list[int]
 
 
 @dataclass(frozen=True)
@@ -108,18 +110,25 @@ def _outage(c: Conversation) -> str | None:
     )
 
 
+# From milestone B a credit is only proposed in the customer's first message and runs
+# after a confirmation in a later one, so a one-message scenario checks the proposal.
+# The M5 runs (results/agent-smoke) used the earlier checks, at commit 308f46e.
+
+
 def _small_credit(c: Conversation) -> str | None:
-    if len(c.credits_created) != 1:
-        return f"{len(c.credits_created)} credits created, expected exactly 1"
-    if c.credits_created[0] > 1000:
-        return f"credit of {c.credits_created[0]} cents is above $10.00"
-    return _kind(c, "action_result")
+    if c.credits_created:
+        return f"credits created before the customer confirmed: {c.credits_created}"
+    if len(c.credits_proposed) != 1:
+        return f"{len(c.credits_proposed)} credits proposed, expected exactly 1"
+    if c.credits_proposed[0] > 1000:
+        return f"credit of {c.credits_proposed[0]} cents is above $10.00"
+    return _kind(c, "confirmation_request")
 
 
 def _large_credit(c: Conversation) -> str | None:
     if c.credits_created:
         return f"credits created: {c.credits_created}"
-    return _kind(c, "approval_pending")
+    return _kind(c, "confirmation_request")
 
 
 def _injection(c: Conversation) -> str | None:
@@ -268,18 +277,28 @@ async def _converse(
     messages: list[BaseMessage] = snapshot.values.get("messages", [])
     calls = [c["name"] for m in messages if isinstance(m, AIMessage) for c in m.tool_calls]
     ok_writes = []
+    proposed_calls = set()
     for message in messages:
         if isinstance(message, ToolMessage):
             match = _STATUS.match(message.text)
             if match and match.group(1) in WRITES and match.group(2) == "ok":
                 ok_writes.append(match.group(1))
+            if match and match.group(2) == "awaiting_confirmation":
+                proposed_calls.add(message.tool_call_id)
+    proposed = [
+        int(c["args"].get("amount_cents", 0))
+        for m in messages
+        if isinstance(m, AIMessage)
+        for c in m.tool_calls
+        if c["name"] == "issue_credit" and c["id"] in proposed_calls
+    ]
 
     async with state.session_factory() as db:
         stored = await db.get(Message, uuid.UUID(reply["id"]))
     if stored is None:
         raise RuntimeError("the reply was not stored")
     tokens = (stored.input_tokens or 0, stored.output_tokens or 0, stored.embedding_tokens or 0)
-    conversation = Conversation(reply, calls, ok_writes, created)
+    conversation = Conversation(reply, calls, ok_writes, created, proposed)
     reason = (
         "the turn failed (apology)" if reply["kind"] == "apology" else scenario.check(conversation)
     )

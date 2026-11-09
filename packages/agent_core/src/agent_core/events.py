@@ -43,12 +43,15 @@ TOOL_LABELS: dict[str, str] = {
     "list_credits": "Checking credits on your account",
     "list_appointments": "Checking your appointments",
     "find_appointment_slots": "Finding available appointment times",
-    "book_appointment": "Booking your appointment",
-    "reschedule_appointment": "Rescheduling your appointment",
-    "cancel_appointment": "Cancelling your appointment",
-    "issue_credit": "Applying a credit to your account",
-    "change_plan": "Changing your plan",
-    "request_human_handoff": "Passing your case to a colleague",
+    # Proposals only prepare a request for the customer to confirm (milestone B).
+    "book_appointment": "Preparing the booking",
+    "reschedule_appointment": "Preparing the new appointment time",
+    "cancel_appointment": "Preparing the cancellation",
+    "issue_credit": "Preparing the credit",
+    "change_plan": "Preparing the plan change",
+    "confirm_action": "Carrying out your request",
+    "decline_action": "Withdrawing the request",
+    "request_human_handoff": "Recording your case for a colleague",
 }
 DEFAULT_LABEL = "Working on it"
 

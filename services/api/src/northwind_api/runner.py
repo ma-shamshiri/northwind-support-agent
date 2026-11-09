@@ -42,6 +42,7 @@ from agent_core.context import AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ToolActivity
 from agent_core.graph import Agent
 from northwind_api import leases, turns
+from northwind_api.action_service import ActionService
 from northwind_api.leases import LeaseLostError
 from northwind_api.models import AgentTurn, Message, Thread, User
 from northwind_api.turn_events import TurnEventBuffer, replies_payload
@@ -74,9 +75,11 @@ class TurnRunner:
         context_for: ContextFactory,
         timeout_seconds: float,
         lease_seconds: float,
+        actions: ActionService | None = None,
         owner: str | None = None,
     ) -> None:
         self._agent = agent
+        self._actions = actions
         self._sessions = sessions
         self._buffer = buffer
         self._context_for = context_for
@@ -185,6 +188,20 @@ class TurnRunner:
                 if not await leases.holds(db, turn_id, self.owner, attempt):
                     raise LeaseLostError
 
+        ctx = dataclasses.replace(ctx, before_write=before_write)
+        if self._actions is not None:
+            # The port knows this turn's ID from the turn row; the action graph runs
+            # with the same context, so its write is fenced by this turn's lease too.
+            bound: list[AgentContext] = []
+            port = self._actions.for_turn(
+                thread_id=ctx.thread_id,
+                account_id=ctx.account_id,
+                turn_id=turn_id,
+                context=lambda: bound[0],
+            )
+            ctx = dataclasses.replace(ctx, actions=port)
+            bound.append(ctx)
+
         work = asyncio.current_task()
         assert work is not None  # noqa: S101 - always set inside a task
         lost = asyncio.Event()
@@ -194,7 +211,7 @@ class TurnRunner:
                 view = await turns.run(
                     db,
                     self._agent,
-                    dataclasses.replace(ctx, before_write=before_write),
+                    ctx,
                     user_message,
                     attempt=attempt,
                     timeout_seconds=self._timeout,

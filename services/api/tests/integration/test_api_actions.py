@@ -89,6 +89,7 @@ async def _propose(
         credit_cents=credit_cents,
         proposed_turn_id=seeded.turn_id,
         ttl_seconds=ttl,
+        tool_call_id=f"call_{uuid.uuid4().hex[:8]}",
     )
     await db.commit()
     return request.id

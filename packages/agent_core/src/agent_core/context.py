@@ -10,7 +10,7 @@ the run's `context` (from checkpoint 4); it is not part of the checkpointed stat
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from agent_core.backoffice import BackofficeClient
 
@@ -48,6 +48,55 @@ class HandoffRecorder(Protocol):
 
 
 @dataclass(frozen=True)
+class ActionView:
+    """An action request as the agent sees it (the API's action_requests row)."""
+
+    request_id: uuid.UUID
+    action: str
+    # Written by code from the arguments and backoffice data, never by the model.
+    summary: str
+    # The request's status, or "refused" when a confirmation or decline was not
+    # accepted (wrong turn, unknown request, no longer waiting).
+    status: str
+    # What happened, in words that are true by construction: the model relays it.
+    message: str
+    expires: str | None = None
+
+
+class ActionRequests(Protocol):
+    """Action requests of this run's thread, kept by the API (milestone B).
+
+    Writes with consequences are never run by the conversation graph: it proposes them
+    here, and they run only after the customer confirms them in a later turn and, when
+    policy requires, an operator approves them. The API binds an instance to one turn,
+    so `confirm` knows which turn is confirming without the model saying so."""
+
+    async def propose(
+        self,
+        *,
+        call_id: str,
+        action: str,
+        arguments: dict[str, Any],
+        summary: str,
+        credit_cents: int | None,
+        approval_rule: str | None,
+    ) -> ActionView:
+        """Stores a proposal; the same call ID twice (a resumed run) is one proposal."""
+        ...
+
+    async def confirm(self, request_id: uuid.UUID) -> ActionView:
+        """The customer confirmed by message: runs the action now, or queues it for an
+        operator. Refused unless the request was proposed in an earlier turn."""
+        ...
+
+    async def decline(self, request_id: uuid.UUID) -> ActionView: ...
+
+    async def overview(self) -> list[ActionView]:
+        """The thread's recent requests and their current status."""
+        ...
+
+
+@dataclass(frozen=True)
 class AgentContext:
     # The API thread ID, which is also the LangGraph thread ID.
     thread_id: uuid.UUID
@@ -60,3 +109,6 @@ class AgentContext:
     # that lost its turn to another one cannot send a write it decided on afterwards
     # (the API's turn lease). None: no check.
     before_write: Callable[[], Awaitable[None]] | None = None
+    # None: proposals and confirmations are refused as unavailable (a context without
+    # the API, such as some unit tests). The action graph runs without one.
+    actions: ActionRequests | None = None

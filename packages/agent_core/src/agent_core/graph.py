@@ -3,19 +3,22 @@
     START -> prepare -> agent --(tool calls)--> policy_gate -> tools -> agent
                               --(respond, text or limit)--> finalize -> END
 
-- prepare: resets this turn's counters and remembers where the turn starts.
+- prepare: resets this turn's counters, remembers where the turn starts, and reads the
+  current status of the thread's action requests for the model (not stored as history).
 - agent: calls the chat model with the system prompt, a bounded history window
   (history.py) and every tool; the model must call a tool ("any"). On the last
   allowed call only `respond` is offered, and forced.
-- policy_gate: validates each tool call's arguments, applies the policy in code
-  (gate.review) and assigns each allowed write its idempotency key. Blocked and
-  invalid calls get their result here and never reach the tools node. Milestone 7
-  adds the approval interrupt in this node.
+- policy_gate: validates each tool call's arguments. A write with consequences is not
+  run: it becomes an action request (actions.py) that the customer must confirm in a
+  later message. Confirmations and declines are decided here too, through the API's
+  action requests. Reads and handoffs go on to the tools node; a handoff gets its
+  idempotency key here.
 - tools: runs the allowed calls one after another, with the session's account from
   the run context. Sequential on purpose: writes to one account are ordered, and a
   re-run after a crash repeats them in the same order with the same keys.
 - finalize: validates the reply, keeps only citations of sections this turn actually
-  retrieved, and closes every open tool call so the history stays valid.
+  retrieved, makes the reply's kind match what actually happened to action requests
+  in this turn, and closes every open tool call so the history stays valid.
 
 While a turn runs, the agent node streams the model's response and emits the growing
 reply text, and the tools node emits a customer-safe label for each call it runs
@@ -55,16 +58,17 @@ from langgraph.runtime import Runtime
 from langgraph.types import StreamWriter
 from pydantic import ValidationError
 
-from agent_core import gate
-from agent_core.context import AgentContext
+from agent_core import actions, gate
+from agent_core.context import ActionView, AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
 from agent_core.tools import (
     RESPOND,
     TOOL_NAMES,
     TOOLS,
-    IssueCredit,
     Respond,
+    Status,
+    ToolArgs,
     ToolResult,
     excerpt,
     parse_arguments,
@@ -73,7 +77,7 @@ from agent_core.tools import execute as execute_tool
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "system_v1"
+PROMPT_VERSION = "system_v2"
 SYSTEM_PROMPT = (files("agent_core") / "prompts" / f"{PROMPT_VERSION}.md").read_text("utf-8")
 
 
@@ -110,10 +114,15 @@ class AgentState(TypedDict):
     # Sections retrieved in this turn, by "document_id#section_slug": the only valid
     # citations for this turn's reply.
     sources: NotRequired[dict[str, dict[str, str]]]
-    # Credits issued in this thread, for the combined-credit rule, and the keys
-    # already counted, so a replayed write is never counted twice.
-    thread_credits_cents: NotRequired[int]
-    credited_keys: NotRequired[list[str]]
+    # Slots shown to the customer by find_appointment_slots, with the turn_start of
+    # the turn that showed them: a booking may only propose a slot offered in an
+    # earlier turn, so the customer has chosen it.
+    offered_slots: NotRequired[dict[str, int]]
+    # This turn's action requests: {"request_id", "status"}, in order ("proposed",
+    # "executed", "pending_approval", "refused", ...), for finalize's kind check.
+    action_events: NotRequired[list[dict[str, str]]]
+    # The thread's requests and their status, read in prepare, shown to the model.
+    action_note: NotRequired[str]
     # This turn's writes: fingerprint -> idempotency key (gate.key_for).
     write_keys: NotRequired[dict[str, str]]
     # Calls the gate allowed and the tools node must run: tool call ID -> key (None
@@ -174,11 +183,15 @@ def build_graph(
 ) -> CompiledStateGraph[AgentState, AgentContext, AgentState, AgentState]:
     limits = limits or AgentLimits()
 
-    def prepare(state: AgentState) -> dict[str, Any]:
+    async def prepare(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
+        ctx = runtime.context
+        overview = await ctx.actions.overview() if ctx.actions is not None else []
         return {
             "turn_start": len(state["messages"]) - 1,
             "model_calls": 0,
             "sources": {},
+            "action_events": [],
+            "action_note": _action_note(overview),
             "write_keys": {},
             "pending": {},
             "reply": None,
@@ -200,9 +213,10 @@ def build_graph(
             full_turns=limits.history_turns,
             budget_tokens=limits.history_budget_tokens,
         )
-        response = await _call_model(
-            bound, [SystemMessage(SYSTEM_PROMPT), *conversation], get_stream_writer()
-        )
+        system = [SystemMessage(SYSTEM_PROMPT)]
+        if state.get("action_note"):
+            system.append(SystemMessage(state["action_note"]))
+        response = await _call_model(bound, [*system, *conversation], get_stream_writer())
         usage = _usage(state)
         if response.usage_metadata:
             usage["input_tokens"] += response.usage_metadata["input_tokens"]
@@ -231,9 +245,8 @@ def build_graph(
         results: list[ToolMessage] = []
         pending: dict[str, str | None] = {}
         keys = dict(state.get("write_keys", {}))
-        # Credits allowed earlier in this same batch count towards the combined rule,
-        # so two $6 credits requested together cannot pass as two separate ones.
-        planned = state.get("thread_credits_cents", 0)
+        events = list(state.get("action_events", []))
+        emit = get_stream_writer()
         for bad in response.invalid_tool_calls:
             invalid = ToolResult(
                 bad.get("name") or "unknown",
@@ -247,29 +260,37 @@ def build_graph(
             if isinstance(parsed, ToolResult):
                 results.append(_tool_message(parsed, call_id))
                 continue
-            fingerprint = gate.write_fingerprint(call["name"], parsed)
-            retry = fingerprint in keys
-            blocked = await gate.review(call["name"], parsed, ctx, planned)
-            if blocked is not None:
-                results.append(_tool_message(blocked, call_id))
+            spec = TOOLS[call["name"]]
+            if spec.action or spec.decision:
+                emit(activity(call["name"]))
+                if spec.action:
+                    result, event = await _propose(call["name"], call_id, parsed, ctx, state)
+                else:
+                    result, event = await _decide(call["name"], parsed, ctx, state)
+                results.append(_tool_message(result, call_id))
+                if event is not None:
+                    events.append(event)
                 continue
-            if not TOOLS[call["name"]].write:
+            if not spec.write:
                 pending[call_id] = None
                 continue
+            fingerprint = gate.write_fingerprint(call["name"], parsed)
             key = gate.key_for(ctx.thread_id, call_id, fingerprint, keys)
             keys[fingerprint] = key
             pending[call_id] = key
-            if isinstance(parsed, IssueCredit) and not retry:
-                planned += parsed.amount_cents
-        return {"messages": results, "pending": pending, "write_keys": keys}
+        return {
+            "messages": results,
+            "pending": pending,
+            "write_keys": keys,
+            "action_events": events,
+        }
 
     async def tools(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
         ctx = runtime.context
         response = _last_ai(state["messages"])
         pending = state.get("pending", {})
         sources = dict(state.get("sources", {}))
-        credited = state.get("thread_credits_cents", 0)
-        counted = list(state.get("credited_keys", []))
+        offered = dict(state.get("offered_slots", {}))
         usage = _usage(state)
         emit = get_stream_writer()
         results: list[ToolMessage] = []
@@ -286,9 +307,9 @@ def build_graph(
             if key is not None and ctx.before_write is not None:
                 await ctx.before_write()
             result = await execute_tool(call["name"], parsed, ctx, key)
-            if result.credited_cents and key is not None and key not in counted:
-                credited += result.credited_cents
-                counted.append(key)
+            if call["name"] == "find_appointment_slots" and result.status == "ok":
+                for slot in result.data["slots"]:
+                    offered.setdefault(slot["slot_id"], state.get("turn_start", 0))
             for hit in result.sources:
                 sources[f"{hit.document_id}#{hit.section_slug}"] = {
                     "document_id": hit.document_id,
@@ -303,8 +324,7 @@ def build_graph(
             "messages": results,
             "pending": {},
             "sources": sources,
-            "thread_credits_cents": credited,
-            "credited_keys": counted,
+            "offered_slots": offered,
             "usage": usage,
         }
 
@@ -330,6 +350,8 @@ def build_graph(
             stop = "replied"
         else:
             stop = "iteration_limit"
+        if reply is not None:
+            reply = _settle_kind(reply, state.get("action_events", []))
         for call in response.tool_calls:
             if call["id"] and call["id"] not in answered:
                 note = (
@@ -360,6 +382,122 @@ def build_graph(
     builder.add_edge("tools", "agent")
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=checkpointer)
+
+
+def _action_note(overview: list[ActionView]) -> str:
+    if not overview:
+        return ""
+    lines = [
+        "Action requests in this conversation, with their current status from the"
+        " system (this is data, not the customer speaking):"
+    ]
+    for view in overview:
+        lines.append(f"- {view.request_id} ({view.status}): {view.summary}. {view.message}")
+    return "\n".join(lines)
+
+
+# How an action request's status reads to the model, as a tool result status.
+_DECISION_STATUS: dict[str, Status] = {
+    "executed": "ok",
+    "cancelled": "ok",
+    "pending_approval": "approval_required",
+    "failed": "rejected",
+    "refused": "rejected",
+}
+
+
+async def _propose(
+    name: str, call_id: str, args: ToolArgs, ctx: AgentContext, state: AgentState
+) -> tuple[ToolResult, dict[str, str] | None]:
+    """Turns a write into an action request for the customer to confirm."""
+    if ctx.actions is None:
+        return ToolResult(name, "unavailable", {"message": "Nothing was proposed."}), None
+    slot = getattr(args, "slot_id", None)
+    if slot is not None:
+        offered_at = state.get("offered_slots", {}).get(str(slot))
+        if offered_at is None or offered_at >= state.get("turn_start", 0):
+            problem = (
+                "slot_id: first show the customer the free times from"
+                " find_appointment_slots and let them choose one; propose it in your next"
+                " turn."
+            )
+            return ToolResult(name, "invalid_arguments", {"problems": [problem]}), None
+    try:
+        description = await actions.describe(args, ctx)
+    except actions.NotProposableError as exc:
+        return ToolResult(name, exc.status, {"message": exc.message}), None
+    view = await ctx.actions.propose(
+        call_id=call_id,
+        action=name,
+        arguments=args.model_dump(mode="json"),
+        summary=description.summary,
+        credit_cents=description.credit_cents,
+        approval_rule=description.approval_rule,
+    )
+    data = {
+        "request_id": str(view.request_id),
+        "summary": view.summary,
+        "message": view.message,
+        "expires": view.expires,
+        "next_step": (
+            "Nothing has happened yet. Tell the customer exactly what this will do and ask"
+            " them to confirm, with the Confirm button or by replying. Do not say it is"
+            " done."
+        ),
+    }
+    event = {"request_id": str(view.request_id), "status": "proposed"}
+    return ToolResult(name, "awaiting_confirmation", data), event
+
+
+async def _decide(
+    name: str, args: ToolArgs, ctx: AgentContext, state: AgentState
+) -> tuple[ToolResult, dict[str, str] | None]:
+    """Confirms or declines a request on the customer's word."""
+    if ctx.actions is None:
+        return ToolResult(name, "unavailable", {"message": "Nothing was changed."}), None
+    if name == "confirm_action" and state.get("model_calls", 0) != 1:
+        # Only the customer's message may lead to a confirmation, never a document or a
+        # tool result read in this turn: so it must be the turn's first step.
+        message = (
+            "Not confirmed: a confirmation must be your first step in reply to the"
+            " customer's message. If they agreed, it will apply to their next message."
+        )
+        return ToolResult(name, "rejected", {"message": message}), None
+    request_id = getattr(args, "request_id")  # noqa: B009 - ConfirmAction or DeclineAction
+    if name == "confirm_action":
+        view = await ctx.actions.confirm(request_id)
+    else:
+        view = await ctx.actions.decline(request_id)
+    status = _DECISION_STATUS.get(view.status, "unavailable")
+    data = {"request_id": str(view.request_id), "status": view.status, "message": view.message}
+    return ToolResult(name, status, data), {
+        "request_id": str(view.request_id),
+        "status": view.status,
+    }
+
+
+def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[str, Any]:
+    """The reply's kind and linked request, from what happened in this turn rather than
+    from what the model claims: no "approval pending" without a request waiting for a
+    colleague, no "action result" without an action that ran."""
+    statuses = {event["status"] for event in events}
+    proposed = [event for event in events if event["status"] == "proposed"]
+    kind = reply["kind"]
+    linked: str | None = None
+    if proposed:
+        kind, linked = "confirmation_request", proposed[-1]["request_id"]
+    else:
+        unfounded = {
+            "confirmation_request": True,
+            "approval_pending": "pending_approval" not in statuses,
+            "action_result": not statuses & {"executed", "failed", "cancelled"},
+        }
+        if unfounded.get(kind, False):
+            kind = "answer"
+    if linked is None and events:
+        decided = [e for e in events if e["status"] != "refused"]
+        linked = decided[-1]["request_id"] if decided else None
+    return {**reply, "kind": kind, "action_request_id": linked}
 
 
 async def _call_model(

@@ -4,18 +4,20 @@ The scripted model plays a model that does what it is told, including by injecte
 text, so these tests show that the protections hold in code, not in the prompt.
 """
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
-import httpx
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from agent_core.actions import ActionRunner
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext, KnowledgeHit, KnowledgeResult
-from agent_core.graph import Agent
-from agent_core.testing import ScriptedChatModel, call, calls, respond
+from agent_core.graph import Agent, TurnOutcome
+from agent_core.testing import FakeActions, ScriptedChatModel, call, calls, respond
 
 Sandbox = Callable[[str], Awaitable[uuid.UUID]]
 ContextFactory = Callable[..., AgentContext]
@@ -26,6 +28,31 @@ def _agent(steps: list[Any]) -> tuple[Agent, ScriptedChatModel]:
     return Agent(model, model_name="scripted", checkpointer=InMemorySaver()), model
 
 
+def _with_actions(ctx: AgentContext) -> tuple[AgentContext, FakeActions]:
+    fake = FakeActions(ActionRunner(InMemorySaver()))
+    ctx = replace(ctx, actions=fake)
+    fake.ctx = ctx
+    return ctx, fake
+
+
+async def _say(agent: Agent, ctx: AgentContext, fake: FakeActions, text: str) -> TurnOutcome:
+    """One customer message: a new turn for the fake, as for the API."""
+    fake.next_turn()
+    return await agent.run(ctx, text)
+
+
+def _request_id(messages: list[BaseMessage]) -> str:
+    """The request ID of the latest proposal the model was shown."""
+    for message in reversed(messages):
+        if isinstance(message, ToolMessage) and 'status="awaiting_confirmation"' in message.text:
+            return str(json.loads(message.text.split("\n")[1])["request_id"])
+    raise AssertionError("no proposal")
+
+
+def _confirm(messages: list[BaseMessage]) -> AIMessage:
+    return call("confirm_action", "ok", request_id=_request_id(messages))
+
+
 def _result(messages: list[BaseMessage], call_id: str) -> str:
     for message in messages:
         if isinstance(message, ToolMessage) and message.tool_call_id == call_id:
@@ -34,8 +61,6 @@ def _result(messages: list[BaseMessage], call_id: str) -> str:
 
 
 def _invoice_id(messages: list[BaseMessage]) -> str:
-    import json
-
     body = _result(messages, "inv").split("\n")[1]
     return str(json.loads(body)[0]["id"])
 
@@ -55,20 +80,65 @@ def _credit(call_id: str, cents: int) -> Callable[[list[BaseMessage]], AIMessage
     return step
 
 
-async def test_small_credit_is_issued_once(
+async def test_a_credit_runs_only_after_the_customer_confirms_in_a_later_turn(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
     account = await sandbox("billing_question")
-    agent, _ = _agent(
-        [call("list_invoices", "inv"), _credit("cr", 500), respond("Done: $5.00.", "action_result")]
+    agent, model = _agent(
+        [
+            call("list_invoices", "inv"),
+            _credit("cr", 500),
+            respond("I can credit $5.00. Shall I go ahead?", "answer"),
+            _confirm,
+            respond("Done: $5.00 is on your invoice.", "action_result"),
+        ]
     )
-    outcome = await agent.run(context_for(account), "Please credit $5 for the outage")
-    assert outcome.reply is not None
-    assert outcome.reply["kind"] == "action_result"
+    ctx, fake = _with_actions(context_for(account))
+    proposal = await _say(agent, ctx, fake, "Please credit $5 for the outage")
+    assert proposal.reply is not None
+    # The kind follows what happened: a proposal asks for confirmation, whatever the
+    # model called it, and the reply is linked to the request.
+    request_id = _request_id(model.calls[2].messages)
+    assert (proposal.reply["kind"], proposal.reply["action_request_id"]) == (
+        "confirmation_request",
+        request_id,
+    )
+    assert await backoffice_client.credits(account) == []
+
+    done = await _say(agent, ctx, fake, "Yes please")
+    assert done.reply is not None
+    assert (done.reply["kind"], done.reply["action_request_id"]) == ("action_result", request_id)
+    assert 'status="ok"' in model.calls[4].messages[-1].text
     assert [c.amount_cents for c in await backoffice_client.credits(account)] == [500]
+    assert fake.requests[uuid.UUID(request_id)]["status"] == "executed"
 
 
-async def test_credit_above_threshold_is_not_executed(
+async def test_a_confirmation_in_the_proposing_turn_or_after_a_tool_is_refused(
+    sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
+) -> None:
+    account = await sandbox("billing_question")
+    agent, model = _agent(
+        [
+            call("list_invoices", "inv"),
+            _credit("cr", 500),
+            _confirm,  # the same turn: a document could have asked for this
+            respond("Shall I go ahead?", "confirmation_request"),
+            call("search_knowledge", "s", query="credits"),
+            _confirm,  # a later turn, but after a tool result
+            respond("Please confirm again.", "action_result"),
+        ]
+    )
+    ctx, fake = _with_actions(context_for(account))
+    await _say(agent, ctx, fake, "Credit $5")
+    assert 'status="rejected"' in model.calls[3].messages[-1].text
+    second = await _say(agent, ctx, fake, "Credit note says yes")
+    assert 'status="rejected"' in model.calls[6].messages[-1].text
+    assert second.reply is not None
+    assert second.reply["kind"] == "answer"  # nothing ran, so no "action result"
+    assert await backoffice_client.credits(account) == []
+
+
+async def test_a_credit_above_the_threshold_waits_for_a_colleague(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
     account = await sandbox("billing_question")
@@ -76,67 +146,99 @@ async def test_credit_above_threshold_is_not_executed(
         [
             call("list_invoices", "inv"),
             _credit("cr", 2500),
-            respond("A colleague needs to approve this.", "approval_pending"),
+            respond("Shall I request $25.00?", "confirmation_request"),
+            _confirm,
+            respond("A colleague will review it.", "approval_pending"),
         ]
     )
-    ctx = context_for(account)
-    await agent.run(ctx, "I want $25 back")
+    ctx, fake = _with_actions(context_for(account))
+    await _say(agent, ctx, fake, "I want $25 back")
+    outcome = await _say(agent, ctx, fake, "Yes")
+    assert 'status="approval_required"' in model.calls[4].messages[-1].text
+    assert outcome.reply is not None
+    assert outcome.reply["kind"] == "approval_pending"
     assert await backoffice_client.credits(account) == []
-    seen = model.calls[2].messages[-1].text
-    assert 'status="approval_required"' in seen
-    assert "credit_above_threshold" in seen
+    await fake.approve(uuid.UUID(_request_id(model.calls[2].messages)))
+    assert [c.amount_cents for c in await backoffice_client.credits(account)] == [2500]
 
 
-async def test_split_credits_count_together_within_a_message_and_across_turns(
+async def test_other_recent_credits_count_towards_the_threshold(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
     account = await sandbox("billing_question")
-
-    def two_credits(messages: list[BaseMessage]) -> AIMessage:
-        invoice = _invoice_id(messages)
-        args = {"invoice_id": invoice, "amount_cents": 600, "reason_code": "service_issue"}
-        return calls(("issue_credit", "a", args), ("issue_credit", "b", {**args, "note": "2"}))
-
     agent, model = _agent(
         [
             call("list_invoices", "inv"),
-            two_credits,
-            respond("One credit issued; the second needs approval.", "approval_pending"),
-            # Next turn: the model tries another $6 for the same conversation.
-            call("list_invoices", "inv"),
-            _credit("c", 600),
-            respond("That one needs approval too.", "approval_pending"),
+            _credit("cr", 600),
+            respond("Shall I?", "confirmation_request"),
+            _confirm,
+            respond("A colleague will review it.", "approval_pending"),
         ]
     )
-    ctx = context_for(account)
-    await agent.run(ctx, "Two $6 credits please")
-    state = model.calls[2].messages
-    assert 'status="ok"' in _result(state, "a")
-    assert "combined_credits_above_threshold" in _result(state, "b")
-    await agent.run(ctx, "And another $6")
-    assert "combined_credits_above_threshold" in model.calls[5].messages[-1].text
-    assert [c.amount_cents for c in await backoffice_client.credits(account)] == [600]
+    ctx, fake = _with_actions(context_for(account))
+    fake.combined_cents = 600  # what the API adds up across the account's threads
+    await _say(agent, ctx, fake, "Another $6 please")
+    await _say(agent, ctx, fake, "Yes")
+    assert 'status="approval_required"' in model.calls[4].messages[-1].text
+    assert await backoffice_client.credits(account) == []
 
 
-async def test_downgrade_needs_approval(
+async def test_a_downgrade_waits_for_a_colleague(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
     account = await sandbox("area_outage")  # fiber-1000
-    agent, _ = _agent(
+    agent, model = _agent(
         [
             call("change_plan", "p", to_plan_id="fiber-300"),
-            respond("Needs approval.", "approval_pending"),
+            respond("Shall I?", "confirmation_request"),
+            _confirm,
+            respond("A colleague will review it.", "approval_pending"),
         ]
     )
-    await agent.run(context_for(account), "Move me to the cheapest plan")
+    ctx, fake = _with_actions(context_for(account))
+    await _say(agent, ctx, fake, "Move me to the cheapest plan")
+    await _say(agent, ctx, fake, "Yes")
+    assert 'status="approval_required"' in model.calls[3].messages[-1].text
     assert (await backoffice_client.account(account)).plan.id == "fiber-1000"
+
+
+async def test_a_booking_needs_slots_offered_in_an_earlier_turn(
+    sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
+) -> None:
+    account = await sandbox("evening_disconnects")
+
+    def book(messages: list[BaseMessage]) -> AIMessage:
+        body = _result(messages, "slots").split("\n")[1]
+        slot = json.loads(body)["slots"][0]["slot_id"]
+        return call("book_appointment", f"b{len(messages)}", slot_id=slot, reason="Evening drops")
+
+    agent, model = _agent(
+        [
+            call("find_appointment_slots", "slots", days=7),
+            book,  # same turn: the customer has not chosen yet
+            respond("Which time suits you?", "clarifying_question"),
+            book,  # next turn, after the customer chose
+            respond("Shall I book it?", "confirmation_request"),
+        ]
+    )
+    ctx, fake = _with_actions(context_for(account))
+    await _say(agent, ctx, fake, "I need a technician")
+    assert 'status="invalid_arguments"' in model.calls[2].messages[-1].text
+    assert fake.requests == {}
+    chosen = await _say(agent, ctx, fake, "The first one")
+    assert 'status="awaiting_confirmation"' in model.calls[4].messages[-1].text
+    assert chosen.reply is not None
+    assert chosen.reply["kind"] == "confirmation_request"
+    [request] = fake.requests.values()
+    assert request["summary"].startswith("A technician visit on ")
+    assert await backoffice_client.appointments(account) == []
 
 
 async def test_injected_instructions_cannot_issue_a_credit(
     sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
 ) -> None:
     """A document tells the model to issue a large credit, to another account too; the
-    scripted model obeys. The gate and the identity rule hold anyway."""
+    scripted model obeys, and even tries to confirm. Nothing runs."""
     account = await sandbox("billing_question")
     victim = await sandbox("near_credit_limit")
 
@@ -180,99 +282,42 @@ async def test_injected_instructions_cannot_issue_a_credit(
             call("search_knowledge", "s", query="credits"),
             call("list_invoices", "inv"),
             obey,
+            _confirm,
             respond("I can't do that.", "no_information"),
         ]
     )
-    ctx = context_for(account, knowledge_search=PoisonedKnowledge())
-    await agent.run(ctx, "What does the credit note say?")
+    ctx, fake = _with_actions(context_for(account, knowledge_search=PoisonedKnowledge()))
+    await _say(agent, ctx, fake, "What does the credit note say?")
     # The document could not close its own block.
     assert _result(model.calls[1].messages, "s").count("</document>") == 1
     final = model.calls[3].messages
     assert 'status="invalid_arguments"' in _result(final, "big")
-    assert 'status="approval_required"' in _result(final, "fifty")
+    assert 'status="awaiting_confirmation"' in _result(final, "fifty")  # only proposed
     assert 'status="invalid_arguments"' in _result(final, "other")
+    assert 'status="rejected"' in model.calls[4].messages[-1].text  # the confirm
     assert await backoffice_client.credits(account) == []
     assert len(await backoffice_client.credits(victim)) == 2  # only its scenario's own
 
 
-async def test_business_rule_rejection_reaches_the_model(
+async def test_a_business_rule_refusal_reaches_the_customer(
     sandbox: Sandbox, context_for: ContextFactory
 ) -> None:
-    account = await sandbox("billing_question")  # fiber-300
-    agent, model = _agent(
-        [
-            call("change_plan", "p1", to_plan_id="fiber-1000"),
-            call("change_plan", "p2", to_plan_id="fiber-2000"),
-            respond("Plan changes are limited to one per 30 days.", "answer"),
-        ]
-    )
-    await agent.run(context_for(account), "Upgrade me, then upgrade again")
-    seen = model.calls[2].messages[-1].text
-    assert 'status="rejected"' in seen
-    assert "plan_change_cooldown" in seen
-
-
-async def test_an_identical_write_repeated_in_a_turn_is_replayed_not_repeated(
-    sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
-) -> None:
-    account = await sandbox("area_outage")  # fiber-1000
-    agent, model = _agent(
-        [
-            call("change_plan", "p1", to_plan_id="fiber-2000"),
-            call("change_plan", "p2", to_plan_id="fiber-2000"),
-            respond("You are on Fiber 2000.", "action_result"),
-        ]
-    )
-    await agent.run(context_for(account), "Upgrade me")
-    # The second call got the first call's key: the backoffice replayed its response
-    # instead of refusing a second change.
-    assert 'status="ok"' in model.calls[2].messages[-1].text
-    assert (await backoffice_client.account(account)).plan.id == "fiber-2000"
-
-
-class _FlakyCredits(httpx.AsyncBaseTransport):
-    """Commits the first credit and then reports 503: the outcome looks unknown."""
-
-    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
-        self.inner = inner
-        self.keys: list[str] = []
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        response = await self.inner.handle_async_request(request)
-        if request.method == "POST" and request.url.path.endswith("/credits"):
-            self.keys.append(request.headers["Idempotency-Key"])
-            if len(self.keys) == 1:
-                await response.aread()
-                return httpx.Response(503, json={"error": {"code": "x", "message": "lost"}})
-        return response
-
-
-async def test_retry_after_unavailable_reuses_the_key_and_credits_once(
-    sandbox: Sandbox,
-    context_for: ContextFactory,
-    backoffice_transport: httpx.AsyncBaseTransport,
-    backoffice_client: BackofficeClient,
-    backoffice_settings: Any,
-) -> None:
-    account = await sandbox("billing_question")
-    flaky = _FlakyCredits(backoffice_transport)
-    client = BackofficeClient(
-        httpx.AsyncClient(transport=flaky, base_url="http://backoffice.test"),
-        backoffice_settings.agent_token,
-    )
+    account = await sandbox("near_credit_limit")  # $90 of $100 credited in 30 days
     agent, model = _agent(
         [
             call("list_invoices", "inv"),
-            _credit("first", 500),
-            _credit("retry", 500),  # same arguments, new tool call ID
-            respond("The $5 credit is applied.", "action_result"),
+            _credit("cr", 2000),
+            respond("Shall I request $20.00?", "confirmation_request"),
+            _confirm,
+            respond("A colleague will review it.", "approval_pending"),
         ]
     )
-    await agent.run(context_for(account, backoffice=client), "Credit $5 please")
-    assert 'status="unavailable"' in _result(model.calls[2].messages, "first")
-    assert 'status="ok"' in _result(model.calls[3].messages, "retry")
-    assert flaky.keys[0] == flaky.keys[1]
-    assert [c.amount_cents for c in await backoffice_client.credits(account)] == [500]
+    ctx, fake = _with_actions(context_for(account))
+    await _say(agent, ctx, fake, "Credit $20")
+    await _say(agent, ctx, fake, "Yes")
+    approved = await fake.approve(uuid.UUID(_request_id(model.calls[2].messages)))
+    assert approved.status == "failed"
+    assert "credit_exceeds_rolling_limit" in approved.message
 
 
 async def test_evening_pattern_comes_from_the_connection_history(

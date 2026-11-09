@@ -14,11 +14,13 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from redis.asyncio import Redis
 
+from agent_core.actions import ActionRunner
 from agent_core.checkpoints import open_pool
 from agent_core.context import KnowledgeSearch
 from agent_core.graph import Agent
 from agent_core.knowledge import KeywordRetriever, KnowledgeRetriever
 from northwind_api import __version__, agent, demo, turns
+from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
@@ -86,16 +88,24 @@ def create_app(
                 search = KeywordRetriever(sessions)
             elif embeddings is not None:
                 search = KnowledgeRetriever(sessions, embeddings)
+        # The pool is typed for tuple rows; dict_row is set in its kwargs.
+        checkpointer = AsyncPostgresSaver(checkpoint_pool)  # type: ignore[arg-type]
         the_agent = (
             Agent(
                 model,
                 model_name=settings.agent_model,
-                # The pool is typed for tuple rows; dict_row is set in its kwargs.
-                checkpointer=AsyncPostgresSaver(checkpoint_pool),  # type: ignore[arg-type]
+                checkpointer=checkpointer,
                 limits=agent.limits(settings),
             )
             if model is not None
             else None
+        )
+        # Action requests' own graphs (agent_core.actions), on the same checkpointer.
+        action_service = ActionService(
+            sessions=sessions,
+            runner=ActionRunner(checkpointer),
+            confirmation_ttl_seconds=settings.action_confirmation_ttl_seconds,
+            approval_ttl_seconds=settings.action_approval_ttl_seconds,
         )
         turn_events = TurnEventBuffer(
             redis,
@@ -113,6 +123,7 @@ def create_app(
                 ),
                 timeout_seconds=settings.agent_turn_timeout_seconds,
                 lease_seconds=settings.turn_lease_seconds,
+                actions=action_service,
             )
             if the_agent is not None
             else None
@@ -129,6 +140,7 @@ def create_app(
             handoffs=agent.HandoffStore(sessions),
             turn_events=turn_events,
             runner=runner,
+            actions=action_service,
         )
         try:
             yield

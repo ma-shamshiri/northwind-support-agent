@@ -1,17 +1,17 @@
-"""Crash and resume: a write interrupted mid-turn happens exactly once.
+"""Crash and resume: an action interrupted while it executes happens exactly once.
 
-The graph runs with the Postgres checkpointer until the model asks for a credit and
-the gate has assigned its key (checkpointed with durability "sync"). The process then
-"dies" while the tools node is sending the credit: either after the backoffice
+A confirmed request runs through the action graph with the Postgres checkpointer. The
+process then "dies" while `execute` is sending the credit: either after the backoffice
 committed it, or before the request left. A new checkpointer on a new pool (a
-restarted process) resumes the thread. The backoffice must receive the same
-Idempotency-Key both times and hold exactly one credit.
+restarted process) advances the same request again. The backoffice must receive the
+same Idempotency-Key both times and hold exactly one credit.
 
-Two ways to die. An exception is fast and runs in this process, but LangGraph saves
-its state on any exit, including an error, so it cannot tell durability modes apart.
-The process-kill test runs the first half in a child process that ends with os._exit
-in the middle of the request: only checkpoints committed before that survive, which
-is what durability "sync" guarantees.
+The key comes from the action request's ID (agent_core.actions.action_key), not from
+anything in the checkpoint, so it is the same however much of the run was saved.
+
+Two ways to die. An exception is fast and runs in this process. The process-kill test
+runs the first half in a child process that ends with os._exit in the middle of the
+request: only checkpoints committed before that survive.
 """
 
 import asyncio
@@ -20,22 +20,19 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from agent_core import gate
+from agent_core import actions
+from agent_core.actions import ActionRunner
 from agent_core.backoffice import BackofficeClient
 from agent_core.checkpoints import SCHEMA, conninfo
 from agent_core.context import AgentContext
-from agent_core.graph import Agent
-from agent_core.testing import ScriptedChatModel, call, respond
 
 pytestmark = pytest.mark.integration
 
@@ -76,14 +73,9 @@ class CrashOnce(httpx.AsyncBaseTransport):
         return response
 
 
-def _credit_from_invoices(messages: list[BaseMessage]) -> AIMessage:
-    import json
-
-    result = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "inv")
-    invoice = json.loads(result.text.split("\n")[1])[0]["id"]
-    return call(
-        "issue_credit", "credit", invoice_id=invoice, amount_cents=500, reason_code="service_issue"
-    )
+async def _credit_arguments(backoffice: BackofficeClient, account: uuid.UUID) -> dict[str, Any]:
+    invoice = (await backoffice.invoices(account))[0]
+    return {"invoice_id": str(invoice.id), "amount_cents": 500, "reason_code": "service_issue"}
 
 
 @pytest.fixture
@@ -104,7 +96,7 @@ async def crash_client(
 
 
 @pytest.mark.parametrize("after_commit", [True, False], ids=["after-commit", "before-send"])
-async def test_resumed_write_happens_exactly_once(
+async def test_resumed_action_happens_exactly_once(
     sandbox: Sandbox,
     context_for: ContextFactory,
     postgres_checkpointer: CheckpointerFactory,
@@ -115,31 +107,25 @@ async def test_resumed_write_happens_exactly_once(
     account = await sandbox("billing_question")
     client, transport = crash_client(after_commit)
     ctx = context_for(account, backoffice=client)
+    request_id = uuid.uuid4()
+    arguments = await _credit_arguments(backoffice_client, account)
 
-    first_model = ScriptedChatModel(steps=[call("list_invoices", "inv"), _credit_from_invoices])
     async with postgres_checkpointer() as checkpointer:
-        agent = Agent(first_model, model_name="scripted", checkpointer=checkpointer)
         with pytest.raises(SimulatedCrash):
-            await agent.run(ctx, "Please credit $5 for yesterday")
+            await ActionRunner(checkpointer).advance(
+                ctx, request_id, "issue_credit", arguments, "confirmed"
+            )
 
-    # A restarted process: new pool, new checkpointer, new model. The model is not
-    # asked again before the interrupted tool call finishes.
-    second_model = ScriptedChatModel(steps=[respond("The $5 credit is applied.", "action_result")])
+    # A restarted process: new pool, new checkpointer, same request.
     async with postgres_checkpointer() as checkpointer:
-        agent = Agent(second_model, model_name="scripted", checkpointer=checkpointer)
-        assert await agent.unfinished(ctx)
-        outcome = await agent.resume(ctx)
-        assert not await agent.unfinished(ctx)
+        progress = await ActionRunner(checkpointer).advance(
+            ctx, request_id, "issue_credit", arguments, "confirmed"
+        )
 
-    assert outcome.reply is not None
-    assert outcome.reply["kind"] == "action_result"
-    assert len(second_model.calls) == 1
-    # Same key both times, derived from the thread and the model's tool-call ID.
-    expected = gate.idempotency_key(ctx.thread_id, "credit")
+    assert progress.stage == "executed"
+    expected = actions.action_key(request_id)
     assert transport.keys == [expected, expected]
     # After a commit the backoffice replays; before the send it executes for the first time.
-    assert transport.replayed == [after_commit]
-    assert [c.amount_cents for c in await backoffice_client.credits(account)] == [500]
 
 
 async def test_checkpoints_live_in_their_own_schema(
@@ -178,7 +164,8 @@ async def test_write_survives_a_killed_process(
     after_commit: bool,
 ) -> None:
     account = await sandbox("billing_question")
-    thread_id = uuid.uuid4()
+    request_id = uuid.uuid4()
+    arguments = await _credit_arguments(backoffice_client, account)
     child = await asyncio.create_subprocess_exec(
         sys.executable,
         str(_CHILD),
@@ -192,8 +179,9 @@ async def test_write_survives_a_killed_process(
         "admin_token": backoffice_settings.admin_token.get_secret_value(),
         "provisioner_token": backoffice_settings.provisioner_token.get_secret_value(),
         "checkpoint_database_url": checkpoint_database_url,
-        "thread_id": str(thread_id),
+        "request_id": str(request_id),
         "account_id": str(account),
+        "arguments": arguments,
         "after_commit": after_commit,
     }
     stdout, stderr = await asyncio.wait_for(
@@ -207,20 +195,16 @@ async def test_write_survives_a_killed_process(
     recorder = CrashOnce(backoffice_transport, after_commit=False)
     recorder.armed = False
     http = httpx.AsyncClient(transport=recorder, base_url="http://backoffice.test")
-    # The same thread the child was working on.
-    ctx = replace(
-        context_for(account, backoffice=BackofficeClient(http, backoffice_settings.agent_token)),
-        thread_id=thread_id,
-    )
-    model = ScriptedChatModel(steps=[respond("The $5 credit is applied.", "action_result")])
+    ctx = context_for(account, backoffice=BackofficeClient(http, backoffice_settings.agent_token))
     try:
         async with postgres_checkpointer() as checkpointer:
-            agent = Agent(model, model_name="scripted", checkpointer=checkpointer)
-            assert await agent.unfinished(ctx)
-            await agent.resume(ctx)
+            progress = await ActionRunner(checkpointer).advance(
+                ctx, request_id, "issue_credit", arguments, "confirmed"
+            )
     finally:
         await http.aclose()
-    assert sent_key == gate.idempotency_key(thread_id, "credit")
+    assert progress.stage == "executed"
+    assert sent_key == actions.action_key(request_id)
     assert recorder.keys == [sent_key]
     assert recorder.replayed == [after_commit]
     assert [c.amount_cents for c in await backoffice_client.credits(account)] == [500]

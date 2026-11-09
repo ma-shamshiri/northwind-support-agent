@@ -349,6 +349,8 @@ class ActionRequest(Base):
             "(action = 'issue_credit') = (credit_cents IS NOT NULL)", name="credit_only_for_credits"
         ),
         CheckConstraint("char_length(decision_note) <= 500", name="decision_note_length"),
+        # A resumed run proposes with the same tool call again: one request, not two.
+        UniqueConstraint("thread_id", "tool_call_id"),
         # At most one request waits for the customer per thread: a new proposal
         # replaces the old one, so "yes" can never confirm the wrong request.
         Index(
@@ -373,6 +375,11 @@ class ActionRequest(Base):
     summary: Mapped[str] = mapped_column(Text)
     # Credits only: the amount, so the split-credit sum needs no JSON parsing.
     credit_cents: Mapped[int | None] = mapped_column(Integer)
+    # The model's tool call that proposed it (unique per thread).
+    tool_call_id: Mapped[str] = mapped_column(Text)
+    # A rule that needs an operator whatever else happens (amount, downgrade), from
+    # agent_core.actions.describe; the split-credit rule is applied at confirmation.
+    approval_rule: Mapped[str | None] = mapped_column(Text)
     # The policy decision made at confirmation: rule, threshold, combined total.
     policy: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[ActionStatus] = mapped_column(_string_enum(ActionStatus))
