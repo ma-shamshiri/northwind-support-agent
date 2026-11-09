@@ -13,6 +13,37 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
+
+    # Same images and tags as compose.yaml, so integration tests run against the
+    # versions used locally. GitHub starts them before the steps and waits for their
+    # health checks.
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_USER: northwind
+          POSTGRES_DB: northwind
+          # Trust authentication: the container is created for this job only and is
+          # reachable only from the runner, so no password is needed, and none has to
+          # be committed to this file.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U northwind -d northwind"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8.10.3
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       # Clones the repository. Full history (fetch-depth 0) is needed for the
       # commit-message range and the gitleaks history scan.
@@ -41,7 +72,11 @@ jobs:
       - name: pre-commit
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
+      # Includes the integration tests; they fail rather than skip if these are unset.
       - name: Tests
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://northwind@127.0.0.1:5432/northwind_test
+          REDIS_URL: redis://127.0.0.1:6379/0
         run: uv run pytest
 
       # The gitleaks pre-commit hook only scans staged changes, so it finds

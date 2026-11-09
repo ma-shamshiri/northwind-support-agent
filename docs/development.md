@@ -107,7 +107,9 @@ The `vector` extension is installed in the image but not created; a migration cr
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: `uv sync --locked`, all pre-commit hooks, pytest, a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits.
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: `uv sync --locked`, all pre-commit hooks, pytest (unit and integration), a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits.
+
+Integration tests in CI use Postgres and Redis service containers with the same images and tags as `compose.yaml`. The CI Postgres uses trust authentication (no password): it exists only for the job and is reachable only from the runner, and this keeps any password out of the workflow file.
 
 ### Upgrading gitleaks
 
