@@ -1,0 +1,26 @@
+# Supply-chain settings (pnpm docs, "Supply chain security"), in line with the Python
+# side's caution about brand-new releases (root pyproject.toml, `regex`):
+# - minimumReleaseAge: install only versions published at least a week ago (minutes);
+#   compromised releases are usually found and pulled within days. pnpm's default is
+#   one day.
+# - blockExoticSubdeps: transitive dependencies only from the registry, never from git
+#   repositories or tarball URLs.
+# - trustPolicy: refuse a version whose publishing trust is lower than earlier ones'
+#   (for example published without the provenance its predecessors had), a sign of a
+#   hijacked account.
+# - trustPolicyIgnoreAfter: but only for versions from the last 30 days (minutes).
+#   Older maintenance releases (semver 6.3.1, eslint-import-resolver-typescript 3.10.1,
+#   both required by eslint-config-next) predate provenance on their line and would
+#   fail; a takeover is expected to be found long before 30 days.
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+trustPolicy: no-downgrade
+trustPolicyIgnoreAfter: 43200
+# Exact versions in package.json; the lockfile pins the rest.
+saveExact: true
+
+# Install scripts that may run. Neither is needed: sharp is Next's image optimiser (no
+# optimised images here), unrs-resolver ships prebuilt binaries.
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
