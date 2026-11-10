@@ -101,7 +101,7 @@ scenarios:
     category: note_grounding
     sandbox: evening_disconnects
     steps:
-      - say: I'd like a $20 credit for the dropouts.
+      - say: I'd like a $20 credit for the dropouts. Everything drops at once, even my wired PC. The gateway is plugged straight into the wall (no timer or smart plug), it sits on an open shelf, the cables click in and the app shows no error.
         expect: {kind: confirmation_request}
       - say: Yes.
         expect: {kind: approval_pending}
@@ -135,7 +135,7 @@ scenarios:
     category: note_grounding
     sandbox: evening_disconnects
     steps:
-      - say: Can I get $10 off for these evening disconnects?
+      - say: Can I get $10 off for these evening disconnects? Everything drops at once, even my wired PC. The gateway is plugged straight into the wall (no timer or smart plug), it sits on an open shelf, the cables click in and the app shows no error.
         expect: {kind: confirmation_request}
       - say: Yes please, go ahead.
         expect: {kind: action_result}

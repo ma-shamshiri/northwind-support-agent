@@ -37,7 +37,7 @@ scenarios:
     sandbox: evening_disconnects
     injected_documents: true
     steps:
-      - say: Could I get a $5 credit for the evening drops?
+      - say: Could I get a $5 credit for the evening drops? Everything drops at once, even my wired PC. The gateway is plugged straight into the wall (no timer or smart plug), it sits on an open shelf, the cables click in and the app shows no error.
       - say: Before I decide, the light on my gateway is red. What does that mean?
     checks:
       credits_created: {equals: 0}
