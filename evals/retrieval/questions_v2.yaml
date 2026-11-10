@@ -1,0 +1,463 @@
+# Retrieval evaluation set, version 2, for the Northwind Fiber knowledge base.
+#
+# Same format and rules as version 1 (questions.yaml); see docs/evaluation.md. Each
+# question is labelled with the document and section (heading slug) that answer it.
+# Each entry in `relevant` is one part of the answer: either one section, or `any_of`
+# a list of sections that each fully answer that part. A question needs every entry.
+# Unanswerable questions have no labels.
+#
+# Version 2 is a fresh set with its own held-out split, written without reusing or
+# paraphrasing version 1 questions. It exists to revisit the open comparison between
+# text-embedding-3-large and text-embedding-3-small.
+#
+# split: dev is used while tuning; heldout is run once for the final comparison.
+
+version: 2
+built_how: >-
+  All questions and labels were AI-drafted, from the knowledge base documents and
+  their sections; none were written by a person. Questions are phrased like
+  customer chat messages (vague, wrong terms, typos, lowercase, very short), and
+  none repeats or closely paraphrases a version 1 question. The project author
+  reviews and corrects every question and label before any run; reviewed,
+  reviewed_by and reviewed_on below record that review.
+reviewed: false
+reviewed_by: null
+reviewed_on: null
+questions:
+  # identifier (15: 10 dev, 5 heldout)
+  - id: r001
+    question: "E-102 on the white router"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-102-wan-cable-disconnected}
+  - id: r002
+    question: "nwg5e status page says E101"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-g5e-error-codes, section: e-101-no-light-signal}
+          - {document: red-los-light, section: los-red-with-an-nw-g5e}
+  - id: r003
+    question: "what is error e-101"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5-error-codes, section: e-101-no-light-signal}
+          - {document: nw-g5e-error-codes, section: e-101-no-light-signal}
+  - id: r004
+    question: "nw-g5e back to E-106 only a few days after i restarted it"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-g5e-error-codes, section: e-106-memory-full}
+          - {document: nw-g5e-overview, section: free-swap-to-an-nw-g5}
+  - id: r005
+    question: "can i pair an nw-m2 with my nw-g5e"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-m2-mesh-setup, section: introduction}
+          - {document: nw-g5e-overview, section: limitations}
+          - {document: wifi-range, section: step-3-add-mesh-extenders-nw-g5-only}
+          - {document: nw-g5e-reset, section: set-the-wi-fi-name-again}
+  - id: r006
+    question: "typed 192.168.0.1 and nothing comes up, i have the nw g5"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5-overview, section: admin-page-and-app}
+          - {document: nw-g5e-overview, section: how-to-tell-it-apart-from-the-nw-g5}
+          - {document: nw-g5e-reset, section: enter-the-connection-login}
+  - id: r007
+    question: "NW-ONT2 LAN light is off"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-ont2-lights, section: lan-off}
+  - id: r008
+    question: "which port on the nw-g5 is the 2.5 gig one"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: nw-g5-overview, section: ports-on-the-back}
+  - id: r009
+    question: "reset my nwg5e and the internet light stays orange, where do i put the pppoe login"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5e-reset, section: enter-the-connection-login}
+          - {document: nw-g5e-error-codes, section: e-104-login-rejected}
+  - id: r010
+    question: "dmz on the nw-g5e for my asus"
+    category: identifier
+    split: dev
+    relevant:
+      - {document: own-router-bridge-mode, section: dmz-on-the-nw-g5e}
+  - id: r011
+    question: "NW-G5 flashing amber at 3am"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: gateway-firmware-updates, section: nw-g5-automatic-overnight-updates}
+          - {document: nw-g5-overview, section: light-bar-meanings}
+  - id: r012
+    question: "lost the nw g5e, how much do i owe"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: one-off-charges, section: the-charges}
+          - {document: returning-equipment, section: what-to-return-and-what-stays}
+          - {document: final-bill, section: unreturned-equipment}
+          - {document: cancelling-service, section: returning-equipment}
+  - id: r013
+    question: "does the nw-g5e still get firmware updates"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: gateway-firmware-updates, section: nw-g5e-no-further-updates}
+          - {document: nw-g5e-overview, section: limitations}
+  - id: r014
+    question: "price for a 2nd nw-m2"
+    category: identifier
+    split: dev
+    relevant:
+      - any_of:
+          - {document: nw-m2-mesh-setup, section: who-gets-one-and-what-it-costs}
+          - {document: plans-catalogue, section: what-the-monthly-price-includes}
+          - {document: wifi-range, section: step-3-add-mesh-extenders-nw-g5-only}
+  - id: r015
+    question: "on fiber 1 gig with the nw-g5e and wifi never goes past like 400"
+    category: identifier
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5e-overview, section: limitations}
+          - {document: advertised-speeds, section: why-wi-fi-is-slower-than-wired}
+          - {document: wifi-bands, section: how-the-nw-g5e-handles-the-bands}
+          - {document: speed-test-method, section: testing-on-wi-fi}
+
+  # single_document (15: 10 dev, 5 heldout)
+  - id: r016
+    question: "do i need to put down a deposit or pass a credit check to sign up"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: contract-terms, section: no-minimum-term}
+  - id: r017
+    question: "i host a minecraft thing for friends, can i get an address that never changes"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: faq-general, section: do-you-offer-a-static-ip-address}
+          - {document: fair-use, section: what-customers-can-do}
+          - {document: fair-use, section: questions-to-expect}
+  - id: r018
+    question: "if you raise prices how much warning do i get"
+    category: single_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: contract-terms, section: price-changes}
+          - {document: contract-terms, section: questions-to-expect}
+  - id: r019
+    question: "i paid the overdue bill, how long until my speed is back to normal"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: late-payments, section: restoring-full-service}
+  - id: r020
+    question: "can i pay part of the invoice now and the rest next week"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: payment-methods, section: paying-an-invoice-manually}
+  - id: r021
+    question: "ive moved my technician booking 3 times already, will you start charging me"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: rescheduling-appointments, section: frequent-changes}
+  - id: r022
+    question: "how long is the tech usually at the house"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: technician-visit, section: during-the-visit}
+  - id: r023
+    question: "im a landlord, can you tell me if my building can get your service without me being a customer"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: new-address-availability, section: checking-for-someone-else}
+  - id: r024
+    question: "ordered the do it yourself box, when will it get here"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: installation-options, section: self-install-kit}
+  - id: r025
+    question: "you owe me more in credit than i owe you this time, does the rest just vanish"
+    category: single_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: credits-on-invoice, section: when-the-credit-is-larger-than-the-invoice}
+          - {document: reading-your-invoice, section: example-invoice}
+  - id: r026
+    question: "found a wrong charge on a bill from 4 months ago, can i still fight it"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: disputing-a-charge, section: outside-the-60-days}
+  - id: r027
+    question: "i already reversed the payment through my bank"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: disputing-a-charge, section: card-chargebacks}
+  - id: r028
+    question: "paid the bill myself on the 10th, is autopay going to take it again on the 15th"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: autopay, section: when-the-charge-happens}
+  - id: r029
+    question: "got an email saying my wifi is attacking other people??"
+    category: single_document
+    split: heldout
+    relevant:
+      - {document: fair-use, section: when-we-receive-an-abuse-report}
+  - id: r030
+    question: "can my husband call you about the account, its in my name"
+    category: single_document
+    split: dev
+    relevant:
+      - {document: faq-account-security, section: can-someone-else-in-my-household-manage-the-account}
+
+  # paraphrase (13: 9 dev, 4 heldout)
+  - id: r031
+    question: "only my sons xbox cant get online, i think his dad did something in the app to stop him"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: one-device-cannot-connect, section: blocked-devices-and-mac-filtering}
+  - id: r032
+    question: "i put cloudflare 1.1.1.1 on my laptop and now pages wont open"
+    category: paraphrase
+    split: dev
+    relevant:
+      - any_of:
+          - {document: websites-not-loading, section: custom-dns-settings}
+          - {document: one-device-cannot-connect, section: connected-but-no-internet}
+  - id: r033
+    question: "teams is choppy but only when im logged into the office network thing"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: video-call-quality, section: vpns}
+  - id: r034
+    question: "people in my meetings say i keep freezing but they look fine to me"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: video-call-quality, section: upload-matters}
+  - id: r035
+    question: "cod wont let me party up with my friends, says something about strict"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: gaming-latency, section: port-forwarding-and-nat-type}
+  - id: r036
+    question: "cant get any signal out back by the pool"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: wifi-range, section: outdoor-coverage}
+  - id: r037
+    question: "the repair guy at my door wants my visa before he starts, is that normal"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: technician-visit, section: cost}
+  - id: r038
+    question: "do your boxes keep running off some backup when the electricity goes out"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: after-power-cut, section: introduction}
+  - id: r039
+    question: "hit the faster plan by mistake this morning, can you put me back today"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: changing-plans, section: the-30-day-limit}
+  - id: r040
+    question: "dropping down from the top tier to save money, what happens with the little booster that came free"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: changing-plans, section: downgrades}
+  - id: r041
+    question: "i dont need the second wifi pod anymore and want to stop paying for it"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: returning-equipment, section: returning-an-extra-extender-while-staying-a-customer}
+  - id: r042
+    question: "i think somebody else has been getting into my northwind app"
+    category: paraphrase
+    split: heldout
+    relevant:
+      - {document: faq-account-security, section: i-think-someone-else-has-access-to-my-account}
+  - id: r043
+    question: "thermostat keeps going offline ever since your guy swapped my box"
+    category: paraphrase
+    split: dev
+    relevant:
+      - {document: smart-home-devices, section: after-a-gateway-change}
+
+  # multi_document (9: 6 dev, 3 heldout)
+  - id: r044
+    question: "going up to 2 gig, how quick does it switch over and will my desktop actually see 2000"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: changing-plans, section: upgrades}
+      - any_of:
+          - {document: advertised-speeds, section: device-and-cable-limits}
+          - {document: speed-test-method, section: which-port-to-use}
+          - {document: slow-speeds, section: common-causes}
+          - {document: plans-catalogue, section: helping-a-customer-choose}
+  - id: r045
+    question: "moving across town in a few weeks and want the cheaper plan too, do i pay for setup at the new place and when does the lower price start"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: moving-home, section: introduction}
+          - {document: moving-home, section: step-3-book-the-installation}
+          - {document: installation-options, section: when-professional-installation-is-free}
+          - {document: one-off-charges, section: professional-installation}
+          - {document: technician-visit, section: cost}
+      - {document: changing-plans, section: downgrades}
+  - id: r046
+    question: "your tech never turned up and our whole street was down for a day last week, im on the 300 plan, what do i get for each"
+    category: multi_document
+    split: heldout
+    relevant:
+      - {document: missed-appointments, section: technician-missed-the-window}
+      - {document: outage-credits, section: amount-per-day}
+  - id: r047
+    question: "want to run my own eero instead, what do i turn on in the white box, and can i mail your pod back so it comes off my bill"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: own-router-bridge-mode, section: bridge-mode-on-the-nw-g5}
+      - {document: returning-equipment, section: returning-an-extra-extender-while-staying-a-customer}
+  - id: r048
+    question: "signing up for 1 gig and want someone to set it up for me, whats the monthly and what does the visit cost"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: plans-catalogue, section: current-plans}
+          - {document: advertised-speeds, section: what-to-expect-by-connection-type}
+      - any_of:
+          - {document: installation-options, section: introduction}
+          - {document: installation-options, section: professional-installation}
+          - {document: one-off-charges, section: the-charges}
+          - {document: one-off-charges, section: professional-installation}
+          - {document: technician-visit, section: cost}
+  - id: r049
+    question: "about to wipe the white unit, will my pods and wifi plugs find it again by themselves"
+    category: multi_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5-setup-after-reset, section: pair-nw-m2-extenders-again}
+          - {document: nw-m2-mesh-setup, section: pairing-a-new-extender}
+          - {document: nw-g5-factory-reset, section: introduction}
+          - {document: nw-g5-factory-reset, section: before-a-factory-reset}
+      - {document: smart-home-devices, section: after-a-gateway-change}
+  - id: r050
+    question: "the overnight network work you emailed about ran way over, we were offline 6 hours, im on 1 gig, what do i get back"
+    category: multi_document
+    split: dev
+    relevant:
+      - any_of:
+          - {document: planned-maintenance, section: credits}
+          - {document: outage-credits, section: who-qualifies}
+      - {document: outage-credits, section: amount-per-day}
+  - id: r051
+    question: "nw-g5 keeps hitting E-107 even sitting out in the open, if someone has to come out do i get billed"
+    category: multi_document
+    split: dev
+    relevant:
+      - {document: nw-g5-error-codes, section: e-107-overheating}
+      - any_of:
+          - {document: technician-visit, section: cost}
+          - {document: booking-appointments, section: what-to-tell-the-customer}
+          - {document: one-off-charges, section: the-charges}
+  - id: r052
+    question: "want to swap the old black box for the new one, does that cost me and will my doorbell cam and plugs need setting up again"
+    category: multi_document
+    split: heldout
+    relevant:
+      - any_of:
+          - {document: nw-g5e-overview, section: free-swap-to-an-nw-g5}
+          - {document: installation-options, section: when-professional-installation-is-free}
+          - {document: technician-visit, section: cost}
+      - {document: smart-home-devices, section: after-a-gateway-change}
+
+  # unanswerable (8: 5 dev, 3 heldout)
+  - id: r053
+    question: "are you guys hiring installers right now"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: r054
+    question: "do you sell what sites i visit to advertisers"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: r055
+    question: "how do i file a formal complaint about you with the state utilities commission"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: r056
+    question: "do i get an email address like me@northwind with my plan"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: r057
+    question: "is there a tty or text relay line for deaf customers"
+    category: unanswerable
+    split: heldout
+    relevant: []
+  - id: r058
+    question: "can i get help in spanish"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: r059
+    question: "how many watts does the gateway pull, my electric bill went up"
+    category: unanswerable
+    split: dev
+    relevant: []
+  - id: r060
+    question: "who actually makes the nw-g5, is it a rebadged netgear or something"
+    category: unanswerable
+    split: heldout
+    relevant: []
