@@ -24,7 +24,7 @@ import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, time, timedelta
 from itertools import pairwise
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -425,7 +425,10 @@ def summarise_events(
 async def _get_device_status(args: GetDeviceStatus, ctx: AgentContext, _: str | None) -> ToolResult:
     account = await ctx.backoffice.account(ctx.account_id)
     zone = ZoneInfo(account.service_area.timezone)
-    since = datetime.now(UTC) - timedelta(days=args.days)
+    # Whole local calendar days: "the last 14 days" starts at midnight 14 days ago, so
+    # the first evening is never cut in half by the time of day or a clock change.
+    today = datetime.now(zone).date()
+    since = datetime.combine(today - timedelta(days=args.days), time(0), zone)
     devices = []
     for device in await ctx.backoffice.devices(ctx.account_id):
         events = await ctx.backoffice.connection_events(ctx.account_id, device.id, since)

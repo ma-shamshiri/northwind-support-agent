@@ -56,8 +56,9 @@ async def test_every_read_parses(
     assert account.plan.id == "fiber-300"
     assert {plan.id for plan in await client.plans()} >= {"fiber-300", "fiber-1000"}
     [device] = await client.devices(account_id)
+    # A day of margin: the 14 evenings start 14 local days ago, whatever the hour.
     events = await client.connection_events(
-        account_id, device.id, datetime.now(UTC) - timedelta(days=14)
+        account_id, device.id, datetime.now(UTC) - timedelta(days=15)
     )
     # 41 drop-and-reconnect pairs over the 14 days before today (the M3 scenario).
     assert sum(event.kind == "disconnected" for event in events) == 41
