@@ -62,4 +62,4 @@ Network support may book a technician to measure the fiber signal. Offer the fir
 
 ## Credits
 
-Repeated disconnects confirmed in the history, where the cause is not in the customer's home, qualify as a service issue under the "Service credit policy". Credits of $10 or less can be issued directly; anything larger needs operator approval. Do not offer a credit for Wi-Fi-only drops caused by the home setup.
+Repeated disconnects confirmed in the history, where the cause is not in the customer's home, qualify as a service issue under the "Service credit policy". Once the customer has done the power, heat and cabling checks above and the history still shows the drops, treat the cause as outside the home: a credit can be proposed while the case is escalated to network support. Escalating does not replace the credit, and the credit does not replace escalating. Credits of $10 or less can be issued directly; anything larger needs operator approval. Do not offer a credit for Wi-Fi-only drops caused by the home setup.
