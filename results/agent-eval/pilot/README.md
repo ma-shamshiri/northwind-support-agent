@@ -18,3 +18,7 @@ Cost: 95,461 input tokens (75,564 cached, 79%), 1,938 output, 82 embedding; $0.0
 - **C1, C4 (evening-drop credits), again:** with the guide's checks answered, the agent followed the guide's next step, "escalate to network support when disconnect events appear on three or more evenings after the power, heat and cabling checks". It recorded a handoff that included the credit request, and proposed no credit itself, saying that the cause outside the home had not yet been established. The knowledge base does not say whether a credit may be issued while the cause is still being investigated. **Policy ambiguity**, taken to the project author before any full run.
 
 Cost: $0.1263 with cached input ($0.3291 all uncached) for 14 customer turns: $0.0090 per turn.
+
+## Check after the policy decision (2026-11-10, commit `c365197`)
+
+The project author chose "credit and escalate" (`d16b402`: after the guide's checks, confirmed drops count as a service issue, and a credit can be proposed while the case is escalated) and asked for a Wi-Fi-only credit request that must not be proposed (C10, `c365197`). `2026-11-10T002158Z_quality_gpt-6.1-sol_c365197`: C1, C4 and C10 all passed. The full runs were started only after this check.
