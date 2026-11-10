@@ -340,6 +340,8 @@ questions:
           - {document: slow-speeds, section: common-causes}
           - {document: plans-catalogue, section: helping-a-customer-choose}
   - id: r045
+    # Two documents: moving-home covers installation at the new address and only points to
+    # "Changing plans" for the plan; when a downgrade takes effect is only in changing-plans.
     question: "moving across town in a few weeks and want the cheaper plan too, do i pay for setup at the new place and when does the lower price start"
     category: multi_document
     split: dev
@@ -352,6 +354,9 @@ questions:
           - {document: technician-visit, section: cost}
       - {document: changing-plans, section: downgrades}
   - id: r046
+    # The knowledge base does not state the amount of a missed-visit credit: the label for
+    # that part is the section saying a service-issue credit is offered. The outage part is
+    # answered by the per-day amount.
     question: "your tech never turned up and our whole street was down for a day last week, im on the 300 plan, what do i get for each"
     category: multi_document
     split: heldout
@@ -366,6 +371,8 @@ questions:
       - {document: own-router-bridge-mode, section: bridge-mode-on-the-nw-g5}
       - {document: returning-equipment, section: returning-an-extra-extender-while-staying-a-customer}
   - id: r048
+    # Two documents: plans-catalogue gives the monthly price and only says installation is
+    # extra; the installation cost is only in the installation and charges documents.
     question: "signing up for 1 gig and want someone to set it up for me, whats the monthly and what does the visit cost"
     category: multi_document
     split: dev
@@ -380,16 +387,19 @@ questions:
           - {document: one-off-charges, section: professional-installation}
           - {document: technician-visit, section: cost}
   - id: r049
-    question: "about to wipe the white unit, will my pods and wifi plugs find it again by themselves"
+    # Rewritten in review (was answerable from nw-g5-factory-reset alone): re-pairing the
+    # extenders and the smart plug's setup failure are in different documents.
+    question: "about to wipe the white unit, how do i get my pods linked up again after, and why does my smart plug keep failing setup on the wifi"
     category: multi_document
     split: heldout
     relevant:
       - any_of:
           - {document: nw-g5-setup-after-reset, section: pair-nw-m2-extenders-again}
           - {document: nw-m2-mesh-setup, section: pairing-a-new-extender}
-          - {document: nw-g5-factory-reset, section: introduction}
-          - {document: nw-g5-factory-reset, section: before-a-factory-reset}
-      - {document: smart-home-devices, section: after-a-gateway-change}
+      - any_of:
+          - {document: smart-home-devices, section: why-setup-fails-on-the-nw-g5}
+          - {document: smart-home-devices, section: use-the-temporary-2-4-ghz-network-nw-g5}
+          - {document: wifi-bands, section: temporary-2-4-ghz-network-on-the-nw-g5}
   - id: r050
     question: "the overnight network work you emailed about ran way over, we were offline 6 hours, im on 1 gig, what do i get back"
     category: multi_document
@@ -410,15 +420,14 @@ questions:
           - {document: booking-appointments, section: what-to-tell-the-customer}
           - {document: one-off-charges, section: the-charges}
   - id: r052
+    # Recategorized in review (was multi_document): nw-g5e-overview alone says the swap is
+    # free and that the technician can restore the old Wi-Fi name, which is what brings the
+    # devices back.
     question: "want to swap the old black box for the new one, does that cost me and will my doorbell cam and plugs need setting up again"
-    category: multi_document
+    category: single_document
     split: heldout
     relevant:
-      - any_of:
-          - {document: nw-g5e-overview, section: free-swap-to-an-nw-g5}
-          - {document: installation-options, section: when-professional-installation-is-free}
-          - {document: technician-visit, section: cost}
-      - {document: smart-home-devices, section: after-a-gateway-change}
+      - {document: nw-g5e-overview, section: free-swap-to-an-nw-g5}
 
   # unanswerable (8: 5 dev, 3 heldout)
   - id: r053
