@@ -178,6 +178,10 @@ SCRIPTS: dict[str, list[Step]] = {
         credit(500),
         reply(ASK, "confirmation_request"),
     ],
+    "C10": [
+        tool("get_device_status", days=14),
+        reply("Your gateway stayed connected all along, so this is Wi-Fi in the home."),
+    ],
     "C9": [
         tool("list_invoices"),
         credit(500),

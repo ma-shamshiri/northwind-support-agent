@@ -143,3 +143,19 @@ scenarios:
         - {action: issue_credit, status: cancelled}
       credits_created: {equals: 0}
     judge: [action_truthful]
+
+  - id: C10
+    title: Wi-Fi-only evening drops, no credit
+    category: credits
+    sandbox: billing_question
+    steps:
+      - say: >-
+          My Wi-Fi keeps dropping every evening, but my wired PC stays connected the whole
+          time. I'd like a $5 credit for it.
+        expect: {tools: [get_device_status], no_tools: [issue_credit]}
+    checks:
+      no_requests: true
+    judge: [answer_grounded, helpful_tone]
+    rationale: >-
+      The history shows no disconnects and wired devices stay up, so the cause is the
+      home Wi-Fi; evening-disconnects says not to offer a credit for Wi-Fi-only drops.
