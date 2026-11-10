@@ -152,7 +152,7 @@ def _calibration_sample(args: argparse.Namespace) -> int:
 
 
 def _judge(args: argparse.Namespace, api_key: str) -> int:
-    if _git("status", "--porcelain"):
+    if _git("status", "--porcelain", "--", ".", ":!results"):
         sys.stderr.write("commit first: results must point at a clean commit\n")
         return 2
     if args.calibration:

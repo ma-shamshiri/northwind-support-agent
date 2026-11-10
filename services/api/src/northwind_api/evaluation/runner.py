@@ -142,7 +142,8 @@ async def run(
     settings = settings or Settings()
     scenarios = select(suite, ids, scenario_dir)
     _, digests = load(suite, scenario_dir)
-    dirty = bool(_git("status", "--porcelain"))
+    # Results written by earlier runs do not make the code dirty (as for retrieval).
+    dirty = bool(_git("status", "--porcelain", "--", ".", ":!results"))
     if real:
         if model not in pricing.PRICES:
             raise SystemExit(f"no recorded price for {model}; add it with its source first")
