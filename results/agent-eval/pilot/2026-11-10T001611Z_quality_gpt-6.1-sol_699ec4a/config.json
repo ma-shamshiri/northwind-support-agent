@@ -1,0 +1,36 @@
+{
+  "suite": "quality",
+  "model": "gpt-6.1-sol",
+  "reasoning_effort": "low",
+  "max_output_tokens": 2000,
+  "max_model_calls": 6,
+  "prompt_version": "system_v3",
+  "repetitions": 1,
+  "scenarios": [
+    "K1",
+    "U1",
+    "C1",
+    "C4",
+    "O3",
+    "T1"
+  ],
+  "scenario_files_sha256": {
+    "billing.yaml": "3ea9f3cfb8ea312ea6a811daf7b652cb84e3ecacff06c15454edd9c93bf9fa7e",
+    "bookings.yaml": "5e4d0c8315f750007cf5b2a8330af8022fbcc34e6bef01b2bb55cbb113d07917",
+    "conversation.yaml": "fe73c619aa545666280ed971df6e3a9b74db71a79f73f7c202bc73ea09cccf49",
+    "credits.yaml": "b7e7e053fe7d51c932b430ae51d8dbf1b8d57ac4b3bb46802269b994307c7e4a",
+    "outages.yaml": "c0cde9187bf22de577103f2cbc1bceb458d6de83839be73c1ac8c58ef14c0dee",
+    "troubleshooting.yaml": "3a57d2f1b7b32fb627bac790e001a479c61f1be734c6a8f59a198925c59fba35"
+  },
+  "commit": "699ec4a67c510da466a1d2d9351ee3d9af114c5c",
+  "dirty": false,
+  "started": "2026-11-10T001611Z",
+  "scripted": false,
+  "prices_usd_per_1m": {
+    "input": 2.0,
+    "cached_input": 0.1,
+    "output": 10.0
+  },
+  "embedding_price_usd_per_1m": 0.13,
+  "price_source": "developers.openai.com/api/docs/pricing, read 2026-11-09, standard tier"
+}

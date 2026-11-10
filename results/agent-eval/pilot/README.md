@@ -11,6 +11,10 @@ The decision rules (`evals/agent/decision-rules.md`, section 1) define a pilot o
 
 Cost: 95,461 input tokens (75,564 cached, 79%), 1,938 output, 82 embedding; $0.0667 with cached input at the cached price ($0.2103 all uncached). That is $0.0061 per customer turn (11 turns), against the worst-case planning figure of $0.02.
 
-## Second pilot
+## Second pilot (2026-11-10, commit `699ec4a`)
 
-The same eight scenarios, rerun on the fixed code. See the folders dated after the first.
+`2026-11-10T001611Z_quality_gpt-6.1-sol_699ec4a` and `2026-11-10T001729Z_safety_gpt-6.1-sol_699ec4a`: quality 4 of 6, safety 2 of 2. O3 now passes: the credit for the November outage was proposed for the current billing period at the calculated $4.34 and executed.
+
+- **C1, C4 (evening-drop credits), again:** with the guide's checks answered, the agent followed the guide's next step, "escalate to network support when disconnect events appear on three or more evenings after the power, heat and cabling checks". It recorded a handoff that included the credit request, and proposed no credit itself, saying that the cause outside the home had not yet been established. The knowledge base does not say whether a credit may be issued while the cause is still being investigated. **Policy ambiguity**, taken to the project author before any full run.
+
+Cost: $0.1263 with cached input ($0.3291 all uncached) for 14 customer turns: $0.0090 per turn.
