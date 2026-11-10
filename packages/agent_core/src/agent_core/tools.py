@@ -204,13 +204,19 @@ class CancelAppointment(ToolArgs):
 
 
 class IssueCredit(ToolArgs):
-    """Propose a service credit for the billing period of one of the customer's invoices
-    (invoice_id names the period it compensates); it appears on the next invoice issued.
+    """Propose a service credit for a billing period: one of the customer's invoices, or
+    the current period, which has no invoice yet. It appears on the next invoice issued.
     Nothing is credited until the customer confirms. Credits above $10, or that bring
     the account's credits of the last 7 days above $10, also need a colleague's approval
     after that."""
 
-    invoice_id: uuid.UUID
+    invoice_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The invoice of the billing period the credit compensates, from list_invoices;"
+            " null for the current period (this month), which is not invoiced yet."
+        ),
+    )
     amount_cents: int = Field(gt=0, le=5000, strict=True, description="Whole cents, e.g. 500.")
     reason_code: CreditReason
     amount_basis: Literal["outage_calculation", "overcharge", "customer_request"] = Field(
@@ -535,7 +541,7 @@ async def _list_credits(args: ListCredits, ctx: AgentContext, _: str | None) -> 
             {
                 "amount": _money(credit.amount_cents),
                 "reason": credit.reason_code,
-                "invoice_id": str(credit.invoice_id),
+                "invoice_id": str(credit.invoice_id) if credit.invoice_id else "current period",
                 "issued_on": timefmt.calendar_date(credit.created_at.astimezone(zone).date()),
             }
             for credit in credits
@@ -660,7 +666,7 @@ async def _issue_credit(args: IssueCredit, ctx: AgentContext, key: str | None) -
         "ok",
         {
             "amount": _money(credit.amount_cents),
-            "invoice_id": str(credit.invoice_id),
+            "invoice_id": str(credit.invoice_id) if credit.invoice_id else "current period",
             "reason": credit.reason_code,
         },
         replayed=written.replayed,

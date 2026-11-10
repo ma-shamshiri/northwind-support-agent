@@ -13,7 +13,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from agent_core import actions, gate
+from agent_core import actions, gate, timefmt
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
 from agent_core.tools import ToolArgs, ToolResult, execute, parse_arguments
@@ -355,3 +355,22 @@ async def test_a_booked_visit_sandbox_starts_with_one_booked_visit(
     [visit] = result.data
     assert visit["status"] == "booked"
     assert visit["reason"] == "Check the fiber terminal after slow speeds."
+
+
+async def test_a_credit_for_the_current_period_names_the_month_in_progress(
+    sandbox: Sandbox, context_for: ContextFactory, backoffice_client: BackofficeClient
+) -> None:
+    """No invoice_id: the period after the latest invoice, which is not invoiced yet."""
+    account = await sandbox("past_outage")
+    ctx = context_for(account)
+    latest = (await backoffice_client.invoices(account))[0]
+    parsed = _parse(
+        "issue_credit",
+        {"amount_cents": 434, "reason_code": "goodwill", "amount_basis": "customer_request"},
+    )
+    described = await actions.describe(parsed, ctx)
+    month = timefmt.month_name(latest.period_end)
+    assert described.summary.startswith(f"A $4.34 service credit for your {month} 1 to {month}")
+    assert "billing period, shown on your next invoice" in described.summary
+    result = await _run(ctx, "issue_credit", parsed.model_dump(mode="json"))
+    assert (result.status, result.data["invoice_id"]) == ("ok", "current period")

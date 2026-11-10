@@ -28,6 +28,7 @@ it again after a crash and reach the same state.
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -123,12 +124,22 @@ async def _describe(
     name = account.customer_name
     if isinstance(args, IssueCredit):
         invoices = {i.id: i for i in await backoffice.invoices(account_id)}
-        invoice = invoices.get(args.invoice_id)
-        if invoice is None:
-            raise NotProposableError("invalid_arguments", "No such invoice on this account.")
+        if args.invoice_id is None:
+            # The current period began where the latest invoice's period ended.
+            zone = ZoneInfo(account.service_area.timezone)
+            start = max(
+                (i.period_end for i in invoices.values()),
+                default=datetime.now(zone).date().replace(day=1),
+            )
+            end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+            period = timefmt.period(start, end)
+        else:
+            invoice = invoices.get(args.invoice_id)
+            if invoice is None:
+                raise NotProposableError("invalid_arguments", "No such invoice on this account.")
+            period = timefmt.period(invoice.period_start, invoice.period_end)
         decision = review_credit(args.amount_cents, 0)
         amount = f"${args.amount_cents / 100:.2f}"
-        period = timefmt.period(invoice.period_start, invoice.period_end)
         reason = args.reason_code.replace("_", " ")
         # How the amount was decided, said to both: never chosen silently (milestone C).
         if args.amount_basis == "outage_calculation":

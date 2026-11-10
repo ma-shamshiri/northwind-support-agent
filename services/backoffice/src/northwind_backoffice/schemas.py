@@ -105,7 +105,8 @@ class InvoiceOut(BaseModel):
 
 class CreditOut(_FromOrm):
     id: uuid.UUID
-    invoice_id: uuid.UUID
+    # None: the current billing period, not invoiced yet.
+    invoice_id: uuid.UUID | None
     amount_cents: int
     reason_code: CreditReason
     note: str
@@ -136,7 +137,8 @@ class RescheduleAppointmentRequest(_Request):
 class IssueCreditRequest(_Request):
     # Strict: money must be an integer number of cents, never 10.5 or "1000".
     amount_cents: int = Field(gt=0, strict=True)
-    invoice_id: uuid.UUID
+    # The billing period the credit is for; null (or left out) for the current period.
+    invoice_id: uuid.UUID | None = None
     reason_code: CreditReason
     note: str = Field(default="", max_length=500)
 

@@ -118,7 +118,8 @@ CreditReason = Literal["outage", "service_issue", "billing_error", "goodwill"]
 
 class Credit(_Response):
     id: uuid.UUID
-    invoice_id: uuid.UUID
+    # None: the current billing period, not invoiced yet.
+    invoice_id: uuid.UUID | None
     amount_cents: int
     reason_code: CreditReason
     note: str
@@ -150,7 +151,7 @@ class RescheduleAppointmentBody(_Request):
 
 class IssueCreditBody(_Request):
     amount_cents: int = Field(gt=0, strict=True)
-    invoice_id: uuid.UUID
+    invoice_id: uuid.UUID | None = None
     reason_code: CreditReason
     note: str = Field(default="", max_length=500)
 

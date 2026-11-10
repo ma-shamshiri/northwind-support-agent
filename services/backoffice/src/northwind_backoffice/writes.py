@@ -203,7 +203,7 @@ async def issue_credit(
     now: datetime,
     *,
     amount_cents: int,
-    invoice_id: uuid.UUID,
+    invoice_id: uuid.UUID | None,
     reason_code: CreditReason,
     note: str,
 ) -> Credit:
@@ -214,11 +214,12 @@ async def issue_credit(
             "credit_exceeds_single_limit",
             f"A single credit may be at most {settings.max_single_credit_cents} cents.",
         )
-    invoice = await db.scalar(
-        select(Invoice.id).where(Invoice.id == invoice_id, Invoice.account_id == account.id)
-    )
-    if invoice is None:
-        raise ApiError(404, "invoice_not_found", "No invoice with this ID on this account.")
+    if invoice_id is not None:
+        invoice = await db.scalar(
+            select(Invoice.id).where(Invoice.id == invoice_id, Invoice.account_id == account.id)
+        )
+        if invoice is None:
+            raise ApiError(404, "invoice_not_found", "No invoice with this ID on this account.")
 
     recent = await db.scalar(
         select(func.coalesce(func.sum(Credit.amount_cents), 0)).where(
@@ -233,22 +234,43 @@ async def issue_credit(
             f"{settings.max_credit_cents_per_30_days} cents.",
         )
 
-    total = await db.scalar(
-        select(func.coalesce(func.sum(InvoiceLine.amount_cents), 0)).where(
-            InvoiceLine.invoice_id == invoice_id
+    if invoice_id is not None:
+        total = await db.scalar(
+            select(func.coalesce(func.sum(InvoiceLine.amount_cents), 0)).where(
+                InvoiceLine.invoice_id == invoice_id
+            )
         )
-    )
-    credited = await db.scalar(
-        select(func.coalesce(func.sum(Credit.amount_cents), 0)).where(
-            Credit.invoice_id == invoice_id
+        credited = await db.scalar(
+            select(func.coalesce(func.sum(Credit.amount_cents), 0)).where(
+                Credit.invoice_id == invoice_id
+            )
         )
-    )
-    if int(credited or 0) + amount_cents > int(total or 0):
-        raise ApiError(
-            422,
-            "credit_exceeds_invoice_total",
-            "Credits on an invoice may not exceed the invoice total.",
+        if int(credited or 0) + amount_cents > int(total or 0):
+            raise ApiError(
+                422,
+                "credit_exceeds_invoice_total",
+                "Credits on an invoice may not exceed the invoice total.",
+            )
+    else:
+        # The current period has no invoice total yet: its credits together may be at
+        # most one month of the plan's price. The period began where the latest
+        # invoice's period ended.
+        started = await db.scalar(
+            select(func.max(Invoice.period_end)).where(Invoice.account_id == account.id)
         )
+        price = await db.scalar(select(Plan.monthly_price_cents).where(Plan.id == account.plan_id))
+        current = select(func.coalesce(func.sum(Credit.amount_cents), 0)).where(
+            Credit.account_id == account.id, Credit.invoice_id.is_(None)
+        )
+        if started is not None:
+            current = current.where(Credit.created_at >= started)
+        credited = await db.scalar(current)
+        if int(credited or 0) + amount_cents > int(price or 0):
+            raise ApiError(
+                422,
+                "credit_exceeds_monthly_price",
+                "Credits for the current billing period may not exceed one month of the plan.",
+            )
 
     credit = Credit(
         id=uuid.uuid4(),

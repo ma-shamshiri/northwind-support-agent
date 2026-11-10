@@ -355,7 +355,11 @@ class Credit(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     account_id: Mapped[uuid.UUID] = _account_fk()
-    invoice_id: Mapped[uuid.UUID]
+    # The billing period the credit compensates: an issued invoice, or NULL for the
+    # current period, which has no invoice yet (billing is in arrears). Either way the
+    # credit appears on the next invoice issued. A NULL skips the foreign key check
+    # (MATCH SIMPLE), and nothing else can be attached to another account's invoice.
+    invoice_id: Mapped[uuid.UUID | None]
     amount_cents: Mapped[int] = mapped_column(Integer)
     reason_code: Mapped[CreditReason] = mapped_column(_string_enum(CreditReason))
     note: Mapped[str] = mapped_column(Text)

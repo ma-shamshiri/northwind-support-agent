@@ -245,6 +245,25 @@ async def test_credit_above_invoice_total(bo: Backoffice) -> None:
     assert _error(response) == (422, "credit_exceeds_invoice_total")
 
 
+async def test_a_credit_for_the_current_period_needs_no_invoice(bo: Backoffice) -> None:
+    """Billing is in arrears: the month in progress has no invoice, and its credits are
+    capped at one month of the plan (Fiber 300: 4500 cents)."""
+    account = await bo.provision("billing_question")
+    path = f"/v1/accounts/{account}/credits"
+    current = {"amount_cents": 4000, "reason_code": "outage", "note": "This month."}
+    response = await bo.post(path, current, key=_key())
+    assert response.status_code == 201, response.text
+    assert response.json()["invoice_id"] is None
+    # 4000 + 501 is above one month of Fiber 300.
+    too_much = await bo.post(path, {**current, "amount_cents": 501}, key=_key())
+    assert _error(too_much) == (422, "credit_exceeds_monthly_price")
+    # A credit for an invoiced period does not count against the current one.
+    invoice = (await _invoices(bo, account))[1]
+    assert (await bo.post(path, _credit(invoice["id"], 500), key=_key())).status_code == 201
+    listed = await bo.get(path)
+    assert sorted(str(c["invoice_id"]) for c in listed) == sorted(["None", invoice["id"]])
+
+
 async def test_credit_on_another_accounts_invoice_is_404(bo: Backoffice) -> None:
     first = await bo.provision("billing_question")
     second = await bo.provision("billing_question")

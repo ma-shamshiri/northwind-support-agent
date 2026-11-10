@@ -190,9 +190,16 @@
             "type": "string"
           },
           "invoice_id": {
-            "format": "uuid",
-            "title": "Invoice Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Id"
           },
           "note": {
             "title": "Note",
@@ -591,9 +598,16 @@
             "type": "integer"
           },
           "invoice_id": {
-            "format": "uuid",
-            "title": "Invoice Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Id"
           },
           "note": {
             "default": "",
@@ -607,7 +621,6 @@
         },
         "required": [
           "amount_cents",
-          "invoice_id",
           "reason_code"
         ],
         "title": "IssueCreditRequest",
