@@ -392,8 +392,12 @@ class ActionService:
                     actor_user_id=await _owner(db, thread_id),
                 )
             except ActionConflictError:
+                # The rollback expires the loaded request; read it again while the
+                # session is open, or its status cannot be read afterwards (found by
+                # the milestone C evaluation: declining a credit that had already run).
                 await db.rollback()
-                return Confirmation(request, "not_waiting")
+                current = await actions.get(db, request_id)
+                return Confirmation(current, "not_waiting")
             await db.commit()
         return Confirmation(declined, changed=True)
 

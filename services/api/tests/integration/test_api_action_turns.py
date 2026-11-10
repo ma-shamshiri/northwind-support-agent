@@ -209,6 +209,39 @@ async def test_the_confirm_button_runs_a_small_credit_in_a_background_turn(app: 
     assert await app.credits(auth) == [500]
 
 
+async def test_declining_a_request_that_already_ran_is_refused_not_a_failed_turn(
+    app: App,
+) -> None:
+    """Found by the milestone C evaluation: a model that declined a credit after it had
+    run made the turn fail (the request was read after its session rolled back)."""
+    auth = await app.customer()
+    thread_id = await app.thread(auth)
+    request_id = await app.proposal(auth, thread_id, 500)
+    await app.press(auth, thread_id, request_id)
+    await app.settled(thread_id)
+    assert app.status(request_id) == "executed"
+    app.chat_model.steps += [
+        call("decline_action", "dec", request_id=request_id),
+        respond("That credit has already been applied.", "answer"),
+    ]
+    response = await app.client.post(
+        f"/v1/threads/{thread_id}/messages",
+        json={"client_message_id": str(uuid.uuid4()), "content": "Actually, cancel that"},
+        headers=auth,
+    )
+    assert response.status_code in (200, 201), response.text
+    reply = response.json()["replies"][-1]
+    assert reply["kind"] != "apology"
+    refused = next(
+        m
+        for m in app.chat_model.calls[-1].messages
+        if isinstance(m, ToolMessage) and m.tool_call_id == "dec"
+    )
+    assert "no longer waiting" in refused.text
+    assert "All set" in refused.text
+    assert app.status(request_id) == "executed"
+
+
 async def test_the_confirm_button_queues_a_large_credit_for_an_operator(app: App) -> None:
     auth = await app.customer()
     thread_id = await app.thread(auth)
