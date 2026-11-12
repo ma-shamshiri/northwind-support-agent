@@ -11,8 +11,10 @@
 # would be gone in about half a day), or 6 times over 6 hours and 30 minutes. Two
 # windows each: the long one shows it is real, the short one that it is still going on.
 #
-# Turn attempts that lost their lease or were cancelled at shutdown are left out: the
-# turn continues in another attempt, which is counted.
+# Left out of both counts: turns a limit stopped (outcome refused: a token budget or the
+# kill switch, doing its job), and attempts that lost their lease or were cancelled at
+# shutdown (another attempt continues the turn and is counted). Requests refused before
+# a turn starts (429, 503) never become turns.
 groups:
   - name: slo-recording
     rules:

@@ -82,3 +82,27 @@ approval through `POST /v1/operator/action-requests/{id}/decision`.
 
 Not evaluated: the author decided on 2026-11-12 to skip the Gemini safety run. The
 fallback stays disabled (`SAFETY_APPROVED_FALLBACKS` is empty).
+
+## 7. The "Failed turns" panel, rechecked (after the milestone commit)
+
+The reliability dashboard showed 48-49 failed turns for the fault-injection window. From
+the database (`agent_turns`, 15:00 to 15:40 UTC), the turns of that window:
+
+| Status | Error code | Turns | What it was |
+|---|---|---|---|
+| completed | | 102 | Answered |
+| failed | `KeyError` | 54 | The scripted demo bug during the outage (section 2), fixed in `6ada13f`. A real failure of the demo model, correctly counted as failed |
+| failed | `token_budget` | 1 | 15:17: the per-IP daily token budget (500,000) ran out mid-turn, used up by the demo traffic from 127.0.0.1 (the scripted model reports tokens too). A limit doing its job, wrongly counted as failed |
+
+The panel showed fewer than 55 because Prometheus `increase()` extrapolates, and the
+first API process's series expired from the collector after its restart.
+
+Requests refused before a turn starts (429 rate limits and budgets, 503 kill switch) never
+become turns, so they were never in this count. But a turn stopped by a limit while it
+ran (token budget or kill switch) was counted as `failed`, and so lowered the success SLO
+although nothing broke. Fixed: such turns now have the outcome `refused`
+(`TurnView.refused`, from the turn's error code); the success SLO counts only
+`completed`, `failed` and `error` (unchanged expressions, now with `refused` outside
+them); the "Failed turns" panel counts `failed` and `error` only; a new panel "Turns
+stopped by a limit" shows `refused`. Test: `test_a_budget_that_runs_out_mid_turn_ends_it_with_the_limit_reply`
+now checks the outcome is `refused` and not `failed`.

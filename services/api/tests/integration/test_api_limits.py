@@ -4,6 +4,7 @@ Each test has its own Redis key prefix (the `settings` fixture), so counters nev
 leak between tests or into a developer's running API.
 """
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -106,19 +107,33 @@ async def test_a_used_up_token_budget_stops_the_next_turn(
 
 
 async def test_a_budget_that_runs_out_mid_turn_ends_it_with_the_limit_reply(
-    settings: Settings, client_for: ClientFactory, chat_model: ScriptedChatModel
+    settings: Settings,
+    client_for: ClientFactory,
+    chat_model: ScriptedChatModel,
+    metrics: Metrics,
 ) -> None:
     chat_model.steps += [call("get_account_summary", "acc"), respond("Never sent.")]
     limited = _limited(settings, token_budget_per_session=30)
+    refused = {"trigger": "message", "outcome": "refused"}
+    failed = {"trigger": "message", "outcome": "failed"}
+    refused_before = metrics.value("agent.turns", **refused)
+    failed_before = metrics.value("agent.turns", **failed)
     async with client_for(limited) as client:
         auth, thread_id = await _customer(client)
         response = await _say(client, auth, thread_id)
+        for _ in range(100):  # recorded as the turn's task ends
+            if metrics.value("agent.turns", **refused) > refused_before:
+                break
+            await asyncio.sleep(0.02)
 
     assert response.status_code == 201
     [reply] = response.json()["replies"]
     assert (reply["kind"], reply["content"]) == ("apology", LIMIT_REPLY)
     # One model call ran; the second was refused before it was made.
     assert len(chat_model.calls) == 1
+    # A limit doing its job: refused, not failed, so the success SLO is unaffected.
+    assert metrics.value("agent.turns", **refused) == refused_before + 1
+    assert metrics.value("agent.turns", **failed) == failed_before
 
 
 async def test_the_kill_switch_stops_model_calls_at_the_daily_limit(

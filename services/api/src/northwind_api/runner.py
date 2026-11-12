@@ -369,12 +369,14 @@ class TurnRunner:
             with trace.use_span(span, end_on_exit=True):
                 view = await self._run(turn_id, attempt, ctx, work, trigger, started)
                 apology = any(reply.kind == "apology" for reply in view.replies)
-                outcome = "failed" if apology else "completed"
+                # refused: a limit stopped it (budget, kill switch); not counted against
+                # the success SLO, so its alerts mean something broke.
+                outcome = "refused" if view.refused else "failed" if apology else "completed"
                 span.set_attribute(
                     "northwind.turn.status", view.status.value if view.status else ""
                 )
                 span.set_attribute("northwind.turn.apology", apology)
-                if apology:
+                if apology and not view.refused:
                     # The customer got the apology instead of an answer: a failed turn.
                     span.set_status(StatusCode.ERROR, "apology")
                 return view

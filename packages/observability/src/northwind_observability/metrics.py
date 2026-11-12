@@ -44,7 +44,12 @@ def record_degraded(mode: DegradedMode) -> None:
 # --- Agent turns (API) ---------------------------------------------------------------
 
 turns = _meter.create_counter(
-    "agent.turns", unit="{turn}", description="Finished turns, by trigger and outcome"
+    "agent.turns",
+    unit="{turn}",
+    # Outcomes: completed; failed (the apology: something broke); refused (a token
+    # budget or the kill switch stopped it); lease_lost and cancelled (an attempt that
+    # another attempt continues); error (the outcome could not be stored).
+    description="Finished turn attempts, by trigger and outcome",
 )
 turn_duration = _meter.create_histogram(
     "agent.turn.duration",

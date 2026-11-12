@@ -38,7 +38,7 @@
     {
       "type": "stat",
       "title": "Turn success (1 h)",
-      "description": "Completed turns without an apology, over all finished turns.",
+      "description": "Turns answered without an apology, over answered and failed turns. Turns a limit stopped (refused) and attempts continued by another attempt are left out, as in the SLO.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -88,7 +88,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(agent_turns_total{outcome=\"completed\"}[1h])) / sum(increase(agent_turns_total[1h]))",
+          "expr": "sum(increase(agent_turns_total{outcome=\"completed\"}[1h])) / sum(increase(agent_turns_total{outcome=~\"completed|failed|error\"}[1h]))",
           "refId": "A"
         }
       ],

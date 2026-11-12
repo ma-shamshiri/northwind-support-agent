@@ -85,10 +85,18 @@ class TurnView:
     # None for a message stored before M5, which no agent answered.
     turn_id: uuid.UUID | None
     status: TurnStatus | None
+    # Why the turn failed (agent_turns.error_code), None if it did not.
+    error_code: str | None = None
 
     @property
     def running(self) -> bool:
         return self.status == TurnStatus.RUNNING
+
+    @property
+    def refused(self) -> bool:
+        """Stopped by a token budget or the kill switch: a limit doing its job, not a
+        failure. Kept apart in the metrics and the success SLO."""
+        return self.error_code in LIMIT_ERRORS
 
 
 # Receives a running turn's events, to publish them (runner.py).
@@ -140,7 +148,7 @@ async def view(db: AsyncSession, user_message: Message) -> TurnView:
             select(Message).where(Message.id.in_(ids)).order_by(Message.created_at, Message.id)
         )
     )
-    return TurnView(user_message, replies, turn.id, turn.status)
+    return TurnView(user_message, replies, turn.id, turn.status, turn.error_code)
 
 
 def context(
@@ -410,4 +418,4 @@ async def _finish(
     await db.commit()
     for message in replies:
         await db.refresh(message)
-    return TurnView(user_message, replies, turn_id, status)
+    return TurnView(user_message, replies, turn_id, status, error)
