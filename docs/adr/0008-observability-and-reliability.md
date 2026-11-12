@@ -35,6 +35,8 @@ Until milestone D the system logged plain text and nothing else: no traces, no m
 
 **Langfuse: deferred** (decision 19). The spans already carry model, tokens and cost per call. Langfuse would add prompt and evaluation views; self-hosting v3 needs Postgres, ClickHouse, Redis and object storage, and the cloud option sends conversation content to a third party. Revisit with real traffic and a calibrated judge.
 
+**The scripted model is not billed.** Calls answered by the scripted model (tests, demo mode) are recorded in traces and metrics with provider `scripted` and `northwind.billable=false`, and charge nothing to token budgets or spending, so demo traffic cannot use up a customer's budget or stop real turns through the kill switch (author's decision, 2026-11-12). It is judged by the model that answered, because demo mode runs the scripted model under the configured model's name; the checks before each call still apply, since the model is not known until it answers.
+
 **Refused is not failed.** A turn that a token budget or the kill switch stops while it runs ends with the limit reply and the outcome `refused`, kept out of the success SLO and the failed-turns panel, so their alerts mean something broke (found when checking the fault-injection run, `results/milestone-d/2026-11-12-live-verification.md` section 7).
 
 **SLOs, from a measurement.** Rule committed first (`evals/slo/criteria.md`), then 20 real-model turns: 99% turn success and 95% of turns showing reply text within 52 seconds, over 7 days, with multi-window burn-rate alerts. Provisional until the milestone F load test.

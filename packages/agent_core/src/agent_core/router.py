@@ -329,7 +329,7 @@ class ModelRouter:
                 raise
             answered_by = _answered_by(message, option.name)
             usage = call_usage(message, answered_by)
-            labels = {"provider": option.provider, "model": answered_by}
+            labels = {"provider": pricing.provider_of(answered_by), "model": answered_by}
             metrics.model_calls.add(1, labels | {"outcome": "ok"})
             metrics.model_call_duration.record(time.monotonic() - started, labels)
             uncached = usage.input_tokens - usage.cached_input_tokens
@@ -340,6 +340,9 @@ class ModelRouter:
             span.set_attributes(
                 {
                     "gen_ai.response.model": answered_by,
+                    "gen_ai.provider.name": pricing.provider_of(answered_by),
+                    # The scripted model's tokens are recorded but charged to nobody.
+                    "northwind.billable": pricing.billable(answered_by),
                     "gen_ai.usage.input_tokens": usage.input_tokens,
                     "gen_ai.usage.cache_read.input_tokens": usage.cached_input_tokens,
                     "gen_ai.usage.output_tokens": usage.output_tokens,

@@ -266,7 +266,7 @@ def build_graph(
         usage["cached_input_tokens"] += answer.usage.cached_input_tokens
         usage["output_tokens"] += answer.usage.output_tokens
         usage["cost_usd"] += answer.usage.cost_usd
-        if budget is not None:
+        if budget is not None and pricing.billable(answer.model):
             await budget.after_call(
                 answer.usage.input_tokens + answer.usage.output_tokens, answer.usage.cost_usd
             )

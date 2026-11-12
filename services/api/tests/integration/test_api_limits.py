@@ -95,7 +95,8 @@ async def test_messages_are_limited_per_session_and_a_refused_one_is_not_stored(
 async def test_a_used_up_token_budget_stops_the_next_turn(
     settings: Settings, client_for: ClientFactory, chat_model: ScriptedChatModel
 ) -> None:
-    # The scripted model reports at least 20 output tokens per call.
+    # Reported as a billed model, so its tokens count: at least 20 output per call.
+    chat_model.model_name = "gpt-6.1-sol"
     limited = _limited(settings, token_budget_per_session=30)
     async with client_for(limited) as client:
         auth, thread_id = await _customer(client)
@@ -112,6 +113,7 @@ async def test_a_budget_that_runs_out_mid_turn_ends_it_with_the_limit_reply(
     chat_model: ScriptedChatModel,
     metrics: Metrics,
 ) -> None:
+    chat_model.model_name = "gpt-6.1-sol"
     chat_model.steps += [call("get_account_summary", "acc"), respond("Never sent.")]
     limited = _limited(settings, token_budget_per_session=30)
     refused = {"trigger": "message", "outcome": "refused"}
@@ -195,3 +197,25 @@ async def _limits(client: httpx.AsyncClient) -> Any:
     transport = client._transport
     app = transport.app  # type: ignore[attr-defined]
     return app.state.resources.limits
+
+
+async def test_scripted_turns_use_up_no_budget_and_no_spending(
+    settings: Settings, client_for: ClientFactory, chat_model: ScriptedChatModel, spans: Any
+) -> None:
+    """The scripted model (tests, demo mode) costs nothing: a budget smaller than one of
+    its turns still lets every turn through, and today's spending stays at zero."""
+    assert chat_model.model_name == "scripted"
+    limited = _limited(settings, token_budget_per_session=30, spend_daily_limit_usd=0.000001)
+    async with client_for(limited) as client:
+        auth, thread_id = await _customer(client)
+        for _ in range(3):
+            assert (await _say(client, auth, thread_id)).status_code == 201
+        app_limits = await _limits(client)
+        _, spent, _ = await app_limits.status()
+
+    assert spent == 0
+    # Still recorded, as scripted and not billed.
+    chat = next(s for s in spans.all() if s.name.startswith("chat "))
+    assert chat.attributes["gen_ai.provider.name"] == "scripted"
+    assert chat.attributes["northwind.billable"] is False
+    assert chat.attributes["gen_ai.usage.output_tokens"] > 0
