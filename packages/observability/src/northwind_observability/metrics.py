@@ -56,7 +56,28 @@ time_to_first_token = _meter.create_histogram(
     "agent.time_to_first_token",
     unit="s",
     description="From the start of a turn's attempt to its first reply text",
-    explicit_bucket_boundaries_advisory=[0.25, 0.5, 1, 1.5, 2, 3, 4, 5, 7.5, 10, 15, 20, 30],
+    # 52 s is the SLO threshold (deploy/observability/rules/slo.yml): the alert counts
+    # the turns in that bucket, so it must be a boundary.
+    explicit_bucket_boundaries_advisory=[
+        0.25,
+        0.5,
+        1,
+        1.5,
+        2,
+        3,
+        4,
+        5,
+        7.5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        40,
+        45,
+        52,
+        60,
+    ],
 )
 
 # --- Model and tool calls (agent_core) ------------------------------------------------
