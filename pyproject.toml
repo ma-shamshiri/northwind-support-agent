@@ -9,7 +9,10 @@ required-version = ">=0.13.7"
 # on 2026-11-07..09; stay on the September release until newer ones have aged.
 # Revisited in milestones B and C (2026-11-09) and D (2026-11-12): nothing after 2026.11.9,
 # which is 3 days old; kept. Revisit in milestone F.
-constraint-dependencies = ["regex<=2026.9.29"]
+# google-genai and google-auth (via langchain-google-genai, milestone D, 2026-11-12):
+# the newest releases are 1-6 days old (google-genai 3.0.0-3.2.0, google-auth 2.62.2);
+# stay on the last releases older than a week. Revisit in milestone F.
+constraint-dependencies = ["regex<=2026.9.29", "google-genai<3", "google-auth<=2.62.1"]
 
 [tool.uv.workspace]
 members = [

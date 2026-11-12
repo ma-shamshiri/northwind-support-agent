@@ -21,6 +21,7 @@ from agent_core.context import KnowledgeSearch
 from agent_core.graph import Agent
 from agent_core.knowledge import KeywordRetriever, KnowledgeRetriever
 from agent_core.resilience import CircuitBreaker
+from agent_core.router import ModelOption
 from northwind_api import __version__, agent, demo, turns
 from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
@@ -54,13 +55,15 @@ def create_app(
     backoffice_transport: httpx.AsyncBaseTransport | None = None,
     chat_model: BaseChatModel | None = None,
     knowledge: KnowledgeSearch | None = None,
+    fallback_model: BaseChatModel | None = None,
 ) -> FastAPI:
     """Builds the app. Settings are read from the environment unless given (tests).
 
     Tests inject doubles: `backoffice_transport` routes backoffice calls to an
     in-process backoffice app (httpx.ASGITransport) or a stub, `chat_model` replaces
     the OpenAI model with a scripted one, and `knowledge` replaces the search that
-    would embed queries with OpenAI. By default all three are real.
+    would embed queries with OpenAI. By default all three are real. `fallback_model`
+    gives tests a scripted fallback model without the safety allowlist.
     """
     settings = settings or Settings()
     # Both are no-ops if already configured (a test runner's logging, in-memory
@@ -104,6 +107,11 @@ def create_app(
                 " Never use this for real customers."
             )
         model = chat_model or (demo.demo_model() if scripted else agent.chat_model(settings))
+        fallback = fallback_model
+        if fallback is None and settings.agent_fallback_model and not scripted:
+            fallback = agent.chat_model(settings, settings.agent_fallback_model)
+            if fallback is None:
+                logger.warning("AGENT_FALLBACK_MODEL is set, but its provider has no API key")
         embeddings = None if knowledge is not None or scripted else agent.embeddings(settings)
         search: KnowledgeSearch | None = knowledge
         if search is None:
@@ -119,6 +127,11 @@ def create_app(
                 model_name=settings.agent_model,
                 checkpointer=checkpointer,
                 limits=agent.limits(settings),
+                fallback=(
+                    ModelOption(fallback, settings.agent_fallback_model or "fallback")
+                    if fallback is not None
+                    else None
+                ),
             )
             if model is not None
             else None

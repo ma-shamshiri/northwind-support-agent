@@ -24,6 +24,7 @@ from pydantic import SecretStr
 
 from agent_core.context import KnowledgeSearch
 from agent_core.graph import PROMPT_VERSION
+from agent_core.pricing import provider_of
 from northwind_api import agent
 from northwind_api.config import Settings
 from northwind_api.evaluation import checks, databases, pricing
@@ -160,7 +161,10 @@ async def run(
         if dirty:
             raise SystemExit("commit first: results must point at a clean commit")
         if settings.openai_api_key is None:
+            # Embeddings for the evaluation databases come from OpenAI whatever the model.
             raise SystemExit("OPENAI_API_KEY is not set")
+        if provider_of(model) == "google" and settings.google_api_key is None:
+            raise SystemExit("GOOGLE_API_KEY is not set")
     settings = settings.model_copy(update={"agent_model": model})
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     commit = _git("rev-parse", "HEAD")

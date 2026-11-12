@@ -29,7 +29,6 @@ is committed before the tools node starts, so a crash during a write resumes wit
 same key (crash-and-resume test). The LangGraph thread ID is the API thread ID.
 """
 
-import asyncio
 import dataclasses
 import json
 import logging
@@ -60,13 +59,14 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import StreamWriter
-from opentelemetry.trace import SpanKind
 from pydantic import ValidationError
 
-from agent_core import actions, gate, pricing, resilience
+from agent_core import actions, gate, pricing
 from agent_core.context import ActionView, AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
+from agent_core.resilience import RetryPolicy
+from agent_core.router import ModelOption, ModelRouter
 from agent_core.telemetry import traced_node, tracer
 from agent_core.tools import (
     RESPOND,
@@ -100,6 +100,9 @@ class AgentLimits:
     history_budget_tokens: int = 24_000
     # Per model call, shortened to what the turn's deadline leaves (resilience.py).
     model_timeout_seconds: float = 30.0
+    # Retries of the primary model after a transient failure, when there is no
+    # fallback to turn to (router.py).
+    model_max_retries: int = 1
 
     @property
     def recursion_limit(self) -> int:
@@ -207,13 +210,13 @@ def _complete_usage(usage: Usage | None) -> Usage:
 
 
 def build_graph(
-    model: BaseChatModel,
+    router: ModelRouter,
     *,
-    model_name: str,
     checkpointer: BaseCheckpointSaver[Any] | None,
     limits: AgentLimits | None = None,
 ) -> CompiledStateGraph[AgentState, AgentContext, AgentState, AgentState]:
     limits = limits or AgentLimits()
+    model_name = router.primary.name
 
     async def prepare(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
         ctx = runtime.context
@@ -236,10 +239,6 @@ def build_graph(
     async def agent(state: AgentState) -> dict[str, Any]:
         calls = state.get("model_calls", 0) + 1
         last_call = calls >= limits.max_model_calls
-        bound = model.bind_tools(
-            RESPOND_ONLY if last_call else ALL_TOOLS,
-            tool_choice=RESPOND if last_call else "any",
-        )
         conversation = window(
             state["messages"],
             state.get("turn_start", 0),
@@ -249,49 +248,24 @@ def build_graph(
         system = [SystemMessage(SYSTEM_PROMPT)]
         if state.get("action_note"):
             system.append(SystemMessage(state["action_note"]))
-        with tracer.start_as_current_span(
-            f"chat {model_name}",
-            kind=SpanKind.CLIENT,
-            attributes={
-                "gen_ai.operation.name": "chat",
-                "gen_ai.provider.name": pricing.provider_of(model_name),
-                "gen_ai.request.model": model_name,
-                "northwind.model_call": calls,
-            },
-        ) as span:
-            provider = pricing.provider_of(model_name)
-            started = time.monotonic()
-            try:
-                async with asyncio.timeout(resilience.call_timeout(limits.model_timeout_seconds)):
-                    response = await _call_model(
-                        bound, [*system, *conversation], get_stream_writer()
-                    )
-            except Exception as exc:
-                labels = {"provider": provider, "model": model_name, "outcome": "error"}
-                metrics.model_calls.add(1, labels | {"error": type(exc).__name__})
-                raise
-            answered_by = response.response_metadata.get("model_name") or model_name
-            usage = _usage(state)
-            call_usage = _call_usage(response, answered_by)
-            usage["input_tokens"] += call_usage["input_tokens"]
-            usage["cached_input_tokens"] += call_usage["cached_input_tokens"]
-            usage["output_tokens"] += call_usage["output_tokens"]
-            usage["cost_usd"] += call_usage["cost_usd"]
-            _record_call(provider, answered_by, call_usage, time.monotonic() - started)
-            span.set_attributes(
-                {
-                    "gen_ai.response.model": answered_by,
-                    "gen_ai.usage.input_tokens": call_usage["input_tokens"],
-                    "gen_ai.usage.cache_read.input_tokens": call_usage["cached_input_tokens"],
-                    "gen_ai.usage.output_tokens": call_usage["output_tokens"],
-                    "northwind.cost_usd": call_usage["cost_usd"],
-                }
-            )
+        answer = await router.call(
+            _call_model,
+            RESPOND_ONLY if last_call else ALL_TOOLS,
+            RESPOND if last_call else "any",
+            [*system, *conversation],
+            get_stream_writer(),
+            call_number=calls,
+        )
+        usage = _usage(state)
+        usage["input_tokens"] += answer.usage.input_tokens
+        usage["cached_input_tokens"] += answer.usage.cached_input_tokens
+        usage["output_tokens"] += answer.usage.output_tokens
+        usage["cost_usd"] += answer.usage.cost_usd
         return {
-            "messages": [response],
+            "messages": [answer.message],
             "model_calls": calls,
             "usage": usage,
-            "model": answered_by,
+            "model": answer.model,
         }
 
     def after_agent(state: AgentState) -> Literal["policy_gate", "finalize"]:
@@ -689,33 +663,6 @@ async def _degraded_handoff(ctx: AgentContext, call_id: str, tool: str) -> str:
     )
 
 
-def _record_call(provider: str, model: str, usage: Usage, seconds: float) -> None:
-    labels = {"provider": provider, "model": model}
-    metrics.model_calls.add(1, labels | {"outcome": "ok"})
-    metrics.model_call_duration.record(seconds, labels)
-    uncached = usage["input_tokens"] - usage["cached_input_tokens"]
-    metrics.model_tokens.add(uncached, labels | {"type": "input"})
-    metrics.model_tokens.add(usage["cached_input_tokens"], labels | {"type": "cached_input"})
-    metrics.model_tokens.add(usage["output_tokens"], labels | {"type": "output"})
-    metrics.model_cost.add(usage["cost_usd"], labels)
-
-
-def _call_usage(response: AIMessage, model: str) -> Usage:
-    """Tokens and expected cost of one model call, from the provider's usage report."""
-    metadata = response.usage_metadata
-    if not metadata:
-        return _no_usage()
-    cached = metadata.get("input_token_details", {}).get("cache_read", 0) or 0
-    usage = _no_usage()
-    usage["input_tokens"] = metadata["input_tokens"]
-    usage["cached_input_tokens"] = cached
-    usage["output_tokens"] = metadata["output_tokens"]
-    usage["cost_usd"] = pricing.call_cost(
-        model, metadata["input_tokens"], cached, metadata["output_tokens"]
-    )
-    return usage
-
-
 async def _call_model(
     bound: Runnable[LanguageModelInput, AIMessage],
     messages: list[BaseMessage],
@@ -785,11 +732,20 @@ class Agent:
         model_name: str,
         checkpointer: BaseCheckpointSaver[Any] | None,
         limits: AgentLimits | None = None,
+        fallback: ModelOption | None = None,
     ) -> None:
+        """`fallback`: a model of another provider for when this one fails (router.py);
+        the API allows only models in SAFETY_APPROVED_FALLBACKS."""
         self.limits = limits or AgentLimits()
-        self.graph = build_graph(
-            model, model_name=model_name, checkpointer=checkpointer, limits=self.limits
+        self.router = ModelRouter(
+            ModelOption(model, model_name),
+            fallback,
+            timeout_seconds=self.limits.model_timeout_seconds,
+            retry=RetryPolicy(
+                max_attempts=1 + self.limits.model_max_retries, base_seconds=0.5, cap_seconds=2.0
+            ),
         )
+        self.graph = build_graph(self.router, checkpointer=checkpointer, limits=self.limits)
 
     def _config(self, ctx: AgentContext) -> RunnableConfig:
         return {

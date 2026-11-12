@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from agent_core import router
 from northwind_api.config import Settings
 
 DB_URL = "postgresql+psycopg://user:s3cret-db-pass@127.0.0.1:5432/app"
@@ -121,3 +122,23 @@ def test_rejects_otlp_endpoint_with_a_path(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
     with pytest.raises(ValidationError):
         _settings()
+
+
+def test_a_fallback_model_must_have_passed_the_safety_suite() -> None:
+    # No model is approved until its safety run is recorded (agent_core.router).
+    with pytest.raises(ValidationError) as excinfo:
+        _settings(agent_fallback_model="gemini-3.6-flash")
+    assert "has not passed the safety suite" in str(excinfo.value)
+
+
+def test_an_approved_fallback_model_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(
+        router.SAFETY_APPROVED_FALLBACKS, "approved-model", "results/agent-eval/example"
+    )
+    assert _settings(agent_fallback_model="approved-model").agent_fallback_model == (
+        "approved-model"
+    )
+
+
+def test_an_empty_fallback_model_means_none() -> None:
+    assert _settings(agent_fallback_model="").agent_fallback_model is None

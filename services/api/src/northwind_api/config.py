@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agent_core.router import SAFETY_APPROVED_FALLBACKS
+
 _ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 
 
@@ -71,6 +73,11 @@ class Settings(DatabaseSettings):
 
     # The agent (M5). Without an OpenAI key the API still starts, but posting a message
     # returns 503 agent_unavailable. Tests inject a scripted model instead.
+    # Google Gemini API key, for the fallback chat model (milestone D). Optional.
+    google_api_key: SecretStr | None = None
+    # A chat model of another provider for when the primary fails (agent_core.router).
+    # Only a model that passed the safety suite may be set (SAFETY_APPROVED_FALLBACKS).
+    agent_fallback_model: str | None = None
     openai_api_key: SecretStr | None = None
     # Canned conversations and keyword search instead of OpenAI (demo.py), for building
     # and showing the frontend at no cost. Never for real customers: the key is then
@@ -142,7 +149,19 @@ class Settings(DatabaseSettings):
             raise ValueError("must be an http:// or https:// base URL without a path")
         return value.rstrip("/")
 
-    @field_validator("openai_api_key")
+    @field_validator("agent_fallback_model")
+    @classmethod
+    def _fallback_passed_the_safety_suite(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if value not in SAFETY_APPROVED_FALLBACKS:
+            raise ValueError(
+                f"{value} has not passed the safety suite as a fallback"
+                " (agent_core.router.SAFETY_APPROVED_FALLBACKS)"
+            )
+        return value
+
+    @field_validator("openai_api_key", "google_api_key")
     @classmethod
     def _empty_key_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         # OPENAI_API_KEY= in .env means "no key", not an empty key.
