@@ -39,18 +39,18 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log, evaluation harness)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, milestone D)
 services/voice/        LiveKit Agents worker                                       (planned, milestone E)
-packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, backoffice client, checkpoints)
+packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, outage credits, backoffice client, checkpoints)
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
 frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view, operator console)
 knowledge_base/        Knowledge base source documents                             (exists)
-evals/                 Eval sets and harness                                       (exists: retrieval set; agent evals C)
-results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B real-model run)
+evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules)
+results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval)
 deploy/                Kubernetes manifests and OpenTofu                           (planned, milestone F)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0006, screenshots)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0007, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
@@ -91,6 +91,7 @@ git config core.hooksPath .githooks
 | Expire overdue action requests | `uv run northwind-api expire-action-requests` (safe to repeat; requests also expire when read) |
 | Operator console | in the browser: `http://localhost:3000/console` (API and frontend running) |
 | Create the agent's checkpoint tables | `uv run northwind-api setup-checkpoints` (after `alembic upgrade head`; safe to repeat) |
+| Agent evaluation | `uv run northwind-api agent-eval prepare`, then `agent-eval run --suite quality\|safety --model M --repetitions N` (PAID, needs approval; `--resume <run>` after a stop); `agent-eval compare <A> <B>` calls nothing |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |

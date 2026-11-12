@@ -80,7 +80,8 @@ Development split, paired differences (A minus B):
 - **Large or small model: not distinguishable on this question set.**
   - The evidence points both ways. Development favours large: MRR +0.083 [+0.005, +0.160]. Held-out favours small: MRR +0.113 [+0.014, +0.224]. Pooled post hoc over all 88 scored questions, there is no difference: large minus small, MRR +0.025 [−0.044, +0.090].
   - The default is `text-embedding-3-large` at 1536 dimensions because the pre-registered rule chose it on the development results. The held-out run confirms; it does not choose.
-  - **When to revisit:** only with a new, larger question-set version (version 2), planned with the M8 evaluation work. Version 1 is not re-run to settle this. Any configuration chosen on version 2 gets its own held-out run.
+  - **When to revisit:** only with a new question-set version (version 2). Version 1 is not re-run to settle this. Any configuration chosen on version 2 gets its own held-out run.
+  - **Status after milestone C (2026-11-12):** version 2 is drafted (`evals/retrieval/questions_v2.yaml`: 60 questions, 40 development and 20 held-out, 15 identifier) and its rule is pre-registered (`evals/agent/decision-rules.md`, section 4), but the author deferred the review, so it has not been run. The question stays open and the default unchanged.
 - **Identifier questions:** held-out identifier questions went much better with the small model (MRR 0.900 against 0.529 over 5 questions). Five questions are too few to conclude anything; worth a dedicated identifier set.
 - **Candidate improvements, not evaluated:**
   - a reranker over the top vector results

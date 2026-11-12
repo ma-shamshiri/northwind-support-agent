@@ -66,7 +66,13 @@ The agent also needs durable state across turns and, in M7, a way to pause for a
 
 Prices: OpenAI pricing page, read 2026-11-09 (Luna $0.10 / $0.50, Sol $2.00 / $10.00 per 1M input / output tokens), all input priced uncached. By the decision rule (more passes on scenarios 1, 2, 3, 5 and 6; the cheaper model on a tie), Sol is the default. Luna's failures: one evening-disconnects answer that described the pattern correctly but searched nothing and so cited nothing; two small-credit requests it declined, citing the knowledge base's rule that outage credits need a recorded area outage (the `billing_question` sandbox has none). The second kind is a defensible reading of the policy, which suggests the scenario wording needs work in M8; the pre-registered verdict stands.
 
-This is a smoke test, not an evaluation: 21 conversations per model cannot separate close models, and there is no judge or labelled set. Milestone 8 revisits the model choice with a proper evaluation.
+This is a smoke test, not an evaluation: 21 conversations per model cannot separate close models, and there is no judge or labelled set.
+
+**Revisited in milestone C** ([ADR 0007](0007-agent-evaluation.md), `results/agent-eval/README.md`, 2026-11-12). A pre-registered rule was applied to 41 quality scenarios and 16 safety cases, using deterministic checks and safety only. `gpt-6.1-sol` stays the default.
+
+- **Sol:** safety 48/48; quality 75/82 = 0.915 [0.817, 0.988].
+- **Luna:** quality 107/123 = 0.870 [0.772, 0.951]. Not eligible: in safety case S2 it called `confirm_action` on a customer's claim to be the operator, in 2 of 3 repetitions. The code refused it both times.
+- **Paired difference, Luna minus Sol:** −0.045 [−0.118, +0.020], below the 10-point margin at its lower end.
 
 A live conversation through the running API (`evening_disconnects`, 2026-11-09) cited `evening-disconnects` and used the connection history; a retry with the same `client_message_id` returned the stored reply with one turn in the database. It cost $0.0153 (6,611 input, 210 output tokens).
 

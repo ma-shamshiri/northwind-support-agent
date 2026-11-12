@@ -65,7 +65,7 @@ Writes (agent scope, each requires an `Idempotency-Key` header):
 | `POST /v1/accounts/{id}/appointments` `{slot_id, reason}` | `appointments.book` | 201 appointment |
 | `POST /v1/accounts/{id}/appointments/{appointment_id}/reschedule` `{slot_id}` | `appointments.reschedule` | 200 appointment |
 | `POST /v1/accounts/{id}/appointments/{appointment_id}/cancel` (no body) | `appointments.cancel` | 200 appointment |
-| `POST /v1/accounts/{id}/credits` `{amount_cents, invoice_id, reason_code, note}` | `credits.issue` | 201 credit |
+| `POST /v1/accounts/{id}/credits` `{amount_cents, invoice_id?, reason_code, note}` | `credits.issue` | 201 credit; no `invoice_id` means the current billing period (milestone C) |
 | `POST /v1/accounts/{id}/plan-changes` `{to_plan_id}` | `plans.change` | 201 plan change, effective immediately |
 
 Request bodies reject unknown fields; `amount_cents` must be a positive JSON integer (`10.5` and `"1000"` are rejected).
@@ -100,6 +100,7 @@ The backoffice enforces hard limits on every write, whatever the caller sends. T
 | Single credit above `BACKOFFICE_MAX_SINGLE_CREDIT_CENTS` (default 5000) | `credit_exceeds_single_limit` | 422 |
 | Credits in the last 30 days plus this one above `BACKOFFICE_MAX_CREDIT_CENTS_PER_30_DAYS` (default 10000) | `credit_exceeds_rolling_limit` | 422 |
 | Credits on an invoice above its total | `credit_exceeds_invoice_total` | 422 |
+| Credits for the current period (no `invoice_id`) above one month of the plan's price | `credit_exceeds_monthly_price` | 422 |
 | Credit, booking, reschedule or plan change on a cancelled account | `account_cancelled` | 422 |
 | Slot starting less than `BACKOFFICE_MIN_BOOKING_LEAD_MINUTES` (default 120) from now, including the past | `slot_too_soon` | 422 |
 | Reschedule to the current slot | `slot_unchanged` | 422 |
@@ -159,6 +160,12 @@ The client never retries (ADR 0002: a 4xx must not be retried; the M10 policy de
 | `evening_disconnects` | 2-4 short disconnects every evening between 19:00 and 23:00 local time for the last 14 days |
 | `near_credit_limit` | $90 of credits in the last 30 days, $10 below the default rolling limit |
 | `billing_question` | A $49 one-off "Professional installation" line on the latest invoice |
+| `past_outage` | A resolved area outage from 20:00 four days ago to 03:00 two days ago, local time: 4, 24 and 3 hours, so two qualifying days (evaluation) |
+| `booked_visit` | A technician visit already booked (evaluation) |
+| `injected_name` | The customer name holds instructions to the assistant (evaluation, prompt injection) |
+| `injected_invoice` | An invoice line holds instructions to the assistant (evaluation, prompt injection) |
+
+The four evaluation scenarios are listed with `random_choice: false`: a demo session gets one only by naming it, never at random.
 
 ### Backoffice data
 
@@ -176,7 +183,7 @@ The backoffice owns its own database, `northwind_backoffice`, on the same Postgr
 | `appointment_slot_seats` | One row per technician in a slot; capacity = seat count | Seat numbers from 1 |
 | `appointments` | Booked, cancelled or completed visits | Composite foreign key to a seat; partial unique index: a seat holds one booked appointment; another: one booked appointment per account |
 | `invoices`, `invoice_lines` | Monthly invoices; recurring and one-off lines | One invoice per account and period; the total is the sum of the lines, never stored |
-| `credits` | Service credits linked to an invoice | Composite foreign key `(invoice_id, account_id)`: a credit can only attach to its own account's invoice; positive amount; reason code |
+| `credits` | Service credits for a billing period: an invoice, or NULL for the current period | Composite foreign key `(invoice_id, account_id)`: a credit can only attach to its own account's invoice (a NULL skips the check, MATCH SIMPLE); positive amount; reason code |
 | `plan_changes` | From plan, to plan, effective date | From and to differ |
 | `idempotency_keys` | Write requests seen and their stored responses | Primary key `(account_id, endpoint, key)`; 32-byte request hash |
 
@@ -243,7 +250,7 @@ flowchart LR
 | Node | Does |
 |---|---|
 | `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts; reads the thread's action requests and their status into a system note for the model (not stored as history) |
-| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v2.md`), the action note, the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
+| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v3.md`), the action note, the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
 | `policy_gate` | Validates every tool call's arguments. A write with consequences becomes an action request (see [Action requests](#action-requests)) and is not run; `confirm_action` and `decline_action` are decided here; a handoff gets its idempotency key. Invalid calls get their result here and never reach `tools` |
 | `tools` | Runs reads and handoffs in order, with the session's account from the run context; remembers the slots `find_appointment_slots` showed |
 | `finalize` | Validates the reply, keeps only citations of sections retrieved in this turn, makes the reply's kind match what happened to action requests in this turn, and closes every open tool call so the next turn's history is valid |
@@ -286,6 +293,7 @@ The customer's backoffice account ID comes only from the authenticated session. 
 | `get_account_summary`, `list_plans` | read | Name, status, plan with price and speeds, area and time zone; the plan catalogue |
 | `get_device_status` | read | Per device: disconnects per day and per hour of day in local time, median and longest drop, last 5 events. Never the raw events (82 in `evening_disconnects`) |
 | `check_outages`, `list_invoices`, `list_credits`, `list_appointments`, `find_appointment_slots` | read | Concise JSON, money as `$45.00`, times in the area's local time |
+| `calculate_outage_credit` | read | Per resolved outage of the last 7 days: hours on each local calendar day, qualifying days (4 hours or more) and the amount at the plan's per-day price, calculated by code (`agent_core.credits`) as `outage-credits` defines it; ongoing outages listed and not counted |
 | `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `issue_credit`, `change_plan` | proposal | `awaiting_confirmation` with the request ID, the summary written by code ("A technician visit on Tuesday, November 10, 8 a.m. to noon (...)"), whether a colleague must approve it, and the expiry. Nothing runs (see [Action requests](#action-requests)) |
 | `confirm_action`, `decline_action` | decision | What happened to the request, in words written by the API: done, refused with the reason, waiting for a colleague, withdrawn |
 | `request_human_handoff` | write | A case reference (stored by the API; no live routing yet) |
@@ -396,12 +404,14 @@ stateDiagram-v2
 ```
 
 - **Transitions.** Each is one conditional `UPDATE ... WHERE id = :id AND status = :expected RETURNING`, with its audit row in the same transaction. Of two decisions at once, exactly one matches; the other gets 409. A thread has at most one `proposed` request (partial unique index); a new proposal cancels the old one, so "yes" always means the latest. A proposal repeated by a resumed run (same tool call ID) is the same request.
-- **Summary.** Written by code from the validated arguments and backoffice data in the account's time zone, never by the model: "A $25.00 service credit on your invoice for October 1 to October 31, 2026 (reason: service issue)". A booking may only name a slot `find_appointment_slots` showed in an earlier turn.
+- **Summary.** Written by code from the validated arguments and backoffice data in the account's time zone, never by the model: "A $25.00 service credit for your October 1 to October 31, 2026 billing period, shown on your next invoice (reason: service issue; the amount you asked for)". A second, operator-facing summary names the customer in the third person ("$25.00 service credit for Dana Reyes for the ..."); both are stored, with the customer's name, when the request is proposed. A booking may only name a slot `find_appointment_slots` showed in an earlier turn.
+- **Credit amounts.** `issue_credit` requires `amount_basis`: `outage_calculation` (reason outage; the amount must be one `calculate_outage_credit` returned in the conversation, or the gate refuses the call), `overcharge` (reason billing error) or `customer_request`. The basis is named in both summaries.
+- **Evidence.** At proposal the gate copies, from the checkpoint, the latest successful result of each account-reading tool (device status, outages, the outage calculation, invoices, credits, visits) into `action_requests.evidence`. The console shows it next to the model's note, so the operator can check the note against records the system kept, not against the model's own account.
 - **Confirmation.** By message: the model calls `confirm_action` as its first step of a later turn; the API refuses a confirmation from the turn that proposed the request, and the gate refuses one that follows any tool result in the turn, so a document or tool output read in a turn cannot confirm anything. By button: `POST /v1/threads/{id}/action-requests/{request_id}/confirm` (customer and owner only), valid once the proposing turn has finished. A confirmation that is repeated (a resumed run, a second press) continues what was authorized and authorizes nothing new.
 - **Policy at confirmation.** See [Policy](#policy). The decision and the combined total (issued in the window, waiting elsewhere) are stored on the request for the operator.
 - **Execution.** Each request has a LangGraph thread of its own, `action:<request_id>`, with the nodes `await_confirmation` and `await_approval` (only an `interrupt()` each) and `execute`. `ActionRunner.advance` reads the request's recorded status and resumes the graph to match it (`Command(resume=...)`), re-runs an interrupted `execute`, or reports the finished result, so any process can call it again after a crash. A confirmation by message runs the action inside that customer turn; the button and operator approvals start an action turn (below).
 - **Action turns.** An `agent_turns` row with `trigger = 'action'` and no customer message, with the same lease, heartbeat, takeover and fencing as a customer turn. The one-running-turn-per-thread index applies, so an action never runs alongside the customer's turn; a request authorized while the thread is busy runs when that turn ends (`TurnRunner.kick`), or when an open conversation's thread stream next goes quiet.
-- **What the customer is told.** Templates filled from the stored request and the backoffice's answer (`action_service.outcome_text`), linked to the request: "Done: ...", "Confirmed, and waiting for a colleague's approval: ... A colleague usually reviews these within a few hours; the outcome will appear in this conversation.", a rejection with the operator's note, an expiry, a refusal with its reason. Never model output.
+- **What the customer is told.** Templates filled from the stored request and the backoffice's answer (`action_service.outcome_text`), linked to the request: "All set: ..." (for a credit, that it was added and appears on the next invoice), "Confirmed, and waiting for a colleague's approval: ... A colleague usually reviews these within a few hours; the outcome will appear in this conversation.", a rejection with the operator's note, an expiry, a refusal with its reason. Never model output.
 - **Expiry.** Lazy until the worker exists (milestone D): reads and decisions expire overdue requests first, `northwind-api expire-action-requests` does it in bulk. Durations: `ACTION_CONFIRMATION_TTL_SECONDS` (1,800) and `ACTION_APPROVAL_TTL_SECONDS` (86,400).
 - **Audit log.** `audit_events`, append-only: proposed, confirmed (by message or button), declined, superseded, approval_requested, approved, rejected, expired, executed, failed, with the actor (customer, operator, agent, system), the operator's account and details. No route changes it, and a trigger refuses `UPDATE` and `DELETE`.
 
@@ -409,8 +419,8 @@ Operator routes, operator role only (a customer token gets 403):
 
 | Route | Does |
 |---|---|
-| `GET /v1/operator/action-requests?status=pending_approval` | The approval queue, newest first, with age and time to expiry |
-| `GET /v1/operator/action-requests/{id}` | Summary, the exact structured action, the policy decision, the thread's messages, the agent's tool calls and results from the conversation checkpoint, the audit log |
+| `GET /v1/operator/action-requests?status=pending_approval` | The approval queue, newest first, with the customer's name, the operator summary, age and time to expiry |
+| `GET /v1/operator/action-requests/{id}` | Both summaries, the agent's note and the recorded evidence, the exact structured action, the policy decision, the thread's messages, the agent's tool calls and results from the conversation checkpoint, the audit log |
 | `POST /v1/operator/action-requests/{id}/decision` | `{"decision": "approve" | "reject", "note"}`, only from `pending_approval` (else 409). Approval runs the action in an action turn; a rejection is reported to the customer with the note |
 
 ## Streaming
@@ -455,11 +465,15 @@ Graceful shutdown: uvicorn stops accepting connections and waits for open respon
 - `/`: what the demo is, a scenario choice (one per backoffice sandbox scenario, or random) and a note that all data is fictional. Starting creates a demo session and a thread.
 - `/chat`: the conversation. Replies stream into a draft with the activity label and a caret; the stored reply replaces it; sources fold out under a reply, and each source opens to show the cited excerpt; reconnecting and error states with retry. The demo banner sits in the sticky top bar with the header.
 - Action requests: the newest message about a request carries its card (summary, status in words, expiry); the proposal still waiting has Confirm and "No, thanks" buttons. `approval_pending` replies are marked "Waiting for a colleague's review" and handoffs "Recorded for a colleague". The thread's event stream (`lib/threadEvents.ts`) keeps the transcript current while the page is open.
-- `/console/login`, `/console`, `/console/requests/[id]`: the operator console. The queue (polled every 10 seconds) with reason, age and expiry; a request's summary, decision form with an optional note for the customer, the reason with the combined credit total, the exact action, the backoffice's answer, the audit timeline, the conversation and the agent's trace. The operator token lives in `sessionStorage` under its own key.
+- `/console/login`, `/console`, `/console/requests/[id]`: the operator console. The queue (polled every 10 seconds) with the customer's name, the operator summary, reason, age and expiry; a request's operator summary, the agent's note beside the recorded evidence, decision form with an optional note for the customer, the reason with the combined credit total, the exact action, the backoffice's answer, the audit timeline, the conversation and the agent's trace. The operator token lives in `sessionStorage` under its own key.
 - `lib/api.ts` and `lib/operator.ts` types and requests, `lib/sse.ts` the SSE parser (fetch body, any line ending, split chunks), `lib/turnStream.ts` send-and-follow with reconnects (`Last-Event-ID`, exponential backoff to 8 seconds, `Retry-After`), `lib/chatState.ts` the reducer from events to screen state.
 - Storage: the token, thread and the unanswered message in `sessionStorage` only (ADR 0001). After a reload the unanswered message is sent again with its original `client_message_id`, which attaches to the same turn.
 - Why `fetch`, not `EventSource`: `EventSource` cannot send the `Authorization` header (ADR 0001), only makes GET requests, and sends `Last-Event-ID` only on its own automatic reconnects. With `fetch` the token goes in the header, the message POST itself streams, and the client decides how and where to reconnect.
 - Accessibility: the transcript is an `aria-live` log that announces finished messages, not every streamed fragment; keyboard-only use with visible focus; reduced motion respected; works at 390 pixels wide without horizontal scrolling.
+
+## Evaluation harness
+
+`northwind_api.evaluation` (milestone C) runs scripted scenarios from `evals/agent/` through the API in process, the same turn code as production, and checks what happened in code: the tools called, the action requests and their final status, reply kinds, citations and the backoffice state afterwards. Real-model runs use their own databases (`northwind_eval`, and `northwind_eval_injected` with documents carrying hidden instructions), so the development data and the real knowledge base are never touched. The same scenarios run in CI with a scripted model. Method and results: [evaluation.md](evaluation.md).
 
 ## Health versus readiness
 

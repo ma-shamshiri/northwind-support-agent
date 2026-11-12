@@ -97,13 +97,24 @@ Set on the command line, the variables apply to this process only; to make it th
 
 `--timeout-graceful-shutdown` bounds how long uvicorn waits for open event streams at shutdown; running turns then get `SHUTDOWN_GRACE_SECONDS` (20) before their leases are released for another process. The turn settings (`TURN_LEASE_SECONDS`, `STREAM_BUFFER_TTL_SECONDS`, `SHUTDOWN_GRACE_SECONDS`) are in `.env.example`.
 
-### Agent smoke run
+### Agent evaluation
+
+The agent evaluation (milestone C, `northwind_api.evaluation`) replaces the M5 `agent-smoke` runner; the smoke results stay in `results/agent-smoke/`. Method and results: [evaluation.md](evaluation.md).
 
 ```sh
-uv run northwind-api agent-smoke --model gpt-6-luna --repetitions 3   # PAID; needs approval
+uv run northwind-api agent-eval prepare                       # evaluation databases; calls nothing
+uv run northwind-api agent-eval prepare --embed               # embeds text no database has yet (small, PAID)
+uv run northwind-api agent-eval estimate --suite quality --repetitions 3 --per-turn 0.012
+uv run northwind-api agent-eval run --suite quality --model gpt-6-luna --repetitions 3   # PAID; needs approval
+uv run northwind-api agent-eval run --suite quality --model gpt-6-luna --repetitions 3 --resume results/agent-eval/<run>   # after a stop
+uv run northwind-api agent-eval report results/agent-eval/<run>       # rewrite summary.md, calls nothing
+uv run northwind-api agent-eval compare <run A> <run B> --out <file>  # paired comparison, calls nothing
 ```
 
-Runs the seven scripted conversations of [results/agent-smoke/criteria.md](../results/agent-smoke/criteria.md) through the API in process against a real model, with the backoffice running at `BACKOFFICE_URL`, and writes `results/agent-smoke/<timestamp>-<model>/` (config with commit and prices, every conversation with its transcript, verdict, tokens and cost, and a summary). It refuses to run with uncommitted changes. The M5 runs (21 conversations each) cost $0.0132 with `gpt-6-luna` and $0.2952 with `gpt-6.1-sol`. It is a smoke test, not an evaluation. From milestone B a credit is only proposed in the customer's first message, so scenarios 3 and 4 check the proposal (one credit of at most $10 proposed and none created; a `confirmation_request` reply); the M5 runs used the earlier checks, at commit `308f46e`.
+- `prepare` creates `northwind_eval` and `northwind_eval_injected` next to `DATABASE_URL` (same server and credentials), migrates them, creates the checkpoint tables and ingests the knowledge base. The second also gets `evals/agent/injected_documents/`. Vectors the development database already has are copied, not re-embedded.
+- `run` needs a clean working tree (results excepted), the backoffice at `BACKOFFICE_URL` and `OPENAI_API_KEY`. It writes `results/agent-eval/<UTC>_<suite>_<model>_<commit>/` (`config.json`, `conversations.jsonl`, `summary.md`). Each finished conversation is appended and flushed at once; `--resume` continues an interrupted run in its folder, skipping recorded conversations, and refuses another commit or other scenario files.
+- The judge commands (`calibration-sample`, `judge`, `agreement`) exist but have never been run; see evaluation.md.
+- The scripted CI subset (`services/api/tests/integration/test_agent_eval_scripted.py`) runs the same scenarios and checks with a scripted model and no API key, as part of `uv run pytest`.
 
 `--factory` tells uvicorn to call `create_app()` to build the app, so settings are read when the server starts, not when the module is imported. `--reload` restarts the server on code changes; leave it out to run as in production. The interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
@@ -169,7 +180,7 @@ curl -s -X POST http://127.0.0.1:8001/v1/accounts/$ACCOUNT/credits -H "Authoriza
   -d "{\"amount_cents\":1500,\"invoice_id\":\"$INVOICE\",\"reason_code\":\"outage\"}"
 ```
 
-Scenarios: `area_outage`, `evening_disconnects`, `near_credit_limit`, `billing_question`. A scenario always produces the same data relative to the time it is provisioned. `POST /v1/admin/reset` deletes every sandbox (the plan catalogue stays); it exists only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`, otherwise it returns 404. Sandboxes are not deleted automatically yet (M10).
+Scenarios: `area_outage`, `evening_disconnects`, `near_credit_limit`, `billing_question`, and, for the agent evaluation, `past_outage`, `booked_visit`, `injected_name` and `injected_invoice`. Only the first four are picked when a demo session names no scenario (`random_choice` in the listing). A credit names the invoice of the billing period it compensates, or no `invoice_id` for the current period, which is not invoiced yet. A scenario always produces the same data relative to the time it is provisioned. `POST /v1/admin/reset` deletes every sandbox (the plan catalogue stays); it exists only when `BACKOFFICE_ADMIN_RESET_ENABLED=true`, otherwise it returns 404. Sandboxes are not deleted automatically yet (M10).
 
 ### Fault injection locally
 
@@ -326,7 +337,7 @@ The ruff rule families are selected and explained in `pyproject.toml` (`[tool.ru
 
 ### Git hooks
 
-- `.githooks/pre-commit` runs the pre-commit framework (`.pre-commit-config.yaml`) on staged files: ruff, mypy, file hygiene, private-key detection and gitleaks secret scanning. The framework's own `pre-commit install` is not used because it refuses to work when `core.hooksPath` is set.
+- `.githooks/pre-commit` runs the pre-commit framework (`.pre-commit-config.yaml`) on staged files: ruff, mypy, the frontend's eslint (staged files) and `pnpm typecheck` (whole project, when a TypeScript file is staged), file hygiene, private-key detection and gitleaks secret scanning. The frontend hooks need `pnpm install` in `frontend/`; CI's Python job skips them (`SKIP=`) because the frontend job runs the same checks. The framework's own `pre-commit install` is not used because it refuses to work when `core.hooksPath` is set.
 - `.githooks/commit-msg` rejects commit messages with AI attribution. CI runs the same script on every pushed commit through `scripts/check-commit-messages.sh`.
 
 Test the hooks without committing:
