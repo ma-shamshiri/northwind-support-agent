@@ -195,7 +195,7 @@ curl -s http://127.0.0.1:8001/v1/admin/faults -H "Authorization: Bearer $ADMIN" 
 curl -s -X DELETE http://127.0.0.1:8001/v1/admin/faults -H "Authorization: Bearer $ADMIN"  # remove all
 ```
 
-Modes are `latency` (needs `latency_ms`), `error`, `hang` and `commit_then_fail`; each rule has either `count` (the next N matching requests) or `rate` (0-1, with an optional `seed`). Rules persist in Redis until removed, including across restarts. Without the switch the control routes return 404.
+Modes are `latency` (needs `latency_ms`), `error`, `hang` and `commit_then_fail`; each rule has either `count` (the next N matching requests) or `rate` (0-1, with an optional `seed`). `error` and `commit_then_fail` take an optional `retry_after_seconds`, sent as `Retry-After`. Rules persist in Redis until removed, including across restarts. Without the switch the control routes return 404.
 
 ### Contract snapshot
 
@@ -204,6 +204,18 @@ Modes are `latency` (needs `latency_ms`), `error`, `hang` and `commit_then_fail`
 ```sh
 uv run northwind-backoffice export-openapi
 ```
+
+## Worker, limits and observability
+
+```sh
+uv run northwind-worker run                          # outbox relay, consumers, expiry, sweeper, retention
+uv run northwind-api spending status                 # or pause / resume: the kill switch
+uv run northwind-backoffice purge-idempotency-keys   # also hourly in the backoffice
+docker compose --profile observability up -d         # collector, Tempo, Prometheus, Grafana
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 uv run uvicorn --factory northwind_api.main:create_app
+```
+
+Grafana: http://127.0.0.1:3001 (dashboards in the folder Northwind; traces in Explore, data source Tempo). Prometheus: http://127.0.0.1:9090 (`/alerts`). Dashboards and alert rules are files in `deploy/observability/`. Limits and worker settings: `.env.example`. Design: [architecture.md](architecture.md), [ADR 0008](adr/0008-observability-and-reliability.md).
 
 ## Knowledge base
 
@@ -319,6 +331,8 @@ The repository is a uv workspace: several Python packages in one repository, sha
 | `northwind-knowledge` | `packages/knowledge` | `northwind_knowledge` |
 | `northwind-api` | `services/api` | `northwind_api` |
 | `northwind-backoffice` | `services/backoffice` | `northwind_backoffice` |
+| `northwind-observability` | `packages/observability` | `northwind_observability` |
+| `northwind-worker` | `services/worker` | `northwind_worker` |
 
 Dev tools live in the root `dev` dependency group, never in a member's runtime dependencies. To add a runtime dependency to a member: `uv add --package northwind-api <name>`. Commit `uv.lock` with the change.
 
@@ -354,7 +368,7 @@ The first pre-commit run downloads the hook environments, including a Go toolcha
 
 ## Local infrastructure
 
-`compose.yaml` runs Postgres 18 with pgvector (`pgvector/pgvector:0.8.7-pg18-trixie`) and Redis 8 (`redis:8.10.3`). Both are bound to `127.0.0.1` only, so nothing is reachable from other machines on the network. Credentials and ports come from `.env`.
+`compose.yaml` runs Postgres 18 with pgvector (`pgvector/pgvector:0.8.7-pg18-trixie`) and Redis 8 (`redis:8.10.3`), and, with the profile `observability`, the observability stack. Both are bound to `127.0.0.1` only, so nothing is reachable from other machines on the network. Credentials and ports come from `.env`.
 
 The host ports default to 5432 (Postgres) and 6379 (Redis). If either is already taken on your machine, set `POSTGRES_PORT` or `REDIS_PORT` in `.env` to a free port (for example `POSTGRES_PORT=55432`) and run `docker compose up -d` again. Inside the containers the ports stay 5432 and 6379; only the host side changes, so host tools must use the port from `.env`.
 

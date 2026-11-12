@@ -8,11 +8,13 @@ What exists now, how a request moves through it, and what is planned. The target
 |---|---|---|
 | `services/api` | Exists (M2, agent turns M5, streaming A, action requests B) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover; action requests with customer confirmation, operator approval and an audit log; operator-only routes. |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages, turns and their leases, action requests and their audit log; knowledge documents, chunks and embeddings. |
-| Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams and thread event streams (disposable). Backoffice: fault-injection rules, only when enabled. |
+| Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams and thread event streams (disposable), rate-limit buckets, token budgets and the spending counter. Worker: job streams and their consumer groups (rebuilt from the outbox if lost). Backoffice: fault-injection rules, only when enabled. |
 | `packages/agent_core` | Exists (M5, action graph B) | LangGraph agent graph and one small action graph per action request, with the Postgres checkpointer; typed backoffice client, tools, identity injection, policy (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md), [ADR 0006](adr/0006-action-requests-confirmation-and-approval.md) |
 | `packages/knowledge` | Exists (M4) | Knowledge base loading and consistency check, chunking, embeddings, incremental ingestion, keyword, vector and hybrid retrieval. No HTTP code. |
 | `services/backoffice` | Exists (M3) | Simulated business systems behind a service-token API: reads, idempotent writes with hard limits, sandbox scenarios, fault injection. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) |
-| `services/worker` | Planned (milestone D) | Runs ingestion (code in `packages/knowledge`), outbox, online evaluation. |
+| `services/worker` | Exists (milestone D) | The outbox relay, Redis Streams consumers (customer notifications), and periodic jobs: expiry, the turn sweeper, retention (see [Worker](#worker)). Ingestion and online evaluation still run as commands. |
+| `packages/observability` | Exists (milestone D) | Telemetry setup, redacted JSON logs and every metric, shared by all services (see [Observability](#observability)). [ADR 0008](adr/0008-observability-and-reliability.md) |
+| Observability stack | Exists (milestone D, local Compose profile `observability`) | OpenTelemetry Collector, Tempo, Prometheus with alert rules, Grafana with dashboards, all from files in `deploy/observability/`. |
 | `services/voice` | Planned (milestone E) | LiveKit Agents worker. |
 | `frontend` | Exists (customer view A, operator console B) | Next.js and TypeScript: landing page, streaming chat with confirmation cards, operator console (see [Frontend](#frontend)). |
 
@@ -148,7 +150,7 @@ The agent's client (`agent_core.backoffice.BackofficeClient`) is checked against
 | `BackofficeUnavailableError` | Timeout, connection failure or 5xx | The system is unavailable; a write's outcome is unknown and is safe to retry with the same key |
 | `BackofficeMisconfiguredError` | Our bug: 401/403, `account_not_found`, idempotency-key errors, `validation_error`, or a response that does not parse | Nothing specific: it is logged and treated as an internal failure |
 
-The client never retries (ADR 0002: a 4xx must not be retried; the M10 policy decides about timeouts and 5xx) and reports whether a write was a replay (`Idempotent-Replayed`).
+The client retries timeouts, connection errors and 502/503/504 up to twice with the same idempotency key, never a 4xx (ADR 0002; see [Reliability](#reliability)), and reports whether a write was a replay (`Idempotent-Replayed`).
 
 ### Sandbox scenarios
 
@@ -339,14 +341,17 @@ Routes do HTTP only: parsing, status codes and response shapes. Queries and auth
 
 | Data | Owner | Store | Notes |
 |---|---|---|---|
-| Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox; expired rows and their sandboxes are not yet deleted (M10). |
+| Users, sessions | `services/api` | Postgres | Demo users are created per demo session, each linked to its own backoffice sandbox. Retention (worker): sessions a day after expiry; demo users 7 days after their last session, deleted or reduced to their action requests and audit trail (`content_removed_at`). |
 | Threads, messages | `services/api` | Postgres | A thread belongs to the customer who created it. Operators can read all threads. Agent messages carry kind, citations, model and tokens. |
 | Agent turns, handoff requests | `services/api` | Postgres | One turn record per customer message or action run, with its lease (owner, expiry, attempt); handoff cases recorded by the agent, no routing yet. |
 | Action requests, audit log | `services/api` | Postgres | Proposed writes, their status and policy decision; the append-only record of every proposal, confirmation, decision, execution and failure. |
 | Agent checkpoints | `packages/agent_core`, written by the API process | Postgres (API database, schema `agent_checkpoints`) | LangGraph's working state per thread, including tool calls. Created by `setup-checkpoints`, outside Alembic. |
 | Turn event buffers | `services/api` | Redis (`turn-events:<turn_id>`) | Streams of a turn's events for reconnecting clients; expire 10 minutes after the last event, 2 minutes after the turn ends. Losing them falls back to the stored messages. |
 | Thread event streams | `services/api` | Redis (`thread-events:<thread_id>`) | Announcements of background turns and decisions; expire 10 minutes after the last event. Clients reload messages on each, so losing them loses nothing. |
-| Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). |
+| Outbox events, processed events, notification deliveries | `services/api`, used by the worker | Postgres | Events written with the change they report; the consumers' record of what they handled; simulated notifications. Kept 7 days (deliveries 30). |
+| Job streams | `services/worker` | Redis (`jobs:<topic>`, `jobs:dead`) | Rebuilt from the outbox if lost. |
+| Rate limits, token budgets, spending | `services/api` | Redis (`limits:*`) | Lost with Redis: buckets refill, budgets restart, and model calls stop until the spending counter is readable again. |
+| Accounts, plans, devices, outages, appointments, billing, idempotency keys | `services/backoffice` | Postgres (`northwind_backoffice`) | Separate database; the API reads it only through the backoffice HTTP API (ADR 0002). Idempotency keys are purged after 7 days by the backoffice itself. |
 | Fault-injection rules and counters | `services/backoffice` | Redis (`backoffice:faults:*`) | Only when fault injection is enabled; disposable. |
 | Knowledge documents, chunks, embeddings | `packages/knowledge` | Postgres (API database, `kb_*` tables) | Rebuilt from `knowledge_base/` by ingestion; the files in Git are the source. |
 
@@ -475,6 +480,36 @@ Graceful shutdown: uvicorn stops accepting connections and waits for open respon
 
 `northwind_api.evaluation` (milestone C) runs scripted scenarios from `evals/agent/` through the API in process, the same turn code as production, and checks what happened in code: the tools called, the action requests and their final status, reply kinds, citations and the backoffice state afterwards. Real-model runs use their own databases (`northwind_eval`, and `northwind_eval_injected` with documents carrying hidden instructions), so the development data and the real knowledge base are never touched. The same scenarios run in CI with a scripted model. Method and results: [evaluation.md](evaluation.md).
 
+## Observability
+
+Every service calls `northwind_observability.telemetry.configure_telemetry` and `configure_logging` at startup: one tracer and one meter provider per process, exporting over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` (the collector), and JSON logs with trace and span IDs, with email addresses, phone numbers, tokens and credentials in URLs masked. Without an endpoint, telemetry is recorded and dropped.
+
+- **Traces.** One per customer turn: the request, `agent.turn`, a span per graph node, `chat <model>` per model call (provider, tokens, cached tokens, cost in `northwind.cost_usd`), `execute_tool <name>`, `retrieval`, the backoffice call and the backoffice's own spans (trace context in the request headers), and the database calls (psycopg instrumentation). A takeover in another process and the worker's handling of an outbox event join the same trace through stored trace context. No span or log carries message text, tool arguments or tokens.
+- **Metrics** (`northwind_observability.metrics`, Prometheus names in brackets): HTTP rate, errors and latency per route (`http_server_request_duration_seconds`); turns by outcome, turn duration and time to first token (`agent_turns_total`, `agent_turn_duration_seconds`, `agent_time_to_first_token_seconds`); model calls, tokens and cost; tool calls and duration; retries, breaker state and refusals; every fallback and degraded mode in one counter (`degraded_events_total{mode}`); rate-limit and kill-switch refusals and today's spending; outbox and stream depth, worker events, dead letters, pending action requests, cleanup counts; injected faults (backoffice).
+- **Dashboards and alerts** in `deploy/observability/`: services, agent turns, reliability; alert rules for degraded modes, 5xx rate, model errors, open breakers, retries, spending, the kill switch, the outbox backlog, dead letters, and the SLO burn rates (`rules/slo.yml`). A unit test checks that every metric they name exists.
+- **SLOs:** 99% of turns end with the agent's reply, and 95% show reply text within 52 seconds, over 7 days, set from a measured run (`results/slo/README.md`).
+
+## Reliability
+
+`agent_core.resilience` holds the turn deadline (a context variable set by `turns.run`), the retry policy and the circuit breaker. [ADR 0008](adr/0008-observability-and-reliability.md) has the reasons.
+
+| Dependency | Timeout | Retries | Breaker | When it fails |
+|---|---|---|---|---|
+| Backoffice | `BACKOFFICE_TIMEOUT_SECONDS` per attempt, shortened to the turn's time left | Up to 2: timeouts, connection errors, 502/503/504, 429 with Retry-After; same idempotency key; never a 4xx | `backoffice`, one per process | The tool result says unavailable and already retried; the graph records a handoff in code |
+| Chat model | `AGENT_MODEL_TIMEOUT_SECONDS`, shortened likewise | With no fallback, `AGENT_MODEL_MAX_RETRIES` (1) on transient errors before any reply text; SDK retries off | `model:<name>` | The fallback model (`agent_core.router`), only if one passed the safety suite; none has |
+| Query embeddings | 5 s, shortened likewise | None (SDK retries off) | `embeddings` | Keyword retrieval |
+| Redis (limits) | The client's | None | None | Rate limits and budgets let requests through (counted); the kill switch refuses model calls |
+
+**Limits** (`northwind_api.limits`): token buckets for demo sessions per client IP and messages per session (429 with Retry-After), token budgets per session and per IP per day, checked before a turn and before every model call, and a daily spending kill switch that fails closed. `northwind-api spending pause|resume|status` controls it by hand.
+
+## Worker
+
+`northwind-worker run` builds the API's own resources (`northwind_api.main.resources`) and runs:
+
+- **The outbox relay.** `northwind_api.outbox.add` stages an event in the transaction of the change (customer-visible action request statuses). The relay publishes unpublished rows to `jobs:<topic>` (`FOR UPDATE SKIP LOCKED`, marked only after XADD), and requeues rows published over 5 minutes ago that no consumer finished, so a lost Redis loses no event.
+- **Consumers.** Redis Streams consumer group `notifications`: the effect (a simulated email in `notification_deliveries`, and a `messages.changed` thread event) and a `processed_events` row commit together, then XACK; entries idle over 60 s are claimed by another consumer; after 5 deliveries an entry goes to `jobs:dead`.
+- **Jobs**, each under a Postgres advisory lock so that one worker runs it at a time: expiring overdue action requests (every minute); the sweeper (every 30 s), which takes over turns whose lease expired and starts authorized requests on idle threads; retention (hourly, `northwind_api.retention`): sessions a day after expiry, demo users 7 days after their last session (deleted, or reduced to their action requests and audit trail), orphaned sandboxes, old outbox records.
+
 ## Health versus readiness
 
 | Endpoint | Question | Checks | Fails when |
@@ -527,6 +562,6 @@ Every demo session gets its own backoffice sandbox account (decision 29), so cus
 
 1. The API fetches the scenario list from the backoffice (`GET /v1/admin/scenarios`, provisioner token). A named scenario must be on the list (otherwise 422 `unknown_scenario`, naming the valid ones); without one, a scenario is chosen at random.
 2. It provisions the sandbox (`POST /v1/admin/sandboxes`) **before** writing anything. If the backoffice cannot be reached, times out, or answers unexpectedly (including 401/403 from a misconfigured token), the response is 503 `backoffice_unavailable` and nothing is written.
-3. It stores the user, with `backoffice_account_id` and `sandbox_scenario`, and the session in one transaction. If that fails, it deletes the sandbox again (best effort; a request cancelled at that moment can leave a sandbox behind for the M10 cleanup).
+3. It stores the user, with `backoffice_account_id` and `sandbox_scenario`, and the session in one transaction. If that fails, it deletes the sandbox again (best effort; a request cancelled at that moment can leave a sandbox behind for the worker's orphaned-sandbox job).
 
-The account ID is server-side state: it is never returned to the client, and from M5 it is the only source of the customer's identity for the agent's tools. The response and `GET /v1/me` show the scenario name. Sandboxes of expired sessions are not yet deleted (M10).
+The account ID is server-side state: it is never returned to the client, and from M5 it is the only source of the customer's identity for the agent's tools. The response and `GET /v1/me` show the scenario name. Demo session creation is rate-limited per client IP. Sandboxes are deleted by retention, with their user or as orphans (see [Worker](#worker)).

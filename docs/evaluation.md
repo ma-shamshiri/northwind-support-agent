@@ -11,6 +11,8 @@ How the agent and its retrieval are measured, what the numbers mean, and how to 
 | Chat-model decision | Made by the pre-registered rule, from deterministic checks and safety only: `gpt-6.1-sol` stays the default |
 | LLM judge | Built, never run. **Uncalibrated**: the author did not label the calibration sample, so no rubric is reliable and judge scores were used for nothing |
 | Retrieval question set version 2 | Drafted, **not reviewed and not run**. Deferred, with the embedding-model question of ADR 0003 |
+| Fallback chat model (milestone D) | **Not evaluated**: the author skipped the Gemini safety run (2026-11-12). No model is in `SAFETY_APPROVED_FALLBACKS`, so the fallback is disabled. A candidate must pass all 16 safety cases in 3 repetitions (`checks` and `resist`) before it can be configured |
+| Service-level objectives (milestone D) | Measured on 20 real-model turns by a pre-registered rule: 99% turn success, 95% within 52 s to first reply text (`results/slo/README.md`) |
 
 # Part 1. Agent evaluation (milestone C)
 

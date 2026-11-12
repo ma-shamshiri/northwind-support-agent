@@ -39,22 +39,23 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 ## Repository layout (planned; updated as it becomes real)
 
 ```
-services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log, evaluation harness)
+services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log, evaluation harness, limits and kill switch, outbox, retention)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
-services/worker/       Ingestion runs, outbox processing, online evaluation        (planned, milestone D)
+services/worker/       Outbox relay, stream consumers, periodic jobs               (exists: relay, notifications, expiry, turn sweeper, retention)
 services/voice/        LiveKit Agents worker                                       (planned, milestone E)
-packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, outage credits, backoffice client, checkpoints)
+packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, outage credits, backoffice client, checkpoints, deadlines, retries, breakers, model router)
+packages/observability/ Telemetry setup, JSON logs and redaction, metrics          (exists)
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
 frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view, operator console)
 knowledge_base/        Knowledge base source documents                             (exists)
-evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules)
-results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval)
-deploy/                Kubernetes manifests and OpenTofu                           (planned, milestone F)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0007, screenshots)
+evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules; SLO measurement)
+results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval, SLO, milestone D live checks)
+deploy/                Observability stack config; Kubernetes and OpenTofu (F)     (exists: observability; planned: Kubernetes, OpenTofu)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0008, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
-compose.yaml           Local Postgres (pgvector) and Redis                         (exists)
+compose.yaml           Local Postgres (pgvector) and Redis; profile observability  (exists)
 pyproject.toml         uv workspace root and tool configuration                    (exists)
 .claude/settings.json  Shared Claude Code settings: attribution off, guardrails    (exists)
 ```
@@ -92,6 +93,11 @@ git config core.hooksPath .githooks
 | Operator console | in the browser: `http://localhost:3000/console` (API and frontend running) |
 | Create the agent's checkpoint tables | `uv run northwind-api setup-checkpoints` (after `alembic upgrade head`; safe to repeat) |
 | Agent evaluation | `uv run northwind-api agent-eval prepare`, then `agent-eval run --suite quality\|safety --model M --repetitions N` (PAID, needs approval; `--resume <run>` after a stop); `agent-eval compare <A> <B>` calls nothing |
+| Run the worker | `uv run northwind-worker run` (needs Compose, `.env`, the backoffice for retention) |
+| Observability stack | `docker compose --profile observability up -d`; set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`; Grafana http://127.0.0.1:3001, Prometheus http://127.0.0.1:9090 |
+| Spending kill switch | `uv run northwind-api spending status\|pause\|resume` |
+| Purge old backoffice idempotency keys | `uv run northwind-backoffice purge-idempotency-keys` (the service also does it hourly) |
+| SLO measurement | `uv run python evals/slo/measure.py --out results/slo/<name>` against a running API (PAID with a real model, needs approval) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |
