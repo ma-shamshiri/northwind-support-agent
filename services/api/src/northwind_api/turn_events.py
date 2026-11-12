@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from northwind_api.models import AgentTurn, Message, TurnStatus
 from northwind_api.schemas import MessageOut
+from northwind_observability.metrics import record_degraded
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +231,9 @@ async def follow(
     try:
         first = await buffer.first(turn_id)
         if first is None or first.type not in STARTS:
+            # A buffer that expired (an old turn) or was lost (Redis restarted). Both
+            # degrade resuming to the stored reply, so both are counted.
+            record_degraded("stream_postgres_fallback")
             async for chunk in _from_postgres(sessions, turn_id, timings, on_idle):
                 yield chunk
             return
@@ -253,6 +257,7 @@ async def follow(
                     await on_idle()
     except RedisError:
         logger.warning("turn %s: event buffer unavailable, reading Postgres", turn_id)
+        record_degraded("stream_postgres_fallback")
     # The buffer disappeared or failed while reading.
     async for chunk in _from_postgres(sessions, turn_id, timings, on_idle):
         yield chunk
@@ -330,6 +335,7 @@ async def follow_thread(
                     await on_idle()
     except RedisError as exc:
         logger.warning("thread %s: event stream unavailable (%s)", thread_id, type(exc).__name__)
+        record_degraded("thread_events_unavailable")
         data = {
             "thread_id": str(thread_id),
             "code": "events_unavailable",

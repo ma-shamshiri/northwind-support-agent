@@ -1,0 +1,32 @@
+# Grafana Tempo, single binary, local disk: the trace backend of the local stack.
+# Receives traces from the collector only (not published to the host).
+
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          # Inside the Compose network; Tempo's port 4317 is not published.
+          endpoint: 0.0.0.0:4317
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+# Local traces are for development; two days is enough to look back at a test run.
+backend_worker:
+  compaction:
+    block_retention: 48h
+
+usage_report:
+  reporting_enabled: false

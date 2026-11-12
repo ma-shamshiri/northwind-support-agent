@@ -38,6 +38,7 @@ import dataclasses
 import logging
 import os
 import socket
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
@@ -66,6 +67,7 @@ from northwind_api.models import (
     User,
 )
 from northwind_api.turn_events import TurnEventBuffer, replies_payload
+from northwind_observability import metrics
 from northwind_observability.telemetry import context_from, current_carrier
 
 logger = logging.getLogger(__name__)
@@ -329,7 +331,8 @@ class TurnRunner:
             },
         )
         task = asyncio.create_task(
-            self._traced_run(span, turn_id, attempt, ctx, work), name=f"agent-turn-{turn_id}"
+            self._traced_run(span, turn_id, attempt, ctx, work, trigger),
+            name=f"agent-turn-{turn_id}",
         )
         self._tasks[turn_id] = task
         task.add_done_callback(lambda done: self._finished(turn_id, done))
@@ -352,25 +355,61 @@ class TurnRunner:
         await self._completed(turn.id, turn.thread_id, attempt, view)
 
     async def _traced_run(
-        self, span: Span, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
+        self,
+        span: Span,
+        turn_id: uuid.UUID,
+        attempt: int,
+        ctx: AgentContext,
+        work: Work,
+        trigger: str,
     ) -> turns.TurnView:
-        with trace.use_span(span, end_on_exit=True):
-            view = await self._run(turn_id, attempt, ctx, work)
-            apology = any(reply.kind == "apology" for reply in view.replies)
-            span.set_attribute("northwind.turn.status", view.status.value if view.status else "")
-            span.set_attribute("northwind.turn.apology", apology)
-            if apology:
-                # The customer got the apology instead of an answer: a failed turn.
-                span.set_status(StatusCode.ERROR, "apology")
-            return view
+        started = time.monotonic()
+        outcome = "error"
+        try:
+            with trace.use_span(span, end_on_exit=True):
+                view = await self._run(turn_id, attempt, ctx, work, trigger, started)
+                apology = any(reply.kind == "apology" for reply in view.replies)
+                outcome = "failed" if apology else "completed"
+                span.set_attribute(
+                    "northwind.turn.status", view.status.value if view.status else ""
+                )
+                span.set_attribute("northwind.turn.apology", apology)
+                if apology:
+                    # The customer got the apology instead of an answer: a failed turn.
+                    span.set_status(StatusCode.ERROR, "apology")
+                return view
+        except LeaseLostError:
+            outcome = "lease_lost"
+            raise
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            labels = {"trigger": trigger, "outcome": outcome}
+            metrics.turns.add(1, labels)
+            metrics.turn_duration.record(time.monotonic() - started, labels)
 
     async def _run(
-        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
+        self,
+        turn_id: uuid.UUID,
+        attempt: int,
+        ctx: AgentContext,
+        work: Work,
+        trigger: str,
+        started: float,
     ) -> turns.TurnView:
+        first_text = True
+
         async def emit(event: AgentEvent) -> None:
+            nonlocal first_text
             if isinstance(event, ToolActivity):
                 await self._buffer.publish(turn_id, attempt, "tool.activity", label=event.label)
             elif isinstance(event, ReplyDelta):
+                if first_text:
+                    first_text = False
+                    metrics.time_to_first_token.record(
+                        time.monotonic() - started, {"trigger": trigger}
+                    )
                 await self._buffer.publish(turn_id, attempt, "reply.delta", text=event.text)
 
         async def before_write() -> None:

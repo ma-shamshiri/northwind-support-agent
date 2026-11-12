@@ -1,4 +1,5 @@
-# Local infrastructure for development: Postgres (with pgvector available) and Redis.
+# Local infrastructure for development: Postgres (with pgvector available) and Redis,
+# and an optional observability stack (profile "observability").
 # Credentials and ports come from .env, which Docker Compose reads automatically.
 # Usage: docs/development.md.
 
@@ -45,6 +46,71 @@ services:
       timeout: 5s
       retries: 10
 
+  # --- Local observability stack (milestone D), started only with the profile:
+  #   docker compose --profile observability up -d
+  # The services run on the host and send OTLP to the collector on 127.0.0.1:4318
+  # (OTEL_EXPORTER_OTLP_ENDPOINT). Grafana: http://127.0.0.1:3001 (anonymous, local
+  # only); Prometheus: http://127.0.0.1:9090. Every port is bound to loopback.
+
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.164.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+    depends_on: [tempo]
+
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:3.1.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    # The image runs as an unprivileged user that cannot write a fresh named volume.
+    user: "0"
+    volumes:
+      - ./deploy/observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.15.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      # Stores the trace IDs attached to histogram buckets (exemplars).
+      - --enable-feature=exemplar-storage
+      # POST /-/reload re-reads the config and rules after an edit (loopback only).
+      - --web.enable-lifecycle
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on: [otel-collector]
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:13.3.0
+    environment:
+      # Local only (loopback): anonymous access as admin, no login or password.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      # 3000 belongs to the frontend's dev server.
+      - "127.0.0.1:3001:3000"
+    depends_on: [prometheus, tempo]
+
 volumes:
   postgres-data:
   redis-data:
+  tempo-data:
+  prometheus-data:

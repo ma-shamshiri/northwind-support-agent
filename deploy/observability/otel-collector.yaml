@@ -1,0 +1,42 @@
+# OpenTelemetry Collector for the local observability stack (compose.yaml, profile
+# "observability"). The services, running on the host, send OTLP/HTTP to
+# 127.0.0.1:4318; the collector forwards traces to Tempo and exposes metrics for
+# Prometheus to scrape. One collector in front of both backends means the services
+# never know where telemetry is stored: milestone F changes only this file.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        # Inside the container; compose.yaml publishes the port on loopback only.
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Exemplars (a trace ID on a histogram bucket) need the OpenMetrics format; they
+    # link a slow bucket in Grafana to one of the traces that fell into it.
+    enable_open_metrics: true
+    # Without this, metrics of a service that stopped would stay at their last value.
+    metric_expiration: 10m
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]
+  telemetry:
+    logs:
+      level: warn

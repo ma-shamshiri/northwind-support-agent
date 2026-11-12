@@ -1,0 +1,11 @@
+# Dashboards loaded from deploy/observability/grafana/dashboards (JSON, in Git).
+apiVersion: 1
+
+providers:
+  - name: northwind
+    folder: Northwind
+    type: file
+    # Edits in the UI are not kept: the files are the source of truth.
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

@@ -31,6 +31,7 @@ same key (crash-and-resume test). The LangGraph thread ID is the API thread ID.
 
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -78,6 +79,7 @@ from agent_core.tools import (
     parse_arguments,
 )
 from agent_core.tools import execute as execute_tool
+from northwind_observability import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +250,14 @@ def build_graph(
                 "northwind.model_call": calls,
             },
         ) as span:
-            response = await _call_model(bound, [*system, *conversation], get_stream_writer())
+            provider = pricing.provider_of(model_name)
+            started = time.monotonic()
+            try:
+                response = await _call_model(bound, [*system, *conversation], get_stream_writer())
+            except Exception as exc:
+                labels = {"provider": provider, "model": model_name, "outcome": "error"}
+                metrics.model_calls.add(1, labels | {"error": type(exc).__name__})
+                raise
             answered_by = response.response_metadata.get("model_name") or model_name
             usage = _usage(state)
             call_usage = _call_usage(response, answered_by)
@@ -256,6 +265,7 @@ def build_graph(
             usage["cached_input_tokens"] += call_usage["cached_input_tokens"]
             usage["output_tokens"] += call_usage["output_tokens"]
             usage["cost_usd"] += call_usage["cost_usd"]
+            _record_call(provider, answered_by, call_usage, time.monotonic() - started)
             span.set_attributes(
                 {
                     "gen_ai.response.model": answered_by,
@@ -356,10 +366,13 @@ def build_graph(
                     "gen_ai.tool.call.id": call_id,
                 },
             ) as span:
+                started = time.monotonic()
                 if key is not None and ctx.before_write is not None:
                     await ctx.before_write()
                 result = await execute_tool(call["name"], parsed, ctx, key)
                 span.set_attribute("northwind.tool.status", result.status)
+                metrics.tool_duration.record(time.monotonic() - started, {"tool": call["name"]})
+                metrics.tool_calls.add(1, {"tool": call["name"], "status": result.status})
             if call["name"] == "find_appointment_slots" and result.status == "ok":
                 for slot in result.data["slots"]:
                     offered.setdefault(slot["slot_id"], state.get("turn_start", 0))
@@ -373,6 +386,10 @@ def build_graph(
                 }
             usage["embedding_tokens"] += result.embedding_tokens
             usage["cost_usd"] += pricing.embedding_cost(result.embedding_tokens)
+            if result.embedding_tokens:
+                embedding = {"provider": "openai", "model": "text-embedding-3-large"}
+                metrics.model_tokens.add(result.embedding_tokens, embedding | {"type": "embedding"})
+                metrics.model_cost.add(pricing.embedding_cost(result.embedding_tokens), embedding)
             results.append(_tool_message(result, call_id))
         return {
             "messages": results,
@@ -634,6 +651,17 @@ def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[st
         decided = [e for e in events if e["status"] != "refused"]
         linked = decided[-1]["request_id"] if decided else None
     return {**reply, "kind": kind, "action_request_id": linked}
+
+
+def _record_call(provider: str, model: str, usage: Usage, seconds: float) -> None:
+    labels = {"provider": provider, "model": model}
+    metrics.model_calls.add(1, labels | {"outcome": "ok"})
+    metrics.model_call_duration.record(seconds, labels)
+    uncached = usage["input_tokens"] - usage["cached_input_tokens"]
+    metrics.model_tokens.add(uncached, labels | {"type": "input"})
+    metrics.model_tokens.add(usage["cached_input_tokens"], labels | {"type": "cached_input"})
+    metrics.model_tokens.add(usage["output_tokens"], labels | {"type": "output"})
+    metrics.model_cost.add(usage["cost_usd"], labels)
 
 
 def _call_usage(response: AIMessage, model: str) -> Usage:

@@ -730,6 +730,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "northwind-knowledge" },
+    { name = "northwind-observability" },
     { name = "opentelemetry-api" },
     { name = "pydantic" },
 ]
@@ -741,6 +742,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1.2.20" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3.2.0" },
     { name = "northwind-knowledge", editable = "packages/knowledge" },
+    { name = "northwind-observability", editable = "packages/observability" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "pydantic", specifier = ">=2.14.3" },
 ]

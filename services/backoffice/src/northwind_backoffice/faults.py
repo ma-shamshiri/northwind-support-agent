@@ -44,6 +44,7 @@ from redis.asyncio import Redis
 from northwind_backoffice.auth import agent_scope
 from northwind_backoffice.errors import ApiError
 from northwind_backoffice.state import get_state
+from northwind_observability.metrics import faults_fired
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,7 @@ class FaultInjector:
             if not await self._fires(name, rule):
                 continue
             logger.warning("injected fault rule=%s mode=%s route=%s", name, rule.mode, route_name)
+            faults_fired.add(1, {"mode": rule.mode.value, "target": rule.target})
             if rule.mode is FaultMode.LATENCY:
                 assert rule.latency_ms is not None  # noqa: S101 - guaranteed by the model
                 await asyncio.sleep(rule.latency_ms / 1000)
@@ -178,6 +180,7 @@ class FaultInjector:
                 logger.warning(
                     "injected fault rule=%s mode=%s route=%s", name, rule.mode, route_name
                 )
+                faults_fired.add(1, {"mode": rule.mode.value, "target": rule.target})
                 raise _fault_error(rule.status_code, name)
 
     async def _rules(self) -> list[tuple[str, FaultRule]]:
