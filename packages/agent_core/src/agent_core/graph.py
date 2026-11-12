@@ -29,6 +29,8 @@ is committed before the tools node starts, so a crash during a write resumes wit
 same key (crash-and-resume test). The LangGraph thread ID is the API thread ID.
 """
 
+import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -61,7 +63,7 @@ from langgraph.types import StreamWriter
 from opentelemetry.trace import SpanKind
 from pydantic import ValidationError
 
-from agent_core import actions, gate, pricing
+from agent_core import actions, gate, pricing, resilience
 from agent_core.context import ActionView, AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
@@ -80,6 +82,7 @@ from agent_core.tools import (
 )
 from agent_core.tools import execute as execute_tool
 from northwind_observability import metrics
+from northwind_observability.metrics import record_degraded
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +98,8 @@ class AgentLimits:
     max_model_calls: int = 6
     history_turns: int = 6
     history_budget_tokens: int = 24_000
+    # Per model call, shortened to what the turn's deadline leaves (resilience.py).
+    model_timeout_seconds: float = 30.0
 
     @property
     def recursion_limit(self) -> int:
@@ -143,6 +148,9 @@ class AgentState(TypedDict):
     stop_reason: NotRequired[StopReason | None]
     usage: NotRequired[Usage]
     model: NotRequired[str]
+    # The case recorded in code when the backoffice was unavailable in this turn, so
+    # the customer is never left with a pretended action and nobody following up.
+    degraded_handoff: NotRequired[str | None]
 
 
 def _tool_definition(name: str, schema: type[Any]) -> dict[str, Any]:
@@ -222,6 +230,7 @@ def build_graph(
             "stop_reason": None,
             "usage": _no_usage(),
             "model": model_name,
+            "degraded_handoff": None,
         }
 
     async def agent(state: AgentState) -> dict[str, Any]:
@@ -253,7 +262,10 @@ def build_graph(
             provider = pricing.provider_of(model_name)
             started = time.monotonic()
             try:
-                response = await _call_model(bound, [*system, *conversation], get_stream_writer())
+                async with asyncio.timeout(resilience.call_timeout(limits.model_timeout_seconds)):
+                    response = await _call_model(
+                        bound, [*system, *conversation], get_stream_writer()
+                    )
             except Exception as exc:
                 labels = {"provider": provider, "model": model_name, "outcome": "error"}
                 metrics.model_calls.add(1, labels | {"error": type(exc).__name__})
@@ -348,6 +360,7 @@ def build_graph(
         usage = _usage(state)
         emit = get_stream_writer()
         results: list[ToolMessage] = []
+        handoff = state.get("degraded_handoff")
         for call in response.tool_calls:
             call_id = call["id"] or ""
             if call_id not in pending:
@@ -373,6 +386,9 @@ def build_graph(
                 span.set_attribute("northwind.tool.status", result.status)
                 metrics.tool_duration.record(time.monotonic() - started, {"tool": call["name"]})
                 metrics.tool_calls.add(1, {"tool": call["name"], "status": result.status})
+            if result.status == "unavailable":
+                handoff = handoff or await _degraded_handoff(ctx, call_id, call["name"])
+                result = dataclasses.replace(result, data={**result.data, "handoff": handoff})
             if call["name"] == "find_appointment_slots" and result.status == "ok":
                 for slot in result.data["slots"]:
                     offered.setdefault(slot["slot_id"], state.get("turn_start", 0))
@@ -397,6 +413,7 @@ def build_graph(
             "sources": sources,
             "offered_slots": offered,
             "usage": usage,
+            "degraded_handoff": handoff,
         }
 
     def finalize(state: AgentState) -> dict[str, Any]:
@@ -651,6 +668,25 @@ def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[st
         decided = [e for e in events if e["status"] != "refused"]
         linked = decided[-1]["request_id"] if decided else None
     return {**reply, "kind": kind, "action_request_id": linked}
+
+
+async def _degraded_handoff(ctx: AgentContext, call_id: str, tool: str) -> str:
+    """Records a handoff in code, not by the model's choice: with the backoffice down,
+    the agent cannot finish the request, and a colleague must follow up. Keyed by the
+    tool call, so a re-run after a crash records the same case."""
+    record_degraded("backoffice_unavailable")
+    reference = await ctx.handoffs.record(
+        ctx.thread_id,
+        f"degraded:{call_id}",
+        "unresolved",
+        f"The account systems were unavailable during {tool}; the request could not be"
+        " completed and needs a follow-up.",
+    )
+    logger.warning("backoffice unavailable during %s: recorded handoff %s", tool, reference)
+    return (
+        f"A colleague has been asked to follow up (case reference {reference}). Tell the"
+        " customer the system is unavailable and that the case was recorded."
+    )
 
 
 def _record_call(provider: str, model: str, usage: Usage, seconds: float) -> None:

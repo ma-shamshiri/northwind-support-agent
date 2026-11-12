@@ -9,7 +9,7 @@ import httpx
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agent_core import actions
+from agent_core import actions, resilience
 from agent_core.actions import ActionRunner, ActionUnavailableError
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
@@ -160,8 +160,15 @@ async def test_an_unanswered_write_is_retried_with_the_same_key(
     account = await sandbox("billing_question")
     lossy = _LostResponse(backoffice_transport)
     async with httpx.AsyncClient(transport=lossy, base_url="http://backoffice.test") as http:
+        # Without the client's own retries, which would recover the lost response
+        # inside the first call: this test is about the action graph's next attempt.
         ctx = context_for(
-            account, backoffice=BackofficeClient(http, backoffice_settings.agent_token)
+            account,
+            backoffice=BackofficeClient(
+                http,
+                backoffice_settings.agent_token,
+                retry=resilience.NO_RETRIES,
+            ),
         )
         runner = ActionRunner(InMemorySaver())
         request_id = uuid.uuid4()

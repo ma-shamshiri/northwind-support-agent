@@ -32,3 +32,21 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $value | humanize }} failed calls to {{ $labels.model }} in 5 minutes"
+
+      # An open breaker means calls to that dependency fail at once; a minute open is
+      # more than a blip.
+      - alert: CircuitBreakerOpen
+        expr: max by (dependency) (circuit_breaker_state) == 2
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "Circuit breaker for {{ $labels.dependency }} has been open for 1 minute"
+
+      - alert: RetriesHigh
+        expr: sum by (dependency) (rate(dependency_retries_total[5m])) * 60 > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.dependency }}: {{ $value | humanize }} retries per minute"

@@ -42,7 +42,10 @@ def chat_model(settings: Settings) -> BaseChatModel | None:
 
 
 def limits(settings: Settings) -> AgentLimits:
-    return AgentLimits(max_model_calls=settings.agent_max_model_calls)
+    return AgentLimits(
+        max_model_calls=settings.agent_max_model_calls,
+        model_timeout_seconds=settings.agent_model_timeout_seconds,
+    )
 
 
 def embeddings(settings: Settings) -> OpenAIEmbeddings | None:
@@ -54,6 +57,9 @@ def embeddings(settings: Settings) -> OpenAIEmbeddings | None:
         settings.openai_api_key.get_secret_value(),
         model=DEFAULT_RETRIEVAL_MODEL,
         dimensions=DEFAULT_RETRIEVAL_DIMENSIONS,
+        # One layer of retries only, and for a query that is keyword search
+        # (agent_core.knowledge): the SDK's own retries would only delay it.
+        max_retries=0,
     )
 
 

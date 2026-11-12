@@ -68,6 +68,9 @@ class FaultRule(BaseModel):
     mode: FaultMode
     latency_ms: int | None = Field(default=None, ge=1, le=60_000)
     status_code: Literal[500, 502, 503, 504] = 503
+    # For error and commit_then_fail: a Retry-After header in seconds, as a service
+    # under load sends, to test that callers wait as told (milestone D).
+    retry_after_seconds: int | None = Field(default=None, ge=0, le=600)
     rate: float | None = Field(default=None, gt=0, le=1)
     count: int | None = Field(default=None, ge=1)
     seed: int = 0
@@ -80,6 +83,11 @@ class FaultRule(BaseModel):
             raise ValueError("set exactly one of rate or count")
         if (self.mode is FaultMode.LATENCY) != (self.latency_ms is not None):
             raise ValueError("latency_ms is required for latency mode and only allowed there")
+        if self.retry_after_seconds is not None and self.mode not in (
+            FaultMode.ERROR,
+            FaultMode.COMMIT_THEN_FAIL,
+        ):
+            raise ValueError("retry_after_seconds applies to error and commit_then_fail modes")
         return self
 
     def matches(self, route_name: str) -> bool:
@@ -169,7 +177,7 @@ class FaultInjector:
                 await asyncio.sleep(self._max_hang)
                 raise _fault_error(504, name)
             else:
-                raise _fault_error(rule.status_code, name)
+                raise _fault_error(rule.status_code, name, rule.retry_after_seconds)
 
     async def after_commit(self, route_name: str) -> None:
         """commit_then_fail rules, applied after a write has committed."""
@@ -181,7 +189,7 @@ class FaultInjector:
                     "injected fault rule=%s mode=%s route=%s", name, rule.mode, route_name
                 )
                 faults_fired.add(1, {"mode": rule.mode.value, "target": rule.target})
-                raise _fault_error(rule.status_code, name)
+                raise _fault_error(rule.status_code, name, rule.retry_after_seconds)
 
     async def _rules(self) -> list[tuple[str, FaultRule]]:
         raw = await self._redis.hgetall(RULES_KEY)
@@ -204,8 +212,11 @@ class FaultInjector:
         return fires
 
 
-def _fault_error(status_code: int, rule_name: str) -> ApiError:
-    return ApiError(status_code, "fault_injected", f"Injected fault (rule {rule_name}).")
+def _fault_error(status_code: int, rule_name: str, retry_after: int | None = None) -> ApiError:
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
+    return ApiError(
+        status_code, "fault_injected", f"Injected fault (rule {rule_name}).", headers=headers
+    )
 
 
 async def inject_before_handler(request: Request, _: Annotated[None, Depends(agent_scope)]) -> None:

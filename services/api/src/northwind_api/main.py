@@ -20,6 +20,7 @@ from agent_core.checkpoints import open_pool
 from agent_core.context import KnowledgeSearch
 from agent_core.graph import Agent
 from agent_core.knowledge import KeywordRetriever, KnowledgeRetriever
+from agent_core.resilience import CircuitBreaker
 from northwind_api import __version__, agent, demo, turns
 from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
@@ -156,6 +157,7 @@ def create_app(
             session_factory=sessions,
             redis=redis,
             backoffice_http=backoffice_http,
+            backoffice_breaker=CircuitBreaker("backoffice"),
             sandboxes=SandboxProvisioner(backoffice_http, settings.backoffice_provisioner_token),
             agent=the_agent,
             knowledge=search,

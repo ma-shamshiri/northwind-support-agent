@@ -21,7 +21,6 @@ running a turn died, its lease runs out and another process takes the turn over
 outcome of a run that had already finished, instead of starting a new one.
 """
 
-import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -32,6 +31,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agent_core import resilience
 from agent_core.backoffice import BackofficeClient
 from agent_core.context import AgentContext
 from agent_core.events import AgentEvent, ReplyDelta
@@ -153,7 +153,11 @@ def context_for_account(
     return AgentContext(
         thread_id=thread_id,
         account_id=account_id,
-        backoffice=BackofficeClient(state.backoffice_http, state.settings.backoffice_agent_token),
+        backoffice=BackofficeClient(
+            state.backoffice_http,
+            state.settings.backoffice_agent_token,
+            breaker=state.backoffice_breaker,
+        ),
         knowledge=state.knowledge,
         handoffs=state.handoffs,
     )
@@ -189,7 +193,8 @@ async def run(
     error: str | None = None
     mine = str(user_message.id)
     try:
-        async with asyncio.timeout(timeout_seconds):
+        # The deadline shortens every call inside to what the turn has left.
+        async with resilience.turn_deadline(timeout_seconds):
             if await agent.unfinished(ctx):
                 if await agent.turn_message_id(ctx) == mine:
                     # A takeover: this message's own run stopped mid-turn.
@@ -236,7 +241,8 @@ async def run_action(
     request: ActionRequest | None = None
     error: str | None = None
     try:
-        async with asyncio.timeout(timeout_seconds):
+        # The deadline shortens every call inside to what the turn has left.
+        async with resilience.turn_deadline(timeout_seconds):
             request = await service.advance(request_id, ctx)
     except LeaseLostError:
         raise

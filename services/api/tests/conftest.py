@@ -61,6 +61,9 @@ class _TestEnvironment(BaseSettings):
     test_database_url: SecretStr
     redis_url: SecretStr
     api_backoffice_test_database_url: SecretStr
+    # Fault rules of the in-process backoffice, for the fault-injection tests: the
+    # backoffice tests' Redis database (2); both delete only backoffice:faults:* keys.
+    backoffice_test_redis_url: SecretStr | None = None
 
 
 @pytest.fixture(scope="session")
@@ -207,6 +210,55 @@ async def backoffice_transport(
     app = create_backoffice_app(backoffice_settings)
     async with app.router.lifespan_context(app):
         yield httpx.ASGITransport(app=app, raise_app_exceptions=False)
+
+
+class Faults:
+    """Fault rules of an in-process backoffice with fault injection on (ADR 0002)."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport, admin_token: str) -> None:
+        self.transport = transport
+        self._admin = {"Authorization": f"Bearer {admin_token}"}
+
+    async def set(self, name: str, **rule: object) -> None:
+        async with httpx.AsyncClient(transport=self.transport, base_url="http://bo") as bo:
+            response = await bo.put(f"/v1/admin/faults/{name}", json=rule, headers=self._admin)
+            assert response.status_code in (200, 201), response.text
+
+    async def clear(self) -> None:
+        async with httpx.AsyncClient(transport=self.transport, base_url="http://bo") as bo:
+            response = await bo.delete("/v1/admin/faults", headers=self._admin)
+            assert response.status_code == 204, response.text
+
+    async def fired(self, name: str) -> int:
+        async with httpx.AsyncClient(transport=self.transport, base_url="http://bo") as bo:
+            rules = (await bo.get("/v1/admin/faults", headers=self._admin)).json()
+        return next(int(rule["fired"]) for rule in rules if rule["name"] == name)
+
+
+@pytest.fixture
+async def faults(
+    backoffice_settings: BackofficeSettings, test_environment: _TestEnvironment
+) -> AsyncIterator[Faults]:
+    """An in-process backoffice whose requests fail as the test's rules say. Pass
+    `faults.transport` to `client_for`. Hangs are capped at 3 seconds."""
+    if test_environment.backoffice_test_redis_url is None:
+        pytest.fail("fault-injection tests need BACKOFFICE_TEST_REDIS_URL")
+    settings = backoffice_settings.model_copy(
+        update={
+            "fault_injection_enabled": True,
+            "redis_url": test_environment.backoffice_test_redis_url,
+            "fault_max_hang_seconds": 3.0,
+        }
+    )
+    app = create_backoffice_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        injected = Faults(transport, settings.admin_token.get_secret_value())
+        await injected.clear()
+        try:
+            yield injected
+        finally:
+            await injected.clear()
 
 
 @pytest.fixture

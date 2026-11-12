@@ -10,9 +10,11 @@ Labels never carry IDs (turns, threads, accounts): each distinct label value is 
 time series, and IDs would make them unbounded.
 """
 
+from collections.abc import Callable, Iterable
 from typing import Literal
 
 from opentelemetry import metrics
+from opentelemetry.metrics import CallbackOptions, Observation
 
 _meter = metrics.get_meter("northwind")
 
@@ -86,6 +88,43 @@ tool_duration = _meter.create_histogram(
     description="Duration of one tool call",
     explicit_bucket_boundaries_advisory=[0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10],
 )
+
+# --- Dependencies: retries and circuit breakers (agent_core.resilience) ---------------
+
+dependency_retries = _meter.create_counter(
+    "dependency.retries",
+    unit="{retry}",
+    description="Retries of calls to a dependency, by dependency and reason",
+)
+circuit_breaker_transitions = _meter.create_counter(
+    "circuit_breaker.transitions",
+    unit="{transition}",
+    description="Breaker state changes, by dependency and new state",
+)
+circuit_breaker_rejections = _meter.create_counter(
+    "circuit_breaker.rejections",
+    unit="{call}",
+    description="Calls refused at once because the dependency's breaker was open",
+)
+
+
+# Observable gauges are registered with a callback by the module that owns the state.
+BREAKER_STATE = "circuit_breaker.state"
+OBSERVABLE_GAUGES = (BREAKER_STATE,)
+
+
+def observe_breaker_states(
+    callback: Callable[[CallbackOptions], Iterable[Observation]],
+) -> None:
+    """Registers the gauge of breaker states (0 closed, 1 half-open, 2 open)."""
+    _meter.create_observable_gauge(
+        BREAKER_STATE,
+        callbacks=[callback],
+        # No unit: "1" would become a "_ratio" suffix in Prometheus.
+        unit="",
+        description="Breaker state per dependency: 0 closed, 1 half-open, 2 open",
+    )
+
 
 # --- Backoffice (its own process) -----------------------------------------------------
 

@@ -64,8 +64,8 @@ class Settings(DatabaseSettings):
     # backoffice's own, so one local `.env` value serves both services.
     backoffice_url: str
     backoffice_provisioner_token: SecretStr
-    # Timeout for each phase (read, write, pool) of a backoffice request; connecting
-    # gets at most 2 seconds. There are no automatic retries (M10 adds a policy).
+    # Timeout for each backoffice request attempt, shortened to what the turn has left;
+    # connecting gets at most 2 seconds. Retries: agent_core.resilience.
     backoffice_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     backoffice_agent_token: SecretStr
 

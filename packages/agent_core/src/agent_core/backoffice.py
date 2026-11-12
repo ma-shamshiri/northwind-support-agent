@@ -20,11 +20,16 @@ Error mapping, chosen so the agent can tell the customer something true:
   account (the session's account must exist), a malformed request or response, or an
   idempotency key reused for a different request.
 
-No automatic retries here: ADR 0002 forbids retrying a 4xx, and the M10 retry policy
-for timeouts and 5xx belongs one layer up. Timeouts are configured on the
-`httpx.AsyncClient` passed in, which is shared with the rest of the API process.
+Retries (milestone D, agent_core.resilience): this client is the one layer that
+retries backoffice calls. Timeouts, connection errors and 502/503/504 are retried up to
+twice, with backoff or the server's Retry-After; writes are resent with the same
+Idempotency-Key, so a write that had committed is replayed, not repeated. A 4xx is
+never retried (ADR 0002): a rejection is stored nowhere, so a retry would be evaluated
+again. Each call's timeout is the smaller of the client's and the turn's time left, and
+a circuit breaker fails calls at once while the backoffice is down.
 """
 
+import asyncio
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,6 +38,17 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError
+
+from agent_core.resilience import (
+    CircuitBreaker,
+    CircuitOpenError,
+    DeadlineExceededError,
+    RetryPolicy,
+    RetryReason,
+    call_timeout,
+    parse_retry_after,
+    record_retry,
+)
 
 # --- Response models: only the fields the agent reads. ---------------------------------
 # extra="ignore": the backoffice may add response fields without breaking the client.
@@ -280,10 +296,32 @@ class Written[T]:
     replayed: bool
 
 
+# Retried: the backoffice may answer the same request differently a moment later.
+_TRANSIENT_STATUSES = frozenset({502, 503, 504})
+# A connect timeout longer than this means the service is not there.
+_CONNECT_TIMEOUT_SECONDS = 2.0
+
+
 class BackofficeClient:
-    def __init__(self, http: httpx.AsyncClient, agent_token: SecretStr) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        agent_token: SecretStr,
+        *,
+        retry: RetryPolicy | None = None,
+        breaker: CircuitBreaker | None = None,
+        timeout_seconds: float | None = None,
+    ) -> None:
         self._http = http
         self._token = agent_token
+        self._retry = retry or RetryPolicy()
+        self._breaker = breaker or CircuitBreaker("backoffice")
+        # Per call, before the deadline shortens it; defaults to the client's read timeout.
+        self._timeout = timeout_seconds or http.timeout.read or 10.0
+
+    @property
+    def breaker(self) -> CircuitBreaker:
+        return self._breaker
 
     # --- Reads ---
 
@@ -409,18 +447,64 @@ class BackofficeClient:
         route = ROUTES[name]
         path = route.path.format(**{key: str(value) for key, value in ids.items()})
         all_headers = {"Authorization": f"Bearer {self._token.get_secret_value()}"}
+        # The same headers on every attempt: a retried write carries the same key.
         all_headers.update(headers or {})
-        try:
-            response = await self._http.request(
-                route.method, path, params=params, json=json, headers=all_headers
-            )
-        except httpx.TimeoutException as exc:
-            raise BackofficeUnavailableError(f"{name}: timed out") from exc
-        except httpx.TransportError as exc:
-            raise BackofficeUnavailableError(f"{name}: {type(exc).__name__}") from exc
-        if response.status_code == route.success:
-            return response
-        raise _error_for(name, response)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                self._breaker.before_call()
+                timeout = call_timeout(self._timeout)
+            except CircuitOpenError as exc:
+                raise BackofficeUnavailableError(f"{name}: circuit open") from exc
+            except DeadlineExceededError as exc:
+                raise BackofficeUnavailableError(f"{name}: no time left in the turn") from exc
+            reason: RetryReason
+            retry_after: float | None = None
+            try:
+                # httpx timeouts apply per phase (connect, each read); asyncio.timeout
+                # bounds the whole attempt, so a slow trickle cannot outlive the turn.
+                async with asyncio.timeout(timeout):
+                    response = await self._http.request(
+                        route.method,
+                        path,
+                        params=params,
+                        json=json,
+                        headers=all_headers,
+                        timeout=httpx.Timeout(
+                            timeout, connect=min(_CONNECT_TIMEOUT_SECONDS, timeout)
+                        ),
+                    )
+            except (httpx.TimeoutException, TimeoutError):
+                reason, failure = "timeout", f"{name}: timed out"
+            except httpx.TransportError as exc:
+                reason, failure = "connect", f"{name}: {type(exc).__name__}"
+            except BaseException:
+                self._breaker.release_probe()
+                raise
+            else:
+                status = response.status_code
+                if status == route.success:
+                    self._breaker.record_success()
+                    return response
+                retry_after = parse_retry_after(response.headers.get("Retry-After"))
+                if status in _TRANSIENT_STATUSES or (status == 429 and retry_after is not None):
+                    reason = "retry_after" if retry_after is not None else "5xx"
+                    failure = f"{name}: {status}"
+                else:
+                    # An answer, not a failure of the service: the breaker stays closed,
+                    # and a 4xx is never retried.
+                    if status < 500:
+                        self._breaker.record_success()
+                    else:
+                        self._breaker.record_failure()
+                    raise _error_for(name, response)
+            self._breaker.record_failure()
+            delay = self._retry.delay(attempt, retry_after)
+            if delay is None:
+                raise BackofficeUnavailableError(failure)
+            record_retry("backoffice", reason)
+            await asyncio.sleep(delay)
 
 
 def _error_for(name: str, response: httpx.Response) -> BackofficeError:

@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from northwind_backoffice.config import Settings
-from northwind_backoffice.faults import FaultMode, FaultRule, rate_fires
+from northwind_backoffice.faults import FaultMode, FaultRule, _fault_error, rate_fires
 
 DB_URL = "postgresql+psycopg://user@127.0.0.1:5432/northwind_backoffice"
 AGENT = "a" * 32
@@ -42,6 +42,9 @@ def test_rate_one_always_fires() -> None:
         {"target": "Credits Issue", "mode": "error", "count": 1},
         {"target": "credits.issue", "mode": "explode", "count": 1},
         {"target": "credits.issue", "mode": "error", "count": 1, "extra": True},
+        # Retry-After only where the request fails with a status.
+        {"target": "credits.issue", "mode": "hang", "count": 1, "retry_after_seconds": 1},
+        {"target": "credits.issue", "mode": "error", "count": 1, "retry_after_seconds": -1},
     ],
 )
 def test_invalid_rules_are_rejected(rule: dict[str, object]) -> None:
@@ -93,3 +96,12 @@ def test_redis_url_scheme() -> None:
             provisioner_token=PROVISIONER,
             redis_url="http://127.0.0.1:6379",
         )
+
+
+def test_an_error_fault_can_say_when_to_retry() -> None:
+    rule = FaultRule.model_validate(
+        {"target": "credits", "mode": "error", "count": 1, "retry_after_seconds": 2}
+    )
+    error = _fault_error(rule.status_code, "busy", rule.retry_after_seconds)
+    assert error.headers == {"Retry-After": "2"}
+    assert _fault_error(503, "plain").headers is None

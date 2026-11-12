@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from agent_core.context import HandoffRecorder, KnowledgeSearch
 from agent_core.graph import Agent
+from agent_core.resilience import CircuitBreaker
 from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
 from northwind_api.runner import TurnRunner
@@ -25,6 +26,8 @@ class AppState:
     redis: Redis
     # One connection pool for every backoffice call, whichever token it carries.
     backoffice_http: httpx.AsyncClient
+    # One breaker for every turn of this process: failures of one turn open it for all.
+    backoffice_breaker: CircuitBreaker
     sandboxes: SandboxProvisioner
     # None without an OpenAI key (and no injected test doubles): messages then get 503.
     agent: Agent | None

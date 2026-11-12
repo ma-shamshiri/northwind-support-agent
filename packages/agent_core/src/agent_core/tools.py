@@ -803,11 +803,17 @@ async def execute(
 
 
 _UNAVAILABLE = {
-    False: {"message": "The system is temporarily unavailable."},
+    False: {
+        "message": (
+            "The system is temporarily unavailable; the request was already retried. Do"
+            " not call this tool again in this turn."
+        )
+    },
     True: {
         "message": (
             "The system is temporarily unavailable, so it is unknown whether this action"
-            " happened. Do not tell the customer it succeeded or failed."
+            " happened; the request was already retried. Do not tell the customer it"
+            " succeeded or failed, and do not call this tool again in this turn."
         )
     },
 }

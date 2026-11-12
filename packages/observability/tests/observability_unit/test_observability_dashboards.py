@@ -36,6 +36,7 @@ def _attribute(instrument: object, name: str) -> str:
 
 def _prometheus_names() -> set[str]:
     names = set(LIBRARY_METRICS)
+    names.update(gauge.replace(".", "_") for gauge in metrics.OBSERVABLE_GAUGES)
     for value in vars(metrics).values():
         if not isinstance(value, Counter | Histogram | UpDownCounter):
             continue

@@ -359,6 +359,19 @@
             ],
             "title": "Rate"
           },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds"
+          },
           "seed": {
             "default": 0,
             "title": "Seed",
@@ -450,6 +463,19 @@
               }
             ],
             "title": "Remaining"
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds"
           },
           "seed": {
             "default": 0,
