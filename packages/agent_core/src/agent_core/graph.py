@@ -57,12 +57,14 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import StreamWriter
+from opentelemetry.trace import SpanKind
 from pydantic import ValidationError
 
-from agent_core import actions, gate
+from agent_core import actions, gate, pricing
 from agent_core.context import ActionView, AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
+from agent_core.telemetry import traced_node, tracer
 from agent_core.tools import (
     RESPOND,
     TOOL_NAMES,
@@ -101,8 +103,13 @@ class AgentLimits:
 
 class Usage(TypedDict):
     input_tokens: int
+    # Part of input_tokens the provider served from its prompt cache (from milestone D;
+    # checkpoints written before it lack the key, see _usage).
+    cached_input_tokens: int
     output_tokens: int
     embedding_tokens: int
+    # Expected cost in USD of this turn's model calls and query embeddings so far.
+    cost_usd: float
 
 
 StopReason = Literal["replied", "iteration_limit", "invalid_reply"]
@@ -163,16 +170,29 @@ def _tool_message(result: ToolResult, call_id: str) -> ToolMessage:
 
 
 def _no_usage() -> Usage:
-    return {"input_tokens": 0, "output_tokens": 0, "embedding_tokens": 0}
+    return {
+        "input_tokens": 0,
+        "cached_input_tokens": 0,
+        "output_tokens": 0,
+        "embedding_tokens": 0,
+        "cost_usd": 0.0,
+    }
 
 
 def _usage(state: AgentState) -> Usage:
     """A copy of this turn's usage so far, to update and return."""
-    usage = state.get("usage") or _no_usage()
+    return _complete_usage(state.get("usage"))
+
+
+def _complete_usage(usage: Usage | None) -> Usage:
+    """A full copy of `usage`; keys missing from older checkpoints count as 0."""
+    known = cast(dict[str, Any], usage or {})
     return {
-        "input_tokens": usage["input_tokens"],
-        "output_tokens": usage["output_tokens"],
-        "embedding_tokens": usage["embedding_tokens"],
+        "input_tokens": known.get("input_tokens", 0),
+        "cached_input_tokens": known.get("cached_input_tokens", 0),
+        "output_tokens": known.get("output_tokens", 0),
+        "embedding_tokens": known.get("embedding_tokens", 0),
+        "cost_usd": known.get("cost_usd", 0.0),
     }
 
 
@@ -218,16 +238,38 @@ def build_graph(
         system = [SystemMessage(SYSTEM_PROMPT)]
         if state.get("action_note"):
             system.append(SystemMessage(state["action_note"]))
-        response = await _call_model(bound, [*system, *conversation], get_stream_writer())
-        usage = _usage(state)
-        if response.usage_metadata:
-            usage["input_tokens"] += response.usage_metadata["input_tokens"]
-            usage["output_tokens"] += response.usage_metadata["output_tokens"]
+        with tracer.start_as_current_span(
+            f"chat {model_name}",
+            kind=SpanKind.CLIENT,
+            attributes={
+                "gen_ai.operation.name": "chat",
+                "gen_ai.provider.name": pricing.provider_of(model_name),
+                "gen_ai.request.model": model_name,
+                "northwind.model_call": calls,
+            },
+        ) as span:
+            response = await _call_model(bound, [*system, *conversation], get_stream_writer())
+            answered_by = response.response_metadata.get("model_name") or model_name
+            usage = _usage(state)
+            call_usage = _call_usage(response, answered_by)
+            usage["input_tokens"] += call_usage["input_tokens"]
+            usage["cached_input_tokens"] += call_usage["cached_input_tokens"]
+            usage["output_tokens"] += call_usage["output_tokens"]
+            usage["cost_usd"] += call_usage["cost_usd"]
+            span.set_attributes(
+                {
+                    "gen_ai.response.model": answered_by,
+                    "gen_ai.usage.input_tokens": call_usage["input_tokens"],
+                    "gen_ai.usage.cache_read.input_tokens": call_usage["cached_input_tokens"],
+                    "gen_ai.usage.output_tokens": call_usage["output_tokens"],
+                    "northwind.cost_usd": call_usage["cost_usd"],
+                }
+            )
         return {
             "messages": [response],
             "model_calls": calls,
             "usage": usage,
-            "model": response.response_metadata.get("model_name") or model_name,
+            "model": answered_by,
         }
 
     def after_agent(state: AgentState) -> Literal["policy_gate", "finalize"]:
@@ -306,9 +348,18 @@ def build_graph(
                 continue
             emit(activity(call["name"]))
             key = pending[call_id]
-            if key is not None and ctx.before_write is not None:
-                await ctx.before_write()
-            result = await execute_tool(call["name"], parsed, ctx, key)
+            with tracer.start_as_current_span(
+                f"execute_tool {call['name']}",
+                attributes={
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": call["name"],
+                    "gen_ai.tool.call.id": call_id,
+                },
+            ) as span:
+                if key is not None and ctx.before_write is not None:
+                    await ctx.before_write()
+                result = await execute_tool(call["name"], parsed, ctx, key)
+                span.set_attribute("northwind.tool.status", result.status)
             if call["name"] == "find_appointment_slots" and result.status == "ok":
                 for slot in result.data["slots"]:
                     offered.setdefault(slot["slot_id"], state.get("turn_start", 0))
@@ -321,6 +372,7 @@ def build_graph(
                     "excerpt": excerpt(hit.text),
                 }
             usage["embedding_tokens"] += result.embedding_tokens
+            usage["cost_usd"] += pricing.embedding_cost(result.embedding_tokens)
             results.append(_tool_message(result, call_id))
         return {
             "messages": results,
@@ -372,11 +424,11 @@ def build_graph(
         return {"messages": closing, "reply": reply, "stop_reason": stop}
 
     builder = StateGraph(AgentState, context_schema=AgentContext)
-    builder.add_node("prepare", prepare)
-    builder.add_node("agent", agent)
-    builder.add_node("policy_gate", policy_gate)
-    builder.add_node("tools", tools)
-    builder.add_node("finalize", finalize)
+    builder.add_node("prepare", traced_node("prepare", prepare))
+    builder.add_node("agent", traced_node("agent", agent))
+    builder.add_node("policy_gate", traced_node("policy_gate", policy_gate))
+    builder.add_node("tools", traced_node("tools", tools))
+    builder.add_node("finalize", traced_node("finalize", finalize))
     builder.add_edge(START, "prepare")
     builder.add_edge("prepare", "agent")
     builder.add_conditional_edges("agent", after_agent, ["policy_gate", "finalize"])
@@ -584,6 +636,22 @@ def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[st
     return {**reply, "kind": kind, "action_request_id": linked}
 
 
+def _call_usage(response: AIMessage, model: str) -> Usage:
+    """Tokens and expected cost of one model call, from the provider's usage report."""
+    metadata = response.usage_metadata
+    if not metadata:
+        return _no_usage()
+    cached = metadata.get("input_token_details", {}).get("cache_read", 0) or 0
+    usage = _no_usage()
+    usage["input_tokens"] = metadata["input_tokens"]
+    usage["cached_input_tokens"] = cached
+    usage["output_tokens"] = metadata["output_tokens"]
+    usage["cost_usd"] = pricing.call_cost(
+        model, metadata["input_tokens"], cached, metadata["output_tokens"]
+    )
+    return usage
+
+
 async def _call_model(
     bound: Runnable[LanguageModelInput, AIMessage],
     messages: list[BaseMessage],
@@ -740,7 +808,7 @@ def _outcome(state: AgentState) -> TurnOutcome:
     return TurnOutcome(
         reply=state.get("reply"),
         stop_reason=state.get("stop_reason") or "iteration_limit",
-        usage=state.get("usage") or _no_usage(),
+        usage=_complete_usage(state.get("usage")),
         model=state.get("model", ""),
         prompt_version=PROMPT_VERSION,
         model_calls=state.get("model_calls", 0),

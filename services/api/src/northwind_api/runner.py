@@ -42,6 +42,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace import Link, Span, StatusCode
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -63,8 +66,10 @@ from northwind_api.models import (
     User,
 )
 from northwind_api.turn_events import TurnEventBuffer, replies_payload
+from northwind_observability.telemetry import context_from, current_carrier
 
 logger = logging.getLogger(__name__)
+tracer = trace.get_tracer("northwind_api")
 
 MAX_ATTEMPTS = 3
 ABANDON_AFTER_TIMEOUTS = 3
@@ -137,7 +142,7 @@ class TurnRunner:
         await self._buffer.publish_thread(
             ctx.thread_id, "turn.started", turn_id=str(turn_id), trigger="message"
         )
-        return self._launch(turn_id, 1, ctx, self._message_work(turn_id, user_message))
+        return self._launch(turn_id, 1, ctx, self._message_work(turn_id, user_message), "message")
 
     async def start_action(self, thread_id: uuid.UUID, request_id: uuid.UUID) -> uuid.UUID | None:
         """Starts an action turn for an authorized request. None if the thread is busy
@@ -162,6 +167,7 @@ class TurnRunner:
                 lease_owner=self.owner,
                 lease_expires_at=leases.expires(self.lease_seconds),
                 attempt=1,
+                trace_context=current_carrier() or None,
             )
             db.add(turn)
             try:
@@ -187,7 +193,7 @@ class TurnRunner:
             action_request_id=str(request_id),
         )
         ctx = self._context_for(thread_id, account_id)
-        self._launch(turn.id, 1, ctx, self._action_work(turn.id, request_id))
+        self._launch(turn.id, 1, ctx, self._action_work(turn.id, request_id), "action")
         return turn.id
 
     async def kick(self, thread_id: uuid.UUID) -> uuid.UUID | None:
@@ -280,16 +286,50 @@ class TurnRunner:
         else:  # unreachable: the database ties each trigger to its source
             await self._abandon(turn, attempt, None)
             return True
-        self._launch(turn_id, attempt, self._context_for(turn.thread_id, account_id), work)
+        self._launch(
+            turn_id,
+            attempt,
+            self._context_for(turn.thread_id, account_id),
+            work,
+            turn.trigger.value,
+            # The takeover joins the trace of the request that created the turn; the
+            # request that took it over is linked from the attempt's span.
+            parent=context_from(turn.trace_context),
+        )
         return True
 
     # --- Running -------------------------------------------------------------------
 
     def _launch(
-        self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
+        self,
+        turn_id: uuid.UUID,
+        attempt: int,
+        ctx: AgentContext,
+        work: Work,
+        trigger: str,
+        parent: Context | None = None,
     ) -> asyncio.Task[turns.TurnView]:
+        """Runs the turn in a task of its own, inside an `agent.turn` span. Without
+        `parent`, the span is a child of the current span: the request that started
+        the turn (asyncio copies the context into the task)."""
+        links = []
+        if parent is not None:
+            current = trace.get_current_span().get_span_context()
+            if current.is_valid:
+                links.append(Link(current))
+        span = tracer.start_span(
+            "agent.turn",
+            context=parent,
+            links=links,
+            attributes={
+                "northwind.turn.id": str(turn_id),
+                "northwind.turn.attempt": attempt,
+                "northwind.turn.trigger": trigger,
+                "northwind.thread.id": str(ctx.thread_id),
+            },
+        )
         task = asyncio.create_task(
-            self._run(turn_id, attempt, ctx, work), name=f"agent-turn-{turn_id}"
+            self._traced_run(span, turn_id, attempt, ctx, work), name=f"agent-turn-{turn_id}"
         )
         self._tasks[turn_id] = task
         task.add_done_callback(lambda done: self._finished(turn_id, done))
@@ -310,6 +350,19 @@ class TurnRunner:
         except LeaseLostError:
             return
         await self._completed(turn.id, turn.thread_id, attempt, view)
+
+    async def _traced_run(
+        self, span: Span, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work
+    ) -> turns.TurnView:
+        with trace.use_span(span, end_on_exit=True):
+            view = await self._run(turn_id, attempt, ctx, work)
+            apology = any(reply.kind == "apology" for reply in view.replies)
+            span.set_attribute("northwind.turn.status", view.status.value if view.status else "")
+            span.set_attribute("northwind.turn.apology", apology)
+            if apology:
+                # The customer got the apology instead of an answer: a failed turn.
+                span.set_status(StatusCode.ERROR, "apology")
+            return view
 
     async def _run(
         self, turn_id: uuid.UUID, attempt: int, ctx: AgentContext, work: Work

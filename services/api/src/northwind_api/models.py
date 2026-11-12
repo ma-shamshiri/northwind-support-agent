@@ -13,6 +13,7 @@ for expiry checks.
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -27,6 +28,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     MetaData,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
@@ -239,6 +241,11 @@ class Message(Base):
             "input_tokens >= 0 AND output_tokens >= 0 AND embedding_tokens >= 0",
             name="tokens_not_negative",
         ),
+        CheckConstraint(
+            "role = 'assistant' OR (cached_input_tokens IS NULL AND cost_usd IS NULL)",
+            name="cost_fields_only_on_assistant",
+        ),
+        CheckConstraint("cached_input_tokens >= 0 AND cost_usd >= 0", name="cost_not_negative"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -261,6 +268,10 @@ class Message(Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     embedding_tokens: Mapped[int | None] = mapped_column(Integer)
+    # From milestone D: the part of input_tokens served from the provider's prompt
+    # cache, and the expected cost in USD of the turn's model calls and embeddings.
+    cached_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
 
 
 class TurnTrigger(StrEnum):
@@ -333,6 +344,9 @@ class AgentTurn(Base):
     # 1 for the first run; each takeover adds one. Only the current attempt may store
     # the turn's outcome.
     attempt: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    # The trace context (W3C headers) current when the turn was created, so every
+    # attempt, in whichever process, belongs to the same trace (milestone D).
+    trace_context: Mapped[dict[str, str] | None] = mapped_column(JSONB)
 
 
 class HandoffRequest(Base):

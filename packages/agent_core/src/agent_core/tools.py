@@ -44,6 +44,7 @@ from agent_core.backoffice import (
     RescheduleAppointmentBody,
 )
 from agent_core.context import AgentContext, KnowledgeHit
+from agent_core.telemetry import tracer
 
 logger = logging.getLogger(__name__)
 
@@ -346,7 +347,15 @@ def _local(value: datetime, zone: ZoneInfo) -> str:
 
 
 async def _search_knowledge(args: SearchKnowledge, ctx: AgentContext, _: str | None) -> ToolResult:
-    result = await ctx.knowledge.search(args.query)
+    with tracer.start_as_current_span("retrieval") as span:
+        result = await ctx.knowledge.search(args.query)
+        span.set_attributes(
+            {
+                "northwind.retrieval.method": result.method or "unknown",
+                "northwind.retrieval.hits": len(result.hits),
+                "northwind.retrieval.embedding_tokens": result.embedding_tokens,
+            }
+        )
     return ToolResult(
         "search_knowledge",
         "ok",

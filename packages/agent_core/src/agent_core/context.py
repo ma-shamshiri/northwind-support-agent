@@ -32,6 +32,8 @@ class KnowledgeResult:
     hits: list[KnowledgeHit]
     # Tokens the query embedding cost, for the run's cost report.
     embedding_tokens: int
+    # How the hits were found ("vector", "keyword"), for telemetry; None if unknown.
+    method: str | None = None
 
 
 class KnowledgeSearch(Protocol):

@@ -1,8 +1,8 @@
-"""Prices and cost of a conversation.
+"""Cost of an evaluated conversation.
 
-USD per 1M tokens, standard tier, from developers.openai.com/api/docs/pricing, read on
-2026-11-09 (results/agent-smoke/criteria.md). Each run records these prices with its
-results, so a later price change does not rewrite what a run cost.
+Prices come from agent_core.pricing (USD per 1M tokens, with their source and date).
+Each run records them with its results, so a later price change does not rewrite what
+a run cost.
 
 Two figures per conversation:
 - `cost_uncached_usd`: every input token at the full price. The worst case, and the
@@ -13,20 +13,10 @@ Two figures per conversation:
 
 from dataclasses import dataclass
 
+# The price table lives with the runtime cost accounting; re-exported for the harness.
+from agent_core.pricing import EMBEDDING_PRICE, PRICE_SOURCE, PRICES, ModelPrice
 
-@dataclass(frozen=True)
-class ModelPrice:
-    input: float
-    cached_input: float
-    output: float
-
-
-PRICES: dict[str, ModelPrice] = {
-    "gpt-6-luna": ModelPrice(input=0.10, cached_input=0.01, output=0.50),
-    "gpt-6.1-sol": ModelPrice(input=2.00, cached_input=0.10, output=10.00),
-}
-EMBEDDING_PRICE = 0.13  # text-embedding-3-large, the agent's query embeddings
-PRICE_SOURCE = "developers.openai.com/api/docs/pricing, read 2026-11-09, standard tier"
+__all__ = ["EMBEDDING_PRICE", "PRICES", "PRICE_SOURCE", "ModelPrice", "Usage", "cost"]
 
 
 @dataclass(frozen=True)

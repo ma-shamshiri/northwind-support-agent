@@ -124,7 +124,15 @@ testpaths = [
 ]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.
-addopts = ["--import-mode=importlib", "-ra", "--strict-markers", "--strict-config"]
+# The observability plugin installs in-memory telemetry before any test runs.
+addopts = [
+    "--import-mode=importlib",
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "-p",
+    "northwind_observability.testing",
+]
 xfail_strict = true
 # Async tests and fixtures run without an explicit marker. Each test gets its own
 # event loop; the app, engine and Redis client are created per test, so nothing

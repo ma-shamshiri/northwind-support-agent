@@ -26,6 +26,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
@@ -106,6 +107,8 @@ def _assistant_message(
         input_tokens=usage["input_tokens"] if usage else None,
         output_tokens=usage["output_tokens"] if usage else None,
         embedding_tokens=usage["embedding_tokens"] if usage else None,
+        cached_input_tokens=usage["cached_input_tokens"] if usage else None,
+        cost_usd=Decimal(f"{usage['cost_usd']:.6f}") if usage else None,
         # clock_timestamp, not now(): several replies written in one transaction must
         # keep their order, and now() is the same for the whole transaction.
         created_at=func.clock_timestamp(),

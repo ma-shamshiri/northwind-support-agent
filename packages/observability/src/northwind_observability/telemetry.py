@@ -12,17 +12,30 @@ in-memory providers first; `configure_telemetry` then keeps them.
 """
 
 import logging
+from typing import TYPE_CHECKING
 
-from opentelemetry import metrics, trace
+from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+if TYPE_CHECKING:
+    # Only for the type: the worker uses this module without FastAPI.
+    from fastapi.telemetry import TelemetryConfig
+
 logger = logging.getLogger(__name__)
+
+# FastAPI's built-in OpenTelemetry support (FastAPI(telemetry=...)): a server span per
+# request (continuing the caller's trace from `traceparent`) and the HTTP server
+# metrics, with the route template as `http.route`. Off: spans for every dependency and
+# serialization step (noise in a turn's trace), and OpenTelemetry log records of
+# validation errors and exceptions, which include the rejected input values.
+TELEMETRY: "TelemetryConfig" = {"operation_spans": False, "logs": False}
 
 # Metrics are pushed to the collector this often; Prometheus scrapes the collector.
 METRIC_EXPORT_INTERVAL_MILLIS = 10_000
@@ -74,3 +87,29 @@ def flush_telemetry() -> None:
     meter_provider = metrics.get_meter_provider()
     if isinstance(meter_provider, MeterProvider):
         meter_provider.force_flush()
+
+
+def instrument_libraries() -> None:
+    """Database spans for every psycopg connection: the services' SQLAlchemy engines and
+    the agent's checkpoint pool alike. Safe to call more than once.
+
+    Statements are recorded with their placeholders, never with parameter values.
+    HTTP clients are instrumented one by one instead (httpx transports), so that only
+    calls between our own services carry trace headers, not calls to model providers.
+    """
+    instrumentor = PsycopgInstrumentor()
+    if not instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.instrument()
+
+
+def current_carrier() -> dict[str, str]:
+    """The current trace context as W3C headers (`traceparent`), to store with work
+    that continues later or elsewhere: a turn row, an outbox event."""
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)
+    return carrier
+
+
+def context_from(carrier: dict[str, str] | None) -> context.Context | None:
+    """The trace context stored by `current_carrier`, or None."""
+    return propagate.extract(carrier) if carrier else None

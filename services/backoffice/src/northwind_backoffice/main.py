@@ -18,7 +18,12 @@ from northwind_backoffice.faults import FaultInjector, inject_before_handler
 from northwind_backoffice.routes import admin, agent, faults, health
 from northwind_backoffice.state import AppState
 from northwind_observability.logs import configure_logging
-from northwind_observability.telemetry import configure_telemetry, flush_telemetry
+from northwind_observability.telemetry import (
+    TELEMETRY,
+    configure_telemetry,
+    flush_telemetry,
+    instrument_libraries,
+)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,6 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # telemetry providers installed by tests).
     configure_logging("northwind-backoffice", settings.log_level, settings.log_format)
     configure_telemetry("northwind-backoffice", __version__, settings.otel_exporter_otlp_endpoint)
+    instrument_libraries()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -56,7 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             flush_telemetry()
 
     # No CORS middleware: only other services call the backoffice, never browsers.
-    app = FastAPI(title="Northwind Backoffice", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Northwind Backoffice", version=__version__, lifespan=lifespan, telemetry=TELEMETRY
+    )
     install_error_handlers(app)
     app.include_router(health.router)
     if settings.fault_injection_enabled:

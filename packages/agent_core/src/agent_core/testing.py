@@ -122,6 +122,10 @@ class ScriptedChatModel(BaseChatModel):
     default: Any = None
     chunk_size: int = Field(default=7, gt=0)
     chunk_delay: float = Field(default=0.0, ge=0)
+    # Reported as the responding model, so cost tests can use a priced model's name.
+    model_name: str = "scripted"
+    # Part of the reported input tokens to report as served from the prompt cache.
+    cached_input_tokens: int = Field(default=0, ge=0)
     _calls: list[ModelCall] = PrivateAttr(default_factory=list)
     _tools: list[str] = PrivateAttr(default_factory=list)
     _tool_choice: str | None = PrivateAttr(default=None)
@@ -193,12 +197,14 @@ class ScriptedChatModel(BaseChatModel):
             step = await produced if inspect.isawaitable(produced) else produced
         message = cast(AIMessage, step).model_copy()
         input_tokens = sum(len(m.text) for m in messages) // 4 + 1
+        input_tokens = max(input_tokens, self.cached_input_tokens)
         message.usage_metadata = {
             "input_tokens": input_tokens,
             "output_tokens": OUTPUT_TOKENS,
             "total_tokens": input_tokens + OUTPUT_TOKENS,
+            "input_token_details": {"cache_read": self.cached_input_tokens},
         }
-        message.response_metadata = {"model_name": "scripted"}
+        message.response_metadata = {"model_name": self.model_name}
         return message
 
 

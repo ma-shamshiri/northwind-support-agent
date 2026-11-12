@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from northwind_api import leases
 from northwind_api.models import AgentTurn, Message, MessageRole, Role, Thread, TurnStatus
 from northwind_api.sessions import Principal
+from northwind_observability.telemetry import current_carrier
 
 
 class IdempotencyConflictError(Exception):
@@ -162,6 +163,7 @@ async def create_user_message(
             lease_owner=lease_owner,
             lease_expires_at=leases.expires(lease_seconds),
             attempt=1,
+            trace_context=current_carrier() or None,
         )
         db.add(turn)
         try:

@@ -44,7 +44,7 @@ class KnowledgeRetriever:
                 config=self._config,
                 query_vector=embedded.vectors[0],
             )
-        return _result(chunks, embedded.tokens)
+        return _result(chunks, embedded.tokens, "vector")
 
 
 class KeywordRetriever:
@@ -62,10 +62,10 @@ class KeywordRetriever:
             chunks = await search(
                 session, query, method=Method.KEYWORD, k=TOP_K, config=self._config
             )
-        return _result(chunks, 0)
+        return _result(chunks, 0, "keyword")
 
 
-def _result(chunks: list[RetrievedChunk], embedding_tokens: int) -> KnowledgeResult:
+def _result(chunks: list[RetrievedChunk], embedding_tokens: int, method: str) -> KnowledgeResult:
     return KnowledgeResult(
         hits=[
             KnowledgeHit(
@@ -81,4 +81,5 @@ def _result(chunks: list[RetrievedChunk], embedding_tokens: int) -> KnowledgeRes
             for chunk in chunks
         ],
         embedding_tokens=embedding_tokens,
+        method=method,
     )

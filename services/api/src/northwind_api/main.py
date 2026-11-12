@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from opentelemetry.instrumentation.httpx import AsyncOpenTelemetryTransport
 from redis.asyncio import Redis
 
 from agent_core.actions import ActionRunner
@@ -30,7 +31,12 @@ from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
 from northwind_observability.logs import configure_logging
-from northwind_observability.telemetry import configure_telemetry, flush_telemetry
+from northwind_observability.telemetry import (
+    TELEMETRY,
+    configure_telemetry,
+    flush_telemetry,
+    instrument_libraries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +66,7 @@ def create_app(
     # telemetry providers installed by tests).
     configure_logging("northwind-api", settings.log_level, settings.log_format)
     configure_telemetry("northwind-api", __version__, settings.otel_exporter_otlp_endpoint)
+    instrument_libraries()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -78,7 +85,11 @@ def create_app(
                 settings.backoffice_timeout_seconds,
                 connect=min(2.0, settings.backoffice_timeout_seconds),
             ),
-            transport=backoffice_transport,
+            # Spans for each backoffice call, and the trace context in its headers, so
+            # the backoffice's spans join the customer turn's trace.
+            transport=AsyncOpenTelemetryTransport(
+                backoffice_transport or httpx.AsyncHTTPTransport()
+            ),
         )
         sessions = create_session_factory(engine)
         # The checkpointer's own pool (agent_core.checkpoints); its tables must exist
@@ -168,7 +179,9 @@ def create_app(
             await engine.dispose()
             flush_telemetry()
 
-    app = FastAPI(title="Northwind API", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Northwind API", version=__version__, lifespan=lifespan, telemetry=TELEMETRY
+    )
     install_error_handlers(app)
     # Explicit origins only (validated in Settings). No credentials mode: clients
     # authenticate with a bearer token, not cookies (ADR 0001).
