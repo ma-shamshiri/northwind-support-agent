@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from northwind_api import outbox
 from northwind_api.models import (
     ActionRequest,
     ActionStatus,
@@ -170,7 +171,21 @@ async def transition(
     if changed is None:
         raise ActionConflictError
     await audit(db, request_id, event, actor, actor_user_id, details)
+    if to in outbox.NOTIFIED:
+        _notify(db, changed)
     return changed
+
+
+def _notify(db: AsyncSession, request: ActionRequest) -> None:
+    outbox.add(
+        db,
+        outbox.CUSTOMER_NOTIFICATION,
+        {
+            "action_request_id": str(request.id),
+            "thread_id": str(request.thread_id),
+            "status": request.status.value,
+        },
+    )
 
 
 def expiry_message(request: ActionRequest) -> str:
@@ -211,6 +226,7 @@ async def expire_overdue(
     )
     for request in expired:
         await audit(db, request.id, AuditEventType.EXPIRED, ActorType.SYSTEM, None, None)
+        _notify(db, request)
         db.add(
             Message(
                 thread_id=request.thread_id,

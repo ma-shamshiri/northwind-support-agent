@@ -21,6 +21,7 @@ members = [
     "packages/observability",
     "services/api",
     "services/backoffice",
+    "services/worker",
 ]
 
 [tool.uv.sources]
@@ -29,6 +30,7 @@ northwind-api = { workspace = true }
 northwind-backoffice = { workspace = true }
 northwind-knowledge = { workspace = true }
 northwind-observability = { workspace = true }
+northwind-worker = { workspace = true }
 
 [dependency-groups]
 # Installed by a plain `uv sync`. The members are listed so that every workspace
@@ -42,6 +44,7 @@ dev = [
     "northwind-backoffice",
     "northwind-knowledge",
     "northwind-observability",
+    "northwind-worker",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -89,6 +92,7 @@ known-first-party = [
     "northwind_backoffice",
     "northwind_knowledge",
     "northwind_observability",
+    "northwind_worker",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -115,6 +119,8 @@ files = [
     "services/backoffice/migrations",
     "services/backoffice/src",
     "services/backoffice/tests",
+    "services/worker/src",
+    "services/worker/tests",
 ]
 
 [tool.pytest.ini_options]
@@ -124,6 +130,7 @@ testpaths = [
     "packages/observability/tests",
     "services/api/tests",
     "services/backoffice/tests",
+    "services/worker/tests",
 ]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.

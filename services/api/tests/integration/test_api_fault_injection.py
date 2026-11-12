@@ -247,6 +247,17 @@ async def test_commit_then_fail_through_the_agent_gives_exactly_one_credit(
             text("SELECT status FROM action_requests WHERE thread_id = :t"), {"t": thread_id}
         )
     assert status == "executed"
+    # The worker hears about it through the outbox, written in the same transaction.
+    with db_engine.connect() as db:
+        events = db.execute(
+            text(
+                "SELECT payload, trace_context FROM outbox_events"
+                " WHERE topic = 'customer.notification' AND payload->>'thread_id' = :t"
+            ),
+            {"t": thread_id},
+        ).all()
+    assert [e.payload["status"] for e in events] == ["executed"]
+    assert "traceparent" in events[0].trace_context
     async with httpx.AsyncClient(transport=faults.transport, base_url="http://bo") as bo:
         credits = await bo.get(
             f"/v1/accounts/{account_id}/credits",

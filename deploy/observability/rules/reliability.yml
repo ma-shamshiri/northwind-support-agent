@@ -65,3 +65,20 @@ groups:
           severity: page
         annotations:
           summary: "The spending kill switch refused model calls ({{ $labels.reason }})"
+
+      # The relay publishes every second; an event a minute old means it is stuck
+      # (worker down, Redis down), and customers are not being notified.
+      - alert: OutboxBacklog
+        expr: max(outbox_oldest_unpublished_age_seconds) > 60
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "The oldest unpublished outbox event is {{ $value | humanize }} seconds old"
+
+      - alert: DeadLetters
+        expr: sum by (topic) (increase(worker_events_total{outcome="dead"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} {{ $labels.topic }} events moved to the dead-letter stream"

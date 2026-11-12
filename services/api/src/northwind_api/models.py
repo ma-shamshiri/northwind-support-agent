@@ -476,3 +476,74 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
+
+
+class OutboxEvent(Base):
+    """An event for the worker, written in the same transaction as the change it
+    reports (the transactional outbox): if the change commits, the event exists; if it
+    rolls back, so does the event. The worker publishes it to a Redis stream and
+    consumers act on it at least once, so Redis can always be rebuilt from here
+    (services/worker). No foreign keys: the event outlives what it refers to."""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        CheckConstraint("char_length(topic) BETWEEN 1 AND 100", name="topic_length"),
+        # The relay's query: oldest unpublished first.
+        Index(
+            "ix_outbox_events_unpublished",
+            "id",
+            postgresql_where=text("published_at IS NULL"),
+        ),
+    )
+
+    # A sequence: events of one topic are published in the order they were written.
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    topic: Mapped[str] = mapped_column(Text)
+    # IDs and codes only, never message text: events are kept after their thread.
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # The trace context of the change, so the consumer's work joins the same trace.
+    trace_context: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # More than 1 when the reconciler republished it (Redis lost it, or a consumer
+    # never finished).
+    publish_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+
+class ProcessedEvent(Base):
+    """An outbox event a consumer has handled, written in the same transaction as the
+    consumer's effect. A redelivered event finds its row and is acknowledged without
+    acting twice: this is what makes at-least-once delivery act exactly once."""
+
+    __tablename__ = "processed_events"
+
+    event_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    consumer: Mapped[str] = mapped_column(Text, primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class NotificationDelivery(Base):
+    """A customer notification about an action request, as sent by the worker. The
+    channel is simulated (no email or SMS provider): the row is the delivery."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        CheckConstraint("channel IN ('email_simulated')", name="channel_valid"),
+        # One delivery per event, whatever the number of deliveries of the event.
+        UniqueConstraint("event_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    event_id: Mapped[int] = mapped_column(BigInteger)
+    thread_id: Mapped[uuid.UUID]
+    action_request_id: Mapped[uuid.UUID]
+    # The request's new status (executed, rejected, ...): the notification's subject.
+    status: Mapped[str] = mapped_column(Text)
+    channel: Mapped[str] = mapped_column(Text, server_default=text("'email_simulated'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )

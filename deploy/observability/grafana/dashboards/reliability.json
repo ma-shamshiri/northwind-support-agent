@@ -839,7 +839,7 @@
     },
     {
       "type": "row",
-      "title": "Backoffice",
+      "title": "Worker and outbox",
       "collapsed": false,
       "gridPos": {
         "w": 24,
@@ -849,6 +849,285 @@
       },
       "panels": [],
       "id": 19
+    },
+    {
+      "type": "stat",
+      "title": "Unpublished outbox events",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 0,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(outbox_unpublished) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 20
+    },
+    {
+      "type": "stat",
+      "title": "Oldest unpublished event",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 6,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(outbox_oldest_unpublished_age_seconds) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 21
+    },
+    {
+      "type": "stat",
+      "title": "Pending stream entries",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 12,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(stream_pending) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 22
+    },
+    {
+      "type": "stat",
+      "title": "Dead letters (24 h)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 18,
+        "y": 40
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(worker_events_total{outcome=\"dead\"}[24h])) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 23
+    },
+    {
+      "type": "timeseries",
+      "title": "Worker events per minute by outcome",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 24,
+        "h": 8,
+        "x": 0,
+        "y": 44
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (topic, outcome) (rate(worker_events_total[5m])) * 60",
+          "legendFormat": "{{topic}} {{outcome}}",
+          "refId": "A",
+          "exemplar": false
+        }
+      ],
+      "id": 24
+    },
+    {
+      "type": "row",
+      "title": "Backoffice",
+      "collapsed": false,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 52
+      },
+      "panels": [],
+      "id": 25
     },
     {
       "type": "timeseries",
@@ -862,7 +1141,7 @@
         "w": 12,
         "h": 8,
         "x": 0,
-        "y": 40
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -898,7 +1177,7 @@
           "exemplar": false
         }
       ],
-      "id": 20
+      "id": 26
     },
     {
       "type": "timeseries",
@@ -912,7 +1191,7 @@
         "w": 12,
         "h": 8,
         "x": 12,
-        "y": 40
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -948,7 +1227,7 @@
           "exemplar": false
         }
       ],
-      "id": 21
+      "id": 27
     },
     {
       "type": "timeseries",
@@ -962,7 +1241,7 @@
         "w": 12,
         "h": 8,
         "x": 0,
-        "y": 48
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -998,7 +1277,7 @@
           "exemplar": false
         }
       ],
-      "id": 22
+      "id": 28
     },
     {
       "type": "timeseries",
@@ -1012,7 +1291,7 @@
         "w": 12,
         "h": 8,
         "x": 12,
-        "y": 48
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1048,7 +1327,7 @@
           "exemplar": false
         }
       ],
-      "id": 23
+      "id": 29
     }
   ]
 }

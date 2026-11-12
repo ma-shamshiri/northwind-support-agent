@@ -9,6 +9,7 @@ members = [
     "northwind-backoffice",
     "northwind-knowledge",
     "northwind-observability",
+    "northwind-worker",
 ]
 constraints = [
     { name = "google-auth", specifier = "<=2.62.1" },
@@ -25,6 +26,7 @@ dev = [
     { name = "northwind-backoffice", editable = "services/backoffice" },
     { name = "northwind-knowledge", editable = "packages/knowledge" },
     { name = "northwind-observability", editable = "packages/observability" },
+    { name = "northwind-worker", editable = "services/worker" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.4.1.post1" },
@@ -972,6 +974,27 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-httpx", specifier = ">=0.66b2" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = ">=0.66b2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+]
+
+[[package]]
+name = "northwind-worker"
+version = "0.1.0"
+source = { editable = "services/worker" }
+dependencies = [
+    { name = "northwind-api" },
+    { name = "northwind-observability" },
+    { name = "pydantic-settings" },
+    { name = "redis" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "northwind-api", editable = "services/api" },
+    { name = "northwind-observability", editable = "packages/observability" },
+    { name = "pydantic-settings", specifier = ">=2.16.2" },
+    { name = "redis", specifier = ">=8.1.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.8" },
 ]
 
 [[package]]

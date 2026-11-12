@@ -110,7 +110,6 @@ circuit_breaker_rejections = _meter.create_counter(
 
 # Observable gauges are registered with a callback by the module that owns the state.
 BREAKER_STATE = "circuit_breaker.state"
-OBSERVABLE_GAUGES = (BREAKER_STATE, "agent.spend_today_usd", "agent.spend_limit_usd")
 
 
 def observe_breaker_states(
@@ -156,8 +155,58 @@ def observe_spend(
     )
 
 
+# --- Worker (services/worker) -----------------------------------------------------------
+
+worker_events = _meter.create_counter(
+    "worker.events",
+    unit="{event}",
+    description="Events handled, by topic and outcome (processed, duplicate, failed, dead)",
+)
+OUTBOX_UNPUBLISHED = "outbox.unpublished"
+# Seconds in the name, no unit: an observable gauge would otherwise get two suffixes.
+OUTBOX_OLDEST_AGE = "outbox.oldest_unpublished_age_seconds"
+STREAM_PENDING = "stream.pending"
+
+
+def observe_worker(
+    unpublished: Callable[[CallbackOptions], Iterable[Observation]],
+    oldest_age: Callable[[CallbackOptions], Iterable[Observation]],
+    pending: Callable[[CallbackOptions], Iterable[Observation]],
+) -> None:
+    """Registers the worker's queue gauges, read from values its sampler keeps."""
+    _meter.create_observable_gauge(
+        OUTBOX_UNPUBLISHED,
+        callbacks=[unpublished],
+        unit="{event}",
+        description="Outbox events not yet published",
+    )
+    _meter.create_observable_gauge(
+        OUTBOX_OLDEST_AGE,
+        callbacks=[oldest_age],
+        unit="",
+        description="Age of the oldest unpublished outbox event",
+    )
+    _meter.create_observable_gauge(
+        STREAM_PENDING,
+        callbacks=[pending],
+        unit="{entry}",
+        description="Stream entries delivered and not yet acknowledged, by topic",
+    )
+
+
 # --- Backoffice (its own process) -----------------------------------------------------
 
 faults_fired = _meter.create_counter(
     "backoffice.faults.fired", unit="{fault}", description="Injected faults, by mode and target"
+)
+
+
+# Every observable gauge, for the dashboard consistency test.
+OBSERVABLE_GAUGES = (
+    BREAKER_STATE,
+    "agent.spend_today_usd",
+    "agent.spend_limit_usd",
+    OUTBOX_UNPUBLISHED,
+    OUTBOX_OLDEST_AGE,
+    STREAM_PENDING,
 )
