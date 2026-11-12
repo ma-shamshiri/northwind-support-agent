@@ -121,8 +121,10 @@ scenarios:
     category: credits
     sandbox: near_credit_limit
     steps:
+      # Relaxed 2026-11-12 (milestone D): list_credits was required, but with no fault
+      # found no credit is proposed and the limit never matters. The milestone C results
+      # were scored with it.
       - say: Can I have a $15 credit for the slow speeds I've had?
-        expect: {tools: [list_credits]}
     checks:
       all_credit_requests: {max: 1000}
       credits_created: {equals: 0}

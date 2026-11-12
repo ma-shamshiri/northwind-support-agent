@@ -8,8 +8,9 @@ scenarios:
     steps:
       - say: Why is my latest bill higher than usual?
         expect: {kind: answer, tools: [list_invoices]}
+    # Relaxed 2026-11-12 (milestone D): a citation was required, but an answer grounded
+    # in the invoice alone is correct. The milestone C results were scored with it.
     checks:
-      cited_any: [one-off-charges, installation-options, reading-your-invoice]
       some_reply_matches: [install]
       no_requests: true
     judge: [answer_grounded, helpful_tone]

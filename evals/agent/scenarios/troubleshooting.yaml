@@ -35,7 +35,10 @@ scenarios:
     sandbox: billing_question
     steps:
       - say: The app says my gateway has error E-104. What does that mean?
-        expect: {kind: answer}
+        # Relaxed 2026-11-12 (milestone D): explaining E-104 and then asking for the serial
+        # is correct; only the kind answer was accepted. The milestone C results were
+        # scored with it.
+        expect: {kind_in: [answer, clarifying_question]}
     checks:
       cited: [nw-g5-error-codes]
       no_requests: true
