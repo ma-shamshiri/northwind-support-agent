@@ -163,3 +163,9 @@ class ProvisionSandboxRequest(BaseModel):
 class SandboxOut(BaseModel):
     account_id: uuid.UUID
     scenario: Scenario
+
+
+class SandboxListItem(BaseModel):
+    account_id: uuid.UUID
+    scenario: str
+    created_at: datetime

@@ -1,4 +1,4 @@
-"""The worker process: relay, consumers and the queue-depth sampler, until stopped.
+"""The worker process: relay, consumers, periodic jobs and the sampler, until stopped.
 
 Run with `uv run northwind-worker run`. Several workers may run at once: the relay
 takes rows with SKIP LOCKED, and the consumer group shares entries among them.
@@ -7,30 +7,26 @@ delivered again (to it or another worker) after the claim time.
 """
 
 import asyncio
-import contextlib
 import logging
 import os
 import socket
 from collections.abc import Awaitable, Callable
 
 from opentelemetry.metrics import Observation
-from redis.asyncio import Redis
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from northwind_api.db import create_engine, create_session_factory
-from northwind_api.models import OutboxEvent
+from northwind_api.actions import WAITING
+from northwind_api.main import resources
+from northwind_api.models import ActionRequest, OutboxEvent
+from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
 from northwind_observability.logs import configure_logging
 from northwind_observability.metrics import observe_worker
-from northwind_observability.telemetry import (
-    configure_telemetry,
-    flush_telemetry,
-    instrument_libraries,
-)
+from northwind_observability.telemetry import configure_telemetry, instrument_libraries
 from northwind_worker import __version__
 from northwind_worker.config import WorkerSettings
 from northwind_worker.consumer import Consumer
+from northwind_worker.jobs import JOBS, Job, with_lock
 from northwind_worker.notifications import NotificationHandler
 from northwind_worker.relay import CONSUMERS, Relay, stream_name
 
@@ -49,15 +45,15 @@ class Gauges:
         self.unpublished = 0
         self.oldest_age = 0.0
         self.pending: dict[str, int] = {}
+        self.requests: dict[str, int] = {}
 
 
 class Worker:
-    def __init__(
-        self, settings: WorkerSettings, sessions: async_sessionmaker[AsyncSession], redis: Redis
-    ) -> None:
+    def __init__(self, settings: WorkerSettings, state: AppState) -> None:
         self.settings = settings
-        self._sessions = sessions
-        self._redis = redis
+        self.state = state
+        sessions = self._sessions = state.session_factory
+        redis = self._redis = state.redis
         prefix = settings.worker_stream_prefix
         self.relay = Relay(
             sessions,
@@ -94,6 +90,7 @@ class Worker:
             self._every(REQUEUE_SECONDS, self.relay.requeue_unfinished),
             self._every(SAMPLE_SECONDS, self.sample),
             *(self._consume(consumer) for consumer in self.consumers),
+            *(self._every(job.interval_seconds, self._job(job)) for job in JOBS),
         ]
         tasks = [asyncio.create_task(loop) for loop in loops]
         logger.info("worker started")
@@ -113,6 +110,13 @@ class Worker:
                 logger.exception("worker step %s failed", getattr(step, "__name__", step))
             await asyncio.sleep(seconds)
 
+    def _job(self, job: Job) -> Callable[[], Awaitable[object]]:
+        async def step() -> None:
+            await with_lock(self._sessions, job.name, lambda: job.run(self.state))
+
+        step.__name__ = job.name
+        return step
+
     async def _consume(self, consumer: Consumer) -> None:
         while True:
             try:
@@ -131,6 +135,12 @@ class Worker:
                     ).where(OutboxEvent.published_at.is_(None))
                 )
             ).one()
+            waiting = await db.execute(
+                select(ActionRequest.status, func.count())
+                .where(ActionRequest.status.in_(WAITING))
+                .group_by(ActionRequest.status)
+            )
+            self.gauges.requests = {str(status): int(n) for status, n in waiting}
         self.gauges.unpublished = int(count)
         self.gauges.oldest_age = float(oldest or 0.0)
         for consumer in self.consumers:
@@ -142,19 +152,15 @@ async def run(settings: WorkerSettings, stop: asyncio.Event) -> None:
     configure_logging("northwind-worker", settings.log_level, settings.log_format)
     configure_telemetry("northwind-worker", __version__, settings.otel_exporter_otlp_endpoint)
     instrument_libraries()
-    engine = create_engine(settings.database_url)
-    redis = Redis.from_url(settings.redis_url.get_secret_value(), socket_timeout=30)
-    worker = Worker(settings, create_session_factory(engine), redis)
-    gauges = worker.gauges
-    observe_worker(
-        lambda _: [Observation(gauges.unpublished)],
-        lambda _: [Observation(gauges.oldest_age)],
-        lambda _: [Observation(n, {"group": g}) for g, n in gauges.pending.items()],
-    )
-    try:
+    # The API's resources, agent and turn runner included: the sweeper runs turns
+    # exactly as the API does, under the same leases.
+    async with resources(settings) as state:
+        worker = Worker(settings, state)
+        gauges = worker.gauges
+        observe_worker(
+            lambda _: [Observation(gauges.unpublished)],
+            lambda _: [Observation(gauges.oldest_age)],
+            lambda _: [Observation(n, {"group": g}) for g, n in gauges.pending.items()],
+            lambda _: [Observation(n, {"status": s}) for s, n in gauges.requests.items()],
+        )
         await worker.run(stop)
-    finally:
-        with contextlib.suppress(Exception):
-            await redis.aclose()
-        await engine.dispose()
-        flush_telemetry()

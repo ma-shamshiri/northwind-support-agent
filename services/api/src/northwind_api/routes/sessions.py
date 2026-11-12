@@ -61,7 +61,7 @@ async def create_demo_session(
         )
     except Exception:
         # Not on cancellation: a cancelled request may leave a sandbox behind, which
-        # the M10 cleanup job collects.
+        # the worker's orphaned-sandbox job collects (northwind_api.retention).
         await state.sandboxes.delete(account_id)
         raise
     return SessionOut.from_issued(issued)

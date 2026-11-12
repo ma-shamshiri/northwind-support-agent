@@ -75,6 +75,10 @@ class Settings(DatabaseSettings):
     redis_url: SecretStr | None = None
     # Upper bound for the "hang" mode, so a hung request cannot hold a worker forever.
     fault_max_hang_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Idempotency keys older than this are deleted, hourly (idempotency.py). The
+    # contract promises at least 7 days.
+    idempotency_retention_days: int = Field(default=7, ge=7, le=365)
+    idempotency_purge_interval_seconds: float = Field(default=3600.0, ge=60)
 
     @field_validator("agent_token", "admin_token", "provisioner_token")
     @classmethod

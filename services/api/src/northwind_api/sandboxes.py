@@ -9,6 +9,7 @@ but failing fast gives the customer a clear 503 instead of a long wait.
 import logging
 import secrets
 import uuid
+from datetime import datetime
 
 import httpx
 from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
@@ -37,6 +38,7 @@ class _Sandbox(BaseModel):
 
 
 _SCENARIOS = TypeAdapter(list[_Scenario])
+_SANDBOXES = TypeAdapter(list[_Sandbox])
 
 
 class SandboxProvisioner:
@@ -97,9 +99,34 @@ class SandboxProvisioner:
             logger.error("backoffice sandbox response has an unexpected shape")
             raise BackofficeUnavailableError from exc
 
+    async def remove(self, account_id: uuid.UUID) -> None:
+        """Deletes the sandbox; one already gone counts as deleted. Raises
+        BackofficeUnavailableError otherwise, so the cleanup job tries again later."""
+        response = await self._request("DELETE", f"/v1/admin/sandboxes/{account_id}")
+        if response.status_code not in (204, 404):
+            logger.error("deleting sandbox %s returned %s", account_id, response.status_code)
+            raise BackofficeUnavailableError
+
+    async def created_before(self, moment: datetime) -> list[uuid.UUID]:
+        """Sandboxes created before `moment`, oldest first (up to 500 per call)."""
+        response = await self._http.request(
+            "GET",
+            "/v1/admin/sandboxes",
+            params={"created_before": moment.isoformat()},
+            headers=self._headers(),
+        )
+        if response.status_code != 200:
+            logger.error("backoffice sandbox list returned %s", response.status_code)
+            raise BackofficeUnavailableError
+        try:
+            return [item.account_id for item in _SANDBOXES.validate_json(response.content)]
+        except ValidationError as exc:
+            logger.error("backoffice sandbox list has an unexpected shape")
+            raise BackofficeUnavailableError from exc
+
     async def delete(self, account_id: uuid.UUID) -> None:
         """Best effort, for cleanup after a failed session creation; never raises.
-        A sandbox left behind is collected by the M10 cleanup job."""
+        A sandbox left behind is collected by the worker's orphaned-sandbox job."""
         try:
             response = await self._request("DELETE", f"/v1/admin/sandboxes/{account_id}")
         except BackofficeUnavailableError:

@@ -6,6 +6,7 @@ freshly provisioned sandbox is consistent with every later check.
 """
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -168,6 +169,20 @@ async def delete_sandbox(db: AsyncSession, account_id: uuid.UUID) -> bool:
     await db.execute(delete(ServiceArea).where(ServiceArea.id == area_id))
     await db.commit()
     return True
+
+
+async def list_sandboxes(
+    db: AsyncSession, created_before: datetime, limit: int
+) -> list[tuple[uuid.UUID, str, datetime]]:
+    """Sandboxes created before `created_before`, oldest first: (account, scenario,
+    created). The API's cleanup job deletes the ones no demo user refers to."""
+    rows = await db.execute(
+        select(Account.id, Account.scenario, Account.created_at)
+        .where(Account.created_at < created_before)
+        .order_by(Account.created_at)
+        .limit(limit)
+    )
+    return [(row.id, row.scenario, row.created_at) for row in rows]
 
 
 async def reset(db: AsyncSession) -> None:

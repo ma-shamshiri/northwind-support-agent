@@ -2,17 +2,22 @@
 
     uv run northwind-backoffice create-database
     uv run northwind-backoffice export-openapi
+    uv run northwind-backoffice purge-idempotency-keys
 
 `create-database` creates the database named in BACKOFFICE_DATABASE_URL if it does not
 exist yet. The Postgres image runs its init scripts only on a fresh volume, so a
 database added after the volume was created (as this one was) needs an explicit step.
 The command is safe to repeat. Connection details and passwords are never printed.
 
+`purge-idempotency-keys` deletes keys older than BACKOFFICE_IDEMPOTENCY_RETENTION_DAYS
+(7 by default, the contract's minimum). The service also does this hourly.
+
 `export-openapi` writes the contract snapshot, services/backoffice/openapi.json (see
 contract.py). It needs no configuration and opens no connection.
 """
 
 import argparse
+import asyncio
 import sys
 
 from pydantic import ValidationError
@@ -45,6 +50,32 @@ def create_database(database_url: str) -> bool:
         admin.dispose()
 
 
+def _purge() -> int:
+    # Imported here: the other commands need no application settings.
+    from northwind_backoffice.config import Settings
+    from northwind_backoffice.db import create_engine as create_async_engine
+    from northwind_backoffice.db import create_session_factory
+    from northwind_backoffice.idempotency import purge_expired_keys
+
+    try:
+        settings = Settings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+
+    async def purge() -> int:
+        engine = create_async_engine(settings.database_url)
+        try:
+            async with create_session_factory(engine)() as db:
+                return await purge_expired_keys(db, settings.idempotency_retention_days)
+        finally:
+            await engine.dispose()
+
+    purged = asyncio.run(purge())
+    sys.stdout.write(f"Purged {purged} idempotency keys.\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="northwind-backoffice", description="Backoffice admin commands."
@@ -54,7 +85,14 @@ def main(argv: list[str] | None = None) -> int:
         "create-database", help="create the database in BACKOFFICE_DATABASE_URL if missing"
     )
     commands.add_parser("export-openapi", help="write services/backoffice/openapi.json")
+    commands.add_parser(
+        "purge-idempotency-keys",
+        help="delete idempotency keys older than BACKOFFICE_IDEMPOTENCY_RETENTION_DAYS",
+    )
     args = parser.parse_args(argv)
+
+    if args.command == "purge-idempotency-keys":
+        return _purge()
 
     if args.command == "export-openapi":
         # Imported here: building the app is not needed for create-database.

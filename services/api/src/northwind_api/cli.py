@@ -16,8 +16,8 @@ DATABASE_URL database. A deployment step after `alembic upgrade head`; safe to r
 
 expires every action request whose confirmation or approval deadline has passed and
 tells each customer in their thread. Requests also expire lazily when read or
-decided; this command catches the ones nobody touches until the worker exists
-(milestone D). Safe to repeat.
+decided, and the worker expires the rest every minute (northwind_worker.jobs); this
+command does the same at once. Safe to repeat.
 
     uv run northwind-api spending status|pause|resume
 

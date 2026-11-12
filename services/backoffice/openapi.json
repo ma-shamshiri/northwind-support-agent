@@ -837,6 +837,31 @@
         "title": "RescheduleAppointmentRequest",
         "type": "object"
       },
+      "SandboxListItem": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "scenario": {
+            "title": "Scenario",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "scenario",
+          "created_at"
+        ],
+        "title": "SandboxListItem",
+        "type": "object"
+      },
       "SandboxOut": {
         "properties": {
           "account_id": {
@@ -2673,6 +2698,91 @@
       }
     },
     "/v1/admin/sandboxes": {
+      "get": {
+        "description": "Old sandboxes, oldest first, for the API's cleanup of orphaned sandboxes.",
+        "operationId": "admin_sandboxes_list_v1_admin_sandboxes_get",
+        "parameters": [
+          {
+            "description": "Only sandboxes created earlier.",
+            "in": "query",
+            "name": "created_before",
+            "required": true,
+            "schema": {
+              "description": "Only sandboxes created earlier.",
+              "format": "date-time",
+              "title": "Created Before",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SandboxListItem"
+                  },
+                  "title": "Response Admin Sandboxes List V1 Admin Sandboxes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin.Sandboxes.List",
+        "tags": [
+          "admin"
+        ]
+      },
       "post": {
         "operationId": "admin_sandboxes_create_v1_admin_sandboxes_post",
         "requestBody": {

@@ -7,15 +7,22 @@ disposable sandbox, and deletion and reset are naturally idempotent.
 
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 
 from northwind_backoffice import sandboxes
 from northwind_backoffice.auth import Scope, admin_scope, sandbox_scope
 from northwind_backoffice.db import DbSession
 from northwind_backoffice.errors import ApiError, ErrorResponse
 from northwind_backoffice.scenarios import DESCRIPTIONS, RANDOM_CHOICE
-from northwind_backoffice.schemas import ProvisionSandboxRequest, SandboxOut, ScenarioOut
+from northwind_backoffice.schemas import (
+    ProvisionSandboxRequest,
+    SandboxListItem,
+    SandboxOut,
+    ScenarioOut,
+)
 
 
 def admin_router(
@@ -48,6 +55,22 @@ async def list_scenarios() -> list[ScenarioOut]:
 async def provision_sandbox(db: DbSession, body: ProvisionSandboxRequest) -> SandboxOut:
     account_id = await sandboxes.provision(db, body.scenario)
     return SandboxOut(account_id=account_id, scenario=body.scenario)
+
+
+@router.get("/sandboxes", name="admin.sandboxes.list")
+async def list_sandboxes(
+    db: DbSession,
+    created_before: Annotated[datetime, Query(description="Only sandboxes created earlier.")],
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+) -> list[SandboxListItem]:
+    """Old sandboxes, oldest first, for the API's cleanup of orphaned sandboxes."""
+    if created_before.tzinfo is None:
+        raise ApiError(422, "validation_error", "created_before needs a time zone.")
+    found = await sandboxes.list_sandboxes(db, created_before, limit)
+    return [
+        SandboxListItem(account_id=account, scenario=scenario, created_at=created)
+        for account, scenario, created in found
+    ]
 
 
 @router.delete(

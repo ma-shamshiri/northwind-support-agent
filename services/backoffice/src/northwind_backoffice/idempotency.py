@@ -33,11 +33,12 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Annotated, Any
 
 from fastapi import Header
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -196,3 +197,22 @@ async def _replay(
         # Impossible while claim and response commit together; fail loudly if not.
         raise RuntimeError("committed idempotency key without a stored response")
     return WriteResult(status_code=stored.response_status, body=stored.response_body, replayed=True)
+
+
+# The contract (ADR 0002) promises at least this long; an approval may wait a weekend.
+MIN_RETENTION_DAYS = 7
+
+
+async def purge_expired_keys(db: AsyncSession, retention_days: int) -> int:
+    """Deletes keys older than `retention_days`; returns how many. A key that old
+    protects nothing the contract promises: callers retry within minutes, and an
+    approved write is resent within the 24-hour approval window."""
+    if retention_days < MIN_RETENTION_DAYS:
+        raise ValueError(f"keys are kept at least {MIN_RETENTION_DAYS} days")
+    result = await db.execute(
+        delete(IdempotencyKey).where(
+            IdempotencyKey.created_at < func.now() - timedelta(days=retention_days)
+        )
+    )
+    await db.commit()
+    return int(getattr(result, "rowcount", 0) or 0)

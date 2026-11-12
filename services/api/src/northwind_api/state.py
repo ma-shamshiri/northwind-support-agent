@@ -5,6 +5,7 @@ from typing import cast
 
 import httpx
 from fastapi import Request
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -40,6 +41,8 @@ class AppState:
     # None when there is no agent.
     runner: TurnRunner | None
     actions: ActionService | None = None
+    # For deleting a thread's checkpoints (retention, in the worker).
+    checkpointer: AsyncPostgresSaver | None = None
 
 
 def get_state(request: Request) -> AppState:

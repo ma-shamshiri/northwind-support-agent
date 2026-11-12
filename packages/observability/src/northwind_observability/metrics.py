@@ -162,6 +162,12 @@ worker_events = _meter.create_counter(
     unit="{event}",
     description="Events handled, by topic and outcome (processed, duplicate, failed, dead)",
 )
+cleanup_deleted = _meter.create_counter(
+    "cleanup.deleted",
+    unit="{row}",
+    description="Rows and records removed by the worker's jobs, by job and kind",
+)
+ACTION_REQUESTS_PENDING = "action_requests.pending"
 OUTBOX_UNPUBLISHED = "outbox.unpublished"
 # Seconds in the name, no unit: an observable gauge would otherwise get two suffixes.
 OUTBOX_OLDEST_AGE = "outbox.oldest_unpublished_age_seconds"
@@ -172,6 +178,7 @@ def observe_worker(
     unpublished: Callable[[CallbackOptions], Iterable[Observation]],
     oldest_age: Callable[[CallbackOptions], Iterable[Observation]],
     pending: Callable[[CallbackOptions], Iterable[Observation]],
+    requests: Callable[[CallbackOptions], Iterable[Observation]],
 ) -> None:
     """Registers the worker's queue gauges, read from values its sampler keeps."""
     _meter.create_observable_gauge(
@@ -192,6 +199,12 @@ def observe_worker(
         unit="{entry}",
         description="Stream entries delivered and not yet acknowledged, by topic",
     )
+    _meter.create_observable_gauge(
+        ACTION_REQUESTS_PENDING,
+        callbacks=[requests],
+        unit="{request}",
+        description="Action requests waiting for the customer or an operator, by status",
+    )
 
 
 # --- Backoffice (its own process) -----------------------------------------------------
@@ -209,4 +222,5 @@ OBSERVABLE_GAUGES = (
     OUTBOX_UNPUBLISHED,
     OUTBOX_OLDEST_AGE,
     STREAM_PENDING,
+    ACTION_REQUESTS_PENDING,
 )

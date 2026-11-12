@@ -174,6 +174,9 @@ class User(Base):
     backoffice_account_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
     sandbox_scenario: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
+    # When retention removed this demo user's conversation content but kept the user,
+    # because action requests and their audit trail refer to it (retention.py).
+    content_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LoginSession(Base):
