@@ -121,6 +121,7 @@ def _credit(messages: list[BaseMessage]) -> AIMessage:
                 amount_cents=500,
                 reason_code="service_issue",
                 amount_basis="customer_request",
+                note="The customer says their neighbour Bob Smith keeps cutting the cable.",
             )
     raise AssertionError("no invoices")
 
@@ -190,9 +191,9 @@ async def test_a_user_with_requests_keeps_the_audit_trail_and_loses_the_conversa
         contents = set(
             db.scalars(text("SELECT content FROM messages WHERE thread_id = :t"), {"t": thread})
         )
-        requests = db.scalar(
-            text("SELECT count(*) FROM action_requests WHERE thread_id = :t"), {"t": thread}
-        )
+        arguments = db.scalars(
+            text("SELECT arguments FROM action_requests WHERE thread_id = :t"), {"t": thread}
+        ).all()
         audit = db.scalars(
             text(
                 "SELECT details::text FROM audit_events WHERE action_request_id IN"
@@ -203,7 +204,9 @@ async def test_a_user_with_requests_keeps_the_audit_trail_and_loses_the_conversa
     assert user.content_removed_at is not None
     assert user.backoffice_account_id is None
     assert contents == {retention.REMOVED}
-    assert requests == 1
+    [kept] = arguments
+    assert kept["note"] == retention.REMOVED
+    assert kept["amount_cents"] == 500  # the record of the request stays
     assert audit  # the trail is complete ...
     assert all("Bob Smith" not in details for details in audit)  # ... and holds no text
     assert _checkpoints(db_engine, thread) == 0

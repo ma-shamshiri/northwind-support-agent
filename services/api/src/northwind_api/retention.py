@@ -22,8 +22,9 @@ What is kept for users with action requests: the request (its code-written summa
 the validated tool arguments, the evidence copied from tool results, the customer's
 name from the backoffice) and its audit events (actors, times, the approval rule, an
 operator's decision note). Audit events hold no conversation text. A credit's
-`arguments.note`, written by the model, can repeat what the customer said; it is kept
-with the request, because it is part of the write that was sent to the backoffice.
+`arguments.note` is written by the model and can repeat what the customer said, so it
+is replaced too (the author's decision, 2026-11-12); the backoffice's copy goes with
+the sandbox.
 """
 
 import logging
@@ -33,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, exists, func, null, or_, select, update
+from sqlalchemy import Text, delete, exists, func, literal, null, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from northwind_api.models import (
@@ -136,6 +137,18 @@ async def apply(state: AppState, user: DueUser) -> str:
             .values(summary=REMOVED)
         )
         await db.execute(update(Thread).where(Thread.id.in_(threads)).values(title=None))
+        # A credit's note is written by the model and can repeat the customer's words;
+        # the rest of the arguments (amount, reason, invoice) is the record.
+        await db.execute(
+            update(ActionRequest)
+            .where(ActionRequest.thread_id.in_(threads), ActionRequest.arguments.has_key("note"))
+            # || on JSONB replaces the key and keeps every other argument.
+            .values(
+                arguments=ActionRequest.arguments.op("||")(
+                    func.jsonb_build_object("note", literal(REMOVED, Text))
+                )
+            )
+        )
         await db.execute(
             update(User)
             .where(User.id == user.user_id)
