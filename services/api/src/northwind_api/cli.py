@@ -19,6 +19,11 @@ tells each customer in their thread. Requests also expire lazily when read or
 decided; this command catches the ones nobody touches until the worker exists
 (milestone D). Safe to repeat.
 
+    uv run northwind-api spending status|pause|resume
+
+the daily spending kill switch (northwind_api.limits): shows today's spending, or
+stops and restarts every model call of every API process at once.
+
     uv run northwind-api agent-eval prepare | estimate | run | report | compare
 
 the agent evaluation (milestone C, northwind_api.evaluation): `run` calls a real model
@@ -31,13 +36,15 @@ import asyncio
 import sys
 
 from pydantic import SecretStr, ValidationError, field_validator
+from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 
 from agent_core.checkpoints import SCHEMA, setup_checkpoints
 from northwind_api import actions
-from northwind_api.config import DatabaseSettings
+from northwind_api.config import DatabaseSettings, Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.evaluation import cli as evaluation_cli
+from northwind_api.limits import Limits, limit_settings
 from northwind_api.security import hash_password
 from northwind_api.sessions import create_operator, normalize_email, replace_operator_password
 
@@ -120,6 +127,31 @@ def _expire_action_requests() -> int:
     return asyncio.run(_expire(settings))
 
 
+async def _spending(settings: Settings, action: str) -> int:
+    redis = Redis.from_url(settings.redis_url.get_secret_value())
+    try:
+        limits = Limits(redis, limit_settings(settings))
+        if action == "pause":
+            await limits.pause()
+        elif action == "resume":
+            await limits.resume()
+        paused, spent, limit = await limits.status()
+    finally:
+        await redis.aclose()
+    state = "paused" if paused else "running"
+    sys.stdout.write(f"Spending {state}: ${spent:.4f} of ${limit:.2f} today (UTC).\n")
+    return 0
+
+
+def _spending_command(action: str) -> int:
+    try:
+        settings = Settings()
+    except ValidationError as exc:
+        sys.stderr.write(f"Invalid configuration:\n{exc}\n")
+        return 2
+    return asyncio.run(_spending(settings, action))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="northwind-api", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -140,8 +172,15 @@ def main(argv: list[str] | None = None) -> int:
         "expire-action-requests",
         help="expire action requests past their deadline and tell the customers",
     )
+    spending = commands.add_parser(
+        "spending",
+        help="pause or resume all model calls (the kill switch), or show today's spending",
+    )
+    spending.add_argument("action", choices=["status", "pause", "resume"])
     evaluation_cli.add_parser(commands)
     args = parser.parse_args(argv)
+    if args.command == "spending":
+        return _spending_command(args.action)
     if args.command == "setup-checkpoints":
         return _setup_checkpoints()
     if args.command == "expire-action-requests":

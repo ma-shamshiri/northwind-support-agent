@@ -50,3 +50,18 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.dependency }}: {{ $value | humanize }} retries per minute"
+
+      - alert: SpendingNearDailyLimit
+        expr: max(agent_spend_today_usd) >= 0.8 * max(agent_spend_limit_usd)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spending today is {{ $value | humanize }} USD, at least 80% of the daily limit"
+
+      # Fails closed: with the counter unreadable, every model call is refused.
+      - alert: KillSwitchRefusing
+        expr: sum by (reason) (increase(kill_switch_rejections_total[5m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "The spending kill switch refused model calls ({{ $labels.reason }})"

@@ -73,6 +73,23 @@ class Settings(DatabaseSettings):
 
     # The agent (M5). Without an OpenAI key the API still starts, but posting a message
     # returns 503 agent_unavailable. Tests inject a scripted model instead.
+    # Rate limits (token buckets) and budgets (northwind_api.limits). Off: no rate
+    # limits or token budgets (the kill switch always applies).
+    rate_limits_enabled: bool = True
+    # Demo sessions per client IP: a burst of 5, then one every 10 minutes.
+    rate_limit_demo_sessions_burst: int = Field(default=5, ge=1)
+    rate_limit_demo_sessions_per_hour: float = Field(default=6.0, gt=0)
+    # Messages per session: a burst of 6, then one every 20 seconds.
+    rate_limit_messages_burst: int = Field(default=6, ge=1)
+    rate_limit_messages_per_minute: float = Field(default=3.0, gt=0)
+    # Model tokens (input and output): per session, and per client IP per UTC day.
+    token_budget_per_session: int = Field(default=200_000, ge=1)
+    token_budget_per_ip_per_day: int = Field(default=500_000, ge=1)
+    # The kill switch: no model call once today's (UTC) spending reaches this.
+    spend_daily_limit_usd: float = Field(default=2.0, ge=0)
+    # Prefix of the limit keys in Redis, so tests and deployments sharing one Redis
+    # keep separate counters.
+    limits_key_prefix: str = "limits"
     # Google Gemini API key, for the fallback chat model (milestone D). Optional.
     google_api_key: SecretStr | None = None
     # A chat model of another provider for when the primary fails (agent_core.router).

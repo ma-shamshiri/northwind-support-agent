@@ -278,6 +278,10 @@ def settings(
         backoffice_provisioner_token=backoffice_settings.provisioner_token,
         backoffice_agent_token=backoffice_settings.agent_token,
         openai_api_key=None,
+        # Tests open many demo sessions from one address; the limit tests enable them.
+        # Their own key prefix per test keeps counters (spending too) apart.
+        rate_limits_enabled=False,
+        limits_key_prefix=f"test-limits-{uuid.uuid4().hex}",
     )
 
 

@@ -33,12 +33,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_core import resilience
 from agent_core.backoffice import BackofficeClient
-from agent_core.context import AgentContext
+from agent_core.context import AgentContext, ModelCallRefusedError
 from agent_core.events import AgentEvent, ReplyDelta
 from agent_core.graph import Agent, TurnOutcome
 from northwind_api import actions
 from northwind_api.action_service import report_message
 from northwind_api.leases import LeaseLostError
+from northwind_api.limits import TurnBudget
 from northwind_api.models import (
     ActionRequest,
     AgentTurn,
@@ -62,6 +63,13 @@ APOLOGY = (
 )
 # Marks the outcome of an interrupted earlier run, so the customer can tell it apart
 # from the answer to the message they just sent.
+# Instead of the apology when a limit stopped the turn: there is nothing to retry soon.
+# It claims nothing about actions: one confirmed earlier in the same turn may have run.
+LIMIT_REPLY = (
+    "I can't continue right now: this demo has reached its usage limit. Please try"
+    " again later. If I had started an action, its status will show in this conversation."
+)
+LIMIT_ERRORS = frozenset({"token_budget", "spending_paused"})
 RESUMED_PREFIX = "Before we continue, about your earlier message: "
 RESUMED_WITHOUT_REPLY = (
     "Before we continue: I finished handling your earlier message but could not"
@@ -135,19 +143,34 @@ async def view(db: AsyncSession, user_message: Message) -> TurnView:
     return TurnView(user_message, replies, turn.id, turn.status)
 
 
-def context(state: "AppState", principal: Principal, thread_id: uuid.UUID) -> AgentContext:
-    """The run context. The account comes from the authenticated session only."""
+def context(
+    state: "AppState",
+    principal: Principal,
+    thread_id: uuid.UUID,
+    client_ip: str | None = None,
+) -> AgentContext:
+    """The run context. The account comes from the authenticated session only; the
+    turn's model calls are charged to the session and the client's IP."""
     if principal.backoffice_account_id is None:
         raise RuntimeError("callers check the sandbox first")
-    return context_for_account(state, principal.backoffice_account_id, thread_id)
+    return context_for_account(
+        state,
+        principal.backoffice_account_id,
+        thread_id,
+        TurnBudget(state.limits, principal.session_id, client_ip),
+    )
 
 
 def context_for_account(
-    state: "AppState", account_id: uuid.UUID, thread_id: uuid.UUID
+    state: "AppState",
+    account_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    budget: TurnBudget | None = None,
 ) -> AgentContext:
     """The run context for the account of the thread's owner, read by the caller from
     the owner's user row (a takeover may be triggered by an operator's request, whose
-    own session has no account)."""
+    own session has no account). Without `budget`, only the spending kill switch
+    applies: a takeover knows no client."""
     if state.knowledge is None:
         raise RuntimeError("callers check the agent first")
     return AgentContext(
@@ -160,6 +183,7 @@ def context_for_account(
         ),
         knowledge=state.knowledge,
         handoffs=state.handoffs,
+        budget=budget or TurnBudget(state.limits),
     )
 
 
@@ -215,6 +239,10 @@ async def run(
                 )
     except LeaseLostError:
         raise
+    except ModelCallRefusedError as exc:
+        # A token budget ran out or spending was paused while the turn ran.
+        error = exc.reason
+        logger.warning("agent turn for message %s stopped: %s", user_message.id, exc.reason)
     except TimeoutError:
         error = "timeout"
         logger.warning("agent turn for message %s timed out", user_message.id)
@@ -331,7 +359,10 @@ async def _store(
         status = TurnStatus.COMPLETED
     else:
         # Failed, timed out, abandoned, or the model stopped without a valid reply.
-        reply = _assistant_message(thread_id, APOLOGY, "apology", outcome)
+        limited = error in LIMIT_ERRORS
+        reply = _assistant_message(
+            thread_id, LIMIT_REPLY if limited else APOLOGY, "apology", outcome
+        )
         status = TurnStatus.FAILED
         error = error or (outcome.stop_reason if outcome is not None else "unknown")
     db.add(reply)

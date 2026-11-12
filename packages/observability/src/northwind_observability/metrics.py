@@ -110,7 +110,7 @@ circuit_breaker_rejections = _meter.create_counter(
 
 # Observable gauges are registered with a callback by the module that owns the state.
 BREAKER_STATE = "circuit_breaker.state"
-OBSERVABLE_GAUGES = (BREAKER_STATE,)
+OBSERVABLE_GAUGES = (BREAKER_STATE, "agent.spend_today_usd", "agent.spend_limit_usd")
 
 
 def observe_breaker_states(
@@ -123,6 +123,36 @@ def observe_breaker_states(
         # No unit: "1" would become a "_ratio" suffix in Prometheus.
         unit="",
         description="Breaker state per dependency: 0 closed, 1 half-open, 2 open",
+    )
+
+
+# --- Rate limits and spending (API, northwind_api.limits) ------------------------------
+
+rate_limit_rejections = _meter.create_counter(
+    "rate_limit.rejections",
+    unit="{request}",
+    description="Requests or model calls refused by a rate limit or token budget, by limit",
+)
+kill_switch_rejections = _meter.create_counter(
+    "kill_switch.rejections",
+    unit="{call}",
+    description="Model calls refused by the spending kill switch, by reason",
+)
+SPEND_TODAY = "agent.spend_today_usd"
+SPEND_LIMIT = "agent.spend_limit_usd"
+
+
+def observe_spend(
+    today: Callable[[CallbackOptions], Iterable[Observation]],
+    limit: Callable[[CallbackOptions], Iterable[Observation]],
+) -> None:
+    """Registers the gauges of today's spending (as this process last read it) and the
+    daily limit, both in USD, so alerts can compare them."""
+    _meter.create_observable_gauge(
+        SPEND_TODAY, callbacks=[today], unit="", description="Spending today (UTC) in USD"
+    )
+    _meter.create_observable_gauge(
+        SPEND_LIMIT, callbacks=[limit], unit="", description="Daily spending limit in USD"
     )
 
 

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from opentelemetry.instrumentation.httpx import AsyncOpenTelemetryTransport
+from opentelemetry.metrics import Observation
 from redis.asyncio import Redis
 
 from agent_core.actions import ActionRunner
@@ -27,12 +28,14 @@ from northwind_api.action_service import ActionService
 from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
+from northwind_api.limits import Limits, limit_settings
 from northwind_api.routes import client_config, health, operator, sessions, threads
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
 from northwind_observability.logs import configure_logging
+from northwind_observability.metrics import observe_spend
 from northwind_observability.telemetry import (
     TELEMETRY,
     configure_telemetry,
@@ -96,6 +99,11 @@ def create_app(
             ),
         )
         sessions = create_session_factory(engine)
+        limits = Limits(redis, limit_settings(settings))
+        observe_spend(
+            lambda _: [Observation(limits.last_spend_usd)],  # what this process last read
+            lambda _: [Observation(settings.spend_daily_limit_usd)],
+        )
         # The checkpointer's own pool (agent_core.checkpoints); its tables must exist
         # (`northwind-api setup-checkpoints`) before the first turn.
         checkpoint_pool = open_pool(settings.database_url.get_secret_value())
@@ -171,6 +179,7 @@ def create_app(
             redis=redis,
             backoffice_http=backoffice_http,
             backoffice_breaker=CircuitBreaker("backoffice"),
+            limits=limits,
             sandboxes=SandboxProvisioner(backoffice_http, settings.backoffice_provisioner_token),
             agent=the_agent,
             knowledge=search,

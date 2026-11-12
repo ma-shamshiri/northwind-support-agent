@@ -569,7 +569,7 @@
     },
     {
       "type": "row",
-      "title": "Backoffice",
+      "title": "Rate limits and spending",
       "collapsed": false,
       "gridPos": {
         "w": 24,
@@ -579,6 +579,276 @@
       },
       "panels": [],
       "id": 13
+    },
+    {
+      "type": "stat",
+      "title": "Spending today",
+      "description": "Today's (UTC) spending as the API last read it from Redis.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 8,
+        "h": 4,
+        "x": 0,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 4
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(agent_spend_today_usd) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 14
+    },
+    {
+      "type": "stat",
+      "title": "Daily limit",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 8,
+        "h": 4,
+        "x": 8,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(agent_spend_limit_usd)",
+          "refId": "A"
+        }
+      ],
+      "id": 15
+    },
+    {
+      "type": "stat",
+      "title": "Kill switch refusals (1 h)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 8,
+        "h": 4,
+        "x": 16,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(kill_switch_rejections_total[1h])) or vector(0)",
+          "refId": "A"
+        }
+      ],
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "Rate-limit and budget refusals per minute",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 0,
+        "y": 31
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (limit) (rate(rate_limit_rejections_total[5m])) * 60",
+          "legendFormat": "{{limit}}",
+          "refId": "A",
+          "exemplar": false
+        }
+      ],
+      "id": 17
+    },
+    {
+      "type": "timeseries",
+      "title": "Kill switch refusals per minute by reason",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 8,
+        "x": 12,
+        "y": 31
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (reason) (rate(kill_switch_rejections_total[5m])) * 60",
+          "legendFormat": "{{reason}}",
+          "refId": "A",
+          "exemplar": false
+        }
+      ],
+      "id": 18
+    },
+    {
+      "type": "row",
+      "title": "Backoffice",
+      "collapsed": false,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 39
+      },
+      "panels": [],
+      "id": 19
     },
     {
       "type": "timeseries",
@@ -592,7 +862,7 @@
         "w": 12,
         "h": 8,
         "x": 0,
-        "y": 27
+        "y": 40
       },
       "fieldConfig": {
         "defaults": {
@@ -628,7 +898,7 @@
           "exemplar": false
         }
       ],
-      "id": 14
+      "id": 20
     },
     {
       "type": "timeseries",
@@ -642,7 +912,7 @@
         "w": 12,
         "h": 8,
         "x": 12,
-        "y": 27
+        "y": 40
       },
       "fieldConfig": {
         "defaults": {
@@ -678,7 +948,7 @@
           "exemplar": false
         }
       ],
-      "id": 15
+      "id": 21
     },
     {
       "type": "timeseries",
@@ -692,7 +962,7 @@
         "w": 12,
         "h": 8,
         "x": 0,
-        "y": 35
+        "y": 48
       },
       "fieldConfig": {
         "defaults": {
@@ -728,7 +998,7 @@
           "exemplar": false
         }
       ],
-      "id": 16
+      "id": 22
     },
     {
       "type": "timeseries",
@@ -742,7 +1012,7 @@
         "w": 12,
         "h": 8,
         "x": 12,
-        "y": 35
+        "y": 48
       },
       "fieldConfig": {
         "defaults": {
@@ -778,7 +1048,7 @@
           "exemplar": false
         }
       ],
-      "id": 17
+      "id": 23
     }
   ]
 }

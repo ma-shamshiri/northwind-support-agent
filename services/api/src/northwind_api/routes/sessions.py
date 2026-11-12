@@ -2,12 +2,13 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from northwind_api import sessions
 from northwind_api.auth import CurrentPrincipal
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
+from northwind_api.limits import RateLimitedError, client_ip, rate_limited
 from northwind_api.sandboxes import BackofficeUnavailableError, UnknownScenarioError
 from northwind_api.schemas import DemoSessionIn, MeOut, OperatorLoginIn, SessionOut
 from northwind_api.state import AppState, get_state
@@ -21,18 +22,26 @@ _UNAUTHORIZED: dict[int | str, dict[str, Any]] = {401: {"model": ErrorResponse}}
 @router.post(
     "/sessions/demo",
     status_code=201,
-    responses={422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+    responses={
+        422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
 )
 async def create_demo_session(
-    db: DbSession, state: State, body: DemoSessionIn | None = None
+    db: DbSession, state: State, request: Request, body: DemoSessionIn | None = None
 ) -> SessionOut:
     """Creates a demo customer backed by its own backoffice sandbox, and a session.
 
     The sandbox is provisioned first: if the backoffice is unavailable, nothing is
     written and the response is 503. If storing the user then fails, the sandbox is
-    deleted again (best effort). No credentials needed; not rate-limited until
-    milestone 10 (see the plan's known gaps).
+    deleted again (best effort). No credentials needed, so it is rate-limited per
+    client IP (429 with Retry-After): each session costs a sandbox.
     """
+    try:
+        await state.limits.demo_session(client_ip(request))
+    except RateLimitedError as exc:
+        raise rate_limited(exc) from None
     try:
         scenario = await state.sandboxes.choose(body.scenario if body else None)
         account_id = await state.sandboxes.provision(scenario)

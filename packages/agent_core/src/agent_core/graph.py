@@ -236,7 +236,8 @@ def build_graph(
             "degraded_handoff": None,
         }
 
-    async def agent(state: AgentState) -> dict[str, Any]:
+    async def agent(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
+        budget = runtime.context.budget
         calls = state.get("model_calls", 0) + 1
         last_call = calls >= limits.max_model_calls
         conversation = window(
@@ -248,6 +249,10 @@ def build_graph(
         system = [SystemMessage(SYSTEM_PROMPT)]
         if state.get("action_note"):
             system.append(SystemMessage(state["action_note"]))
+        if budget is not None:
+            # Before every call, not once per turn: a long turn cannot run past a
+            # budget or a kill switch that triggered while it ran.
+            await budget.before_call()
         answer = await router.call(
             _call_model,
             RESPOND_ONLY if last_call else ALL_TOOLS,
@@ -261,6 +266,10 @@ def build_graph(
         usage["cached_input_tokens"] += answer.usage.cached_input_tokens
         usage["output_tokens"] += answer.usage.output_tokens
         usage["cost_usd"] += answer.usage.cost_usd
+        if budget is not None:
+            await budget.after_call(
+                answer.usage.input_tokens + answer.usage.output_tokens, answer.usage.cost_usd
+            )
         return {
             "messages": [answer.message],
             "model_calls": calls,
@@ -377,6 +386,9 @@ def build_graph(
             usage["embedding_tokens"] += result.embedding_tokens
             usage["cost_usd"] += pricing.embedding_cost(result.embedding_tokens)
             if result.embedding_tokens:
+                if ctx.budget is not None:
+                    # Spending only: token budgets count chat tokens.
+                    await ctx.budget.after_call(0, pricing.embedding_cost(result.embedding_tokens))
                 embedding = {"provider": "openai", "model": "text-embedding-3-large"}
                 metrics.model_tokens.add(result.embedding_tokens, embedding | {"type": "embedding"})
                 metrics.model_cost.add(pricing.embedding_cost(result.embedding_tokens), embedding)

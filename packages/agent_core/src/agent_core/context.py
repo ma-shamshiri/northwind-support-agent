@@ -40,6 +40,25 @@ class KnowledgeSearch(Protocol):
     async def search(self, query: str) -> KnowledgeResult: ...
 
 
+class ModelCallRefusedError(Exception):
+    """A model call was not made: a token budget is used up or spending is paused.
+    `reason` is a code for logs and the turn record, never shown as is."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ModelBudget(Protocol):
+    """Asked before every model call, told after it (the API's limits.py): token
+    budgets and the daily spending kill switch. `before_call` raises
+    ModelCallRefusedError to stop the call."""
+
+    async def before_call(self) -> None: ...
+
+    async def after_call(self, tokens: int, cost_usd: float) -> None: ...
+
+
 class HandoffRecorder(Protocol):
     """Stores a request for a human with a case summary; returns a case reference.
     Recording the same (thread, tool call) twice must return the same reference."""
@@ -119,3 +138,6 @@ class AgentContext:
     # None: proposals and confirmations are refused as unavailable (a context without
     # the API, such as some unit tests). The action graph runs without one.
     actions: ActionRequests | None = None
+    # Token budgets and the spending kill switch, around every model call. None: no
+    # limits (unit tests, evaluation harness).
+    budget: ModelBudget | None = None

@@ -16,12 +16,14 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
+from agent_core.context import ModelCallRefusedError
 from northwind_api import actions, threads, turns
 from northwind_api.action_service import ActionService, Confirmation
 from northwind_api.actions import READY
 from northwind_api.auth import CurrentPrincipal, require_role
 from northwind_api.db import DbSession
 from northwind_api.errors import ApiError, ErrorResponse
+from northwind_api.limits import RateLimitedError, client_ip, rate_limited, refused
 from northwind_api.models import ActionRequest, Role, TurnStatus
 from northwind_api.runner import ShuttingDownError, TurnRunner
 from northwind_api.schemas import (
@@ -119,6 +121,7 @@ _EVENT_STREAM = {"text/event-stream": {"schema": {"type": "string"}}}
         },
         201: {"content": _EVENT_STREAM},
         409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
 )
@@ -151,6 +154,16 @@ async def create_message(
         raise ApiError(503, "agent_unavailable", "The assistant is not available right now.")
     if runner.draining:
         raise _shutting_down()
+    ip = client_ip(request)
+    try:
+        # Before anything is stored: a refused message leaves no trace to retry.
+        await state.limits.message(principal.session_id)
+        await state.limits.check_spending()
+        await state.limits.check_tokens(principal.session_id, ip)
+    except RateLimitedError as exc:
+        raise rate_limited(exc) from None
+    except ModelCallRefusedError as exc:
+        raise refused(exc) from None
     streaming = "text/event-stream" in request.headers.get("accept", "")
     try:
         stored = await threads.create_user_message(
@@ -177,7 +190,7 @@ async def create_message(
     if stored is None:
         raise _thread_not_found()
     if stored.created and stored.turn_id is not None:
-        ctx = turns.context(state, principal, thread_id)
+        ctx = turns.context(state, principal, thread_id, ip)
         try:
             task = await runner.start(stored.turn_id, ctx, stored.message)
         except ShuttingDownError:

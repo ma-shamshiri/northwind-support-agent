@@ -165,7 +165,9 @@ async def run(
             raise SystemExit("OPENAI_API_KEY is not set")
         if provider_of(model) == "google" and settings.google_api_key is None:
             raise SystemExit("GOOGLE_API_KEY is not set")
-    settings = settings.model_copy(update={"agent_model": model})
+    # Every conversation opens a demo session from one address: the per-IP and
+    # per-session limits would stop the run. The spending kill switch still applies.
+    settings = settings.model_copy(update={"agent_model": model, "rate_limits_enabled": False})
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     commit = _git("rev-parse", "HEAD")
     price = pricing.PRICES.get(model)
