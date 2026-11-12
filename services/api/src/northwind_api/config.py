@@ -44,6 +44,15 @@ class Settings(DatabaseSettings):
     redis_url: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # json: one JSON object per line with trace IDs (northwind_observability.logs);
+    # text: the plain format, for reading in a terminal. Both are redacted.
+    log_format: Literal["json", "text"] = "json"
+    # Base URL of an OTLP/HTTP receiver, such as the local OpenTelemetry Collector
+    # (http://127.0.0.1:4318). The standard OpenTelemetry variable name, shared by all
+    # services. Unset: traces and metrics are recorded but not exported.
+    otel_exporter_otlp_endpoint: str | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
     demo_session_ttl_seconds: int = Field(default=2 * 60 * 60, gt=0)
     operator_session_ttl_seconds: int = Field(default=8 * 60 * 60, gt=0)
     # Browser origins allowed to call the API (the frontend's URL). Set as a JSON
@@ -121,6 +130,15 @@ class Settings(DatabaseSettings):
     @classmethod
     def _require_http_url(cls, value: str) -> str:
         if not re.fullmatch(r"https?://[^\s/]+", value.rstrip("/")):
+            raise ValueError("must be an http:// or https:// base URL without a path")
+        return value.rstrip("/")
+
+    @field_validator("otel_exporter_otlp_endpoint")
+    @classmethod
+    def _otlp_endpoint(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not re.fullmatch(r"https?://[^\s/]+/?", value):
             raise ValueError("must be an http:// or https:// base URL without a path")
         return value.rstrip("/")
 

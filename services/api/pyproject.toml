@@ -11,6 +11,7 @@ dependencies = [
     "langchain-openai>=1.7.4",
     "northwind-agent-core",
     "northwind-knowledge",
+    "northwind-observability",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "redis>=8.1.0",
@@ -25,6 +26,7 @@ northwind-api = "northwind_api.cli:main"
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }
 northwind-knowledge = { workspace = true }
+northwind-observability = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

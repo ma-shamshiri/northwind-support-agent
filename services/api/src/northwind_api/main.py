@@ -29,6 +29,8 @@ from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
+from northwind_observability.logs import configure_logging
+from northwind_observability.telemetry import configure_telemetry, flush_telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +56,10 @@ def create_app(
     would embed queries with OpenAI. By default all three are real.
     """
     settings = settings or Settings()
-    # No-op if logging is already configured (for example by a test runner).
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    # Both are no-ops if already configured (a test runner's logging, in-memory
+    # telemetry providers installed by tests).
+    configure_logging("northwind-api", settings.log_level, settings.log_format)
+    configure_telemetry("northwind-api", __version__, settings.otel_exporter_otlp_endpoint)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -165,6 +166,7 @@ def create_app(
             await backoffice_http.aclose()
             await redis.aclose()
             await engine.dispose()
+            flush_telemetry()
 
     app = FastAPI(title="Northwind API", version=__version__, lifespan=lifespan)
     install_error_handlers(app)

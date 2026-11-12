@@ -99,3 +99,25 @@ def test_rejects_malformed_backoffice_url(url: str) -> None:
 def test_rejects_out_of_range_backoffice_timeout(timeout: float) -> None:
     with pytest.raises(ValidationError):
         _settings(backoffice_timeout_seconds=timeout)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("http://127.0.0.1:4318", "http://127.0.0.1:4318"),
+        ("http://127.0.0.1:4318/", "http://127.0.0.1:4318"),
+        ("", None),
+    ],
+)
+def test_reads_the_standard_otlp_endpoint_variable(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: str | None
+) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", value)
+    assert _settings().otel_exporter_otlp_endpoint == expected
+
+
+def test_rejects_otlp_endpoint_with_a_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The exporters append /v1/traces and /v1/metrics themselves.
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
+    with pytest.raises(ValidationError):
+        _settings()

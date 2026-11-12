@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.162.2",
+    "northwind-observability",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "redis>=8.1.0",
@@ -24,6 +25,9 @@ northwind-backoffice = "northwind_backoffice.cli:main"
 # The database URL comes from BACKOFFICE_DATABASE_URL through migrations/env.py.
 script_location = "%(here)s/migrations"
 file_template = "%%(rev)s_%%(slug)s"
+
+[tool.uv.sources]
+northwind-observability = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

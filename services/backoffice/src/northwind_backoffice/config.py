@@ -7,6 +7,7 @@ The validators repeat some of the API's (northwind_api.config) on purpose: the t
 services share no code yet, so either can change without coordinating the other.
 """
 
+import re
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -47,6 +48,15 @@ class Settings(DatabaseSettings):
     provisioner_token: SecretStr
     readiness_timeout_seconds: float = Field(default=1.0, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # json: one JSON object per line with trace IDs (northwind_observability.logs);
+    # text: the plain format, for reading in a terminal. Both are redacted.
+    log_format: Literal["json", "text"] = "json"
+    # Base URL of an OTLP/HTTP receiver, such as the local OpenTelemetry Collector
+    # (http://127.0.0.1:4318). The standard OpenTelemetry variable name, shared by all
+    # services. Unset: traces and metrics are recorded but not exported.
+    otel_exporter_otlp_endpoint: str | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
     # Hard business limits. They hold even if the agent is fooled or buggy, and sit
     # well above the agent's own approval policy (credits over $10 need a human;
     # agent_core.policy), so they only ever stop requests the agent should never make.
@@ -72,6 +82,15 @@ class Settings(DatabaseSettings):
         if len(value.get_secret_value()) < MIN_TOKEN_LENGTH:
             raise ValueError(f"must be at least {MIN_TOKEN_LENGTH} characters")
         return value
+
+    @field_validator("otel_exporter_otlp_endpoint")
+    @classmethod
+    def _otlp_endpoint(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not re.fullmatch(r"https?://[^\s/]+/?", value):
+            raise ValueError("must be an http:// or https:// base URL without a path")
+        return value.rstrip("/")
 
     @field_validator("redis_url")
     @classmethod

@@ -3,7 +3,6 @@
 Run locally: uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001
 """
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -18,15 +17,17 @@ from northwind_backoffice.errors import install_error_handlers
 from northwind_backoffice.faults import FaultInjector, inject_before_handler
 from northwind_backoffice.routes import admin, agent, faults, health
 from northwind_backoffice.state import AppState
+from northwind_observability.logs import configure_logging
+from northwind_observability.telemetry import configure_telemetry, flush_telemetry
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Builds the app. Settings are read from the environment unless given (tests)."""
     settings = settings or Settings()
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    # Both are no-ops if already configured (a test runner's logging, in-memory
+    # telemetry providers installed by tests).
+    configure_logging("northwind-backoffice", settings.log_level, settings.log_format)
+    configure_telemetry("northwind-backoffice", __version__, settings.otel_exporter_otlp_endpoint)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -52,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if redis is not None:
                 await redis.aclose()
             await engine.dispose()
+            flush_telemetry()
 
     # No CORS middleware: only other services call the backoffice, never browsers.
     app = FastAPI(title="Northwind Backoffice", version=__version__, lifespan=lifespan)

@@ -73,3 +73,18 @@ def test_rejects_any_two_equal_tokens(first: str, second: str) -> None:
     with pytest.raises(ValidationError, match="must all differ") as excinfo:
         Settings.model_validate(values)
     assert values[first] not in str(excinfo.value)
+
+
+def test_reads_the_unprefixed_otlp_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The standard OpenTelemetry name is shared by every service, so it has no prefix.
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setenv("BACKOFFICE_LOG_FORMAT", "text")
+    settings = Settings(
+        _env_file=None,
+        database_url=DB_URL,
+        agent_token=AGENT,
+        admin_token=ADMIN,
+        provisioner_token=PROVISIONER,
+    )
+    assert settings.otel_exporter_otlp_endpoint == "http://127.0.0.1:4318"
+    assert settings.log_format == "text"

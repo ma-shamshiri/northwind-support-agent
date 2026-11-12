@@ -12,13 +12,20 @@ required-version = ">=0.13.7"
 constraint-dependencies = ["regex<=2026.9.29"]
 
 [tool.uv.workspace]
-members = ["packages/agent_core", "packages/knowledge", "services/api", "services/backoffice"]
+members = [
+    "packages/agent_core",
+    "packages/knowledge",
+    "packages/observability",
+    "services/api",
+    "services/backoffice",
+]
 
 [tool.uv.sources]
 northwind-agent-core = { workspace = true }
 northwind-api = { workspace = true }
 northwind-backoffice = { workspace = true }
 northwind-knowledge = { workspace = true }
+northwind-observability = { workspace = true }
 
 [dependency-groups]
 # Installed by a plain `uv sync`. The members are listed so that every workspace
@@ -31,6 +38,7 @@ dev = [
     "northwind-api",
     "northwind-backoffice",
     "northwind-knowledge",
+    "northwind-observability",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -72,7 +80,13 @@ select = [
 
 [tool.ruff.lint.isort]
 # Workspace packages sort as first-party everywhere, including in tests.
-known-first-party = ["agent_core", "northwind_api", "northwind_backoffice", "northwind_knowledge"]
+known-first-party = [
+    "agent_core",
+    "northwind_api",
+    "northwind_backoffice",
+    "northwind_knowledge",
+    "northwind_observability",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest relies on plain assert statements.
@@ -90,6 +104,8 @@ files = [
     "packages/agent_core/tests",
     "packages/knowledge/src",
     "packages/knowledge/tests",
+    "packages/observability/src",
+    "packages/observability/tests",
     "services/api/migrations",
     "services/api/src",
     "services/api/tests",
@@ -102,6 +118,7 @@ files = [
 testpaths = [
     "packages/agent_core/tests",
     "packages/knowledge/tests",
+    "packages/observability/tests",
     "services/api/tests",
     "services/backoffice/tests",
 ]
