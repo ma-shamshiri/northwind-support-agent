@@ -176,3 +176,22 @@ async def test_other_canned_conversations_use_the_sandbox_data(
     events = await _ask(demo_client, scenario, message)
     [reply] = events[-1][1]["replies"]
     assert expected in reply["content"].lower()
+
+
+async def test_with_the_backoffice_down_the_demo_says_so_and_records_the_case(
+    settings: Settings, faults: Any, knowledge: Any
+) -> None:
+    app = create_app(
+        settings.model_copy(update={"agent_scripted_demo": True}),
+        backoffice_transport=faults.transport,
+        knowledge=knowledge,
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            auth, thread_id = await _conversation(client, "evening_disconnects")
+            await faults.set("down", target="*", mode="error", status_code=503, rate=1.0)
+            reply = _reply(await _say(client, auth, thread_id, "My internet drops every evening"))
+
+    assert reply["kind"] == "handoff"
+    assert "can't reach our account systems" in reply["content"]

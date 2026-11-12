@@ -322,6 +322,16 @@ def _special(earlier: list[BaseMessage], text: str) -> list[Step] | None:
     return None
 
 
+def _unavailable_reply(_: list[ToolMessage]) -> AIMessage:
+    return respond(
+        "I can't reach our account systems right now, so I can't check or change anything"
+        " on your account. I've recorded your case so a colleague can follow up. Please try"
+        " again in a little while.",
+        "handoff",
+        call_id=_id(),
+    )
+
+
 def next_step(messages: list[BaseMessage]) -> AIMessage:
     """The model's next response, from this turn's customer message, the model calls
     and tool results since it, and (for answers to a proposal) the turns before."""
@@ -330,6 +340,10 @@ def next_step(messages: list[BaseMessage]) -> AIMessage:
     text = turn[0].text.lower()
     results = [m for m in turn if isinstance(m, ToolMessage)]
     calls_so_far = sum(1 for m in turn if isinstance(m, AIMessage))
+    if any('status="unavailable"' in m.text for m in results):
+        # The scripts read tool data as if every call worked; with the backoffice down,
+        # answer as a real model is told to: say so, and that the case was recorded.
+        return _unavailable_reply(results)
     special = _special(messages[:start], text)
     if special is not None:
         return special[min(calls_so_far, len(special) - 1)](results)
