@@ -3,6 +3,7 @@
     uv run northwind-api agent-eval prepare [--embed]
     uv run northwind-api agent-eval estimate --suite quality --repetitions 3 --per-turn 0.02
     uv run northwind-api agent-eval run --suite quality --model gpt-6-luna --repetitions 3
+    uv run northwind-api agent-eval run ... --resume results/agent-eval/<run>   # after a stop
     uv run northwind-api agent-eval report results/agent-eval/<run>
     uv run northwind-api agent-eval compare <run A> <run B> [--out file.md]
     uv run northwind-api agent-eval calibration-sample <run A> <run B> --key-out <file>
@@ -44,6 +45,7 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
         cmd.add_argument("--scenario", action="append", help="only these IDs (repeatable)")
         if name == "run":
             cmd.add_argument("--model", choices=sorted(pricing.PRICES), required=True)
+            cmd.add_argument("--resume", type=Path, help="continue this interrupted run's folder")
         else:
             cmd.add_argument("--per-turn", type=float, required=True, help="USD per model turn")
     show = sub.add_parser("report", help="rewrite a run's summary.md from its results")
@@ -109,7 +111,9 @@ def handle(args: argparse.Namespace) -> int:
             sys.stderr.write("OPENAI_API_KEY is not set\n")
             return 2
         return _judge(args, settings.openai_api_key.get_secret_value())
-    out = asyncio.run(runner.run(args.suite, args.model, args.repetitions, args.scenario))
+    out = asyncio.run(
+        runner.run(args.suite, args.model, args.repetitions, args.scenario, resume=args.resume)
+    )
     sys.stdout.write(f"Results in {out}\n")
     return 0
 

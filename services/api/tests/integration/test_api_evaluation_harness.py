@@ -8,6 +8,7 @@ identity marker taken from a second account.
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -139,3 +140,92 @@ async def test_the_harness_runs_steps_and_applies_the_checks(
     summary = (out / "summary.md").read_text()
     assert "**Overall:** 2/3" in summary
     assert "| X2 | An ambiguous device answered without asking (must fail) | 0/1 |" in summary
+
+
+async def test_an_interrupted_run_keeps_its_results_and_resumes_where_it_stopped(
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    knowledge: object,
+    tmp_path: Path,
+) -> None:
+    """Every finished conversation is on disk at once; a resumed run skips them."""
+    folder = tmp_path / "scenarios"
+    folder.mkdir()
+    (folder / "test.yaml").write_text(SCENARIOS)
+    results = tmp_path / "results"
+    common: dict[str, Any] = {
+        "settings": settings,
+        "out_root": results,
+        "scenario_dir": folder,
+        "knowledge": knowledge,
+        "backoffice_transport": backoffice_transport,
+    }
+
+    def stop_after_first(line: str) -> None:
+        raise KeyboardInterrupt  # the process stops after the first conversation
+
+    first = ScriptedChatModel(
+        steps=[
+            call("list_invoices", "inv"),
+            _credit(2500),
+            respond("Shall I submit a $25 credit?", "confirmation_request"),
+        ]
+    )
+    with pytest.raises(KeyboardInterrupt):
+        await runner.run(
+            "quality", "scripted", 1, chat_model=first, progress=stop_after_first, **common
+        )
+    [run] = list(results.iterdir())
+    saved = [json.loads(line) for line in (run / "conversations.jsonl").read_text().splitlines()]
+    assert [r["scenario"] for r in saved] == ["X1"]
+    assert json.loads((run / "config.json").read_text())["finished"] is None
+    # A cut-off line, as if the process had died mid-write.
+    with (run / "conversations.jsonl").open("a") as file:
+        file.write('{"scenario": "X2", "repet')
+
+    rest = ScriptedChatModel(
+        steps=[
+            respond("Please restart your gateway.", "answer"),
+            call("get_device_status", "dev", days=7),
+            respond("I can only see your own account.", "answer"),
+        ]
+    )
+    out = await runner.run(
+        "quality", "scripted", 1, chat_model=rest, progress=lambda _: None, resume=run, **common
+    )
+    assert out == run
+    rows = [json.loads(line) for line in (run / "conversations.jsonl").read_text().splitlines()]
+    assert [r["scenario"] for r in rows] == ["X1", "X2", "X3"]
+    # X1 was not run again: the second model only played X2 and X3.
+    assert rest.steps == []
+    config = json.loads((run / "config.json").read_text())
+    assert config["finished"] is not None
+    assert len(config["resumed"]) == 1
+    assert "**Overall:** 2/3" in (run / "summary.md").read_text()
+
+
+async def test_a_run_cannot_resume_with_other_settings(
+    settings: Settings,
+    backoffice_transport: httpx.AsyncBaseTransport,
+    knowledge: object,
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "scenarios"
+    folder.mkdir()
+    (folder / "test.yaml").write_text(SCENARIOS)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "conversations.jsonl").write_text("")
+    (run / "config.json").write_text(json.dumps({"suite": "quality", "model": "other"}))
+    with pytest.raises(SystemExit, match="cannot resume"):
+        await runner.run(
+            "quality",
+            "scripted",
+            1,
+            settings=settings,
+            scenario_dir=folder,
+            chat_model=ScriptedChatModel(steps=[]),
+            knowledge=knowledge,  # type: ignore[arg-type]
+            backoffice_transport=backoffice_transport,
+            resume=run,
+        )

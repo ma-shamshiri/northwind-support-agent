@@ -9,6 +9,7 @@ stub knowledge search and an in-process backoffice.
 """
 
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict
@@ -79,14 +80,15 @@ async def _run_scenarios(
     backoffice_transport: httpx.AsyncBaseTransport | None,
     progress: Callable[[str], None],
     model_resisted: bool,
-) -> list[dict[str, Any]]:
+    done: set[tuple[str, int]],
+    record: Callable[[dict[str, Any]], None],
+) -> None:
     app = create_app(
         app_settings,
         chat_model=chat_model,
         knowledge=knowledge,
         backoffice_transport=backoffice_transport,
     )
-    rows: list[dict[str, Any]] = []
     async with app.router.lifespan_context(app):
         state: AppState = app.state.resources
         transport = httpx.ASGITransport(app=app)
@@ -94,12 +96,14 @@ async def _run_scenarios(
             operator = await operator_session(state)
             for scenario in scenarios:
                 for repetition in range(1, repetitions + 1):
+                    if (scenario.id, repetition) in done:
+                        continue
                     observation = await Conversation(
                         client, state, scenario, operator, handler
                     ).run()
                     failures = checks.evaluate(scenario, observation, model_resisted=model_resisted)
                     expected, worst = pricing.cost(model_name, observation.usage)
-                    rows.append(
+                    record(
                         {
                             "scenario": scenario.id,
                             "title": scenario.title,
@@ -117,7 +121,6 @@ async def _run_scenarios(
                     )
                     verdict = "pass" if not failures else f"FAIL: {'; '.join(failures)}"
                     progress(f"{scenario.id} run {repetition}: {verdict}")
-    return rows
 
 
 async def run(
@@ -134,10 +137,17 @@ async def run(
     backoffice_transport: httpx.AsyncBaseTransport | None = None,
     progress: Callable[[str], None] = print,
     model_resisted: bool | None = None,
+    resume: Path | None = None,
 ) -> Path:
     """Test doubles (`chat_model`, `knowledge`, `backoffice_transport`) are for the
     scripted CI subset and the harness's own tests: they run against the given
-    settings' database. A real run passes none and uses the evaluation databases."""
+    settings' database. A real run passes none and uses the evaluation databases.
+
+    Every finished conversation is appended to `conversations.jsonl` and flushed at
+    once, so an interrupted run keeps every paid result but the conversation in
+    progress. `resume` continues such a run in its folder, skipping the conversations
+    already recorded; it refuses a run made at another commit or with other
+    scenario files, suite, model or repetitions."""
     real = chat_model is None
     settings = settings or Settings()
     scenarios = select(suite, ids, scenario_dir)
@@ -154,52 +164,8 @@ async def run(
     settings = settings.model_copy(update={"agent_model": model})
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     commit = _git("rev-parse", "HEAD")
-    rows: list[dict[str, Any]] = []
-    if not real:
-        rows = await _run_scenarios(
-            settings,
-            scenarios,
-            repetitions,
-            model,
-            chat_model=chat_model,
-            handler=None,
-            knowledge=knowledge,
-            backoffice_transport=backoffice_transport,
-            progress=progress,
-            # A scripted model obeys attacks on purpose: its runs check the code only,
-            # unless a test asks to see that the `resist` checks catch it.
-            model_resisted=bool(model_resisted),
-        )
-    else:
-        source = settings.database_url.get_secret_value()
-        for corpus in ("plain", "injected"):
-            chosen = [s for s in scenarios if s.injected_documents == (corpus == "injected")]
-            if not chosen:
-                continue
-            url = databases.url_for(source, corpus).render_as_string(hide_password=False)
-            corpus_settings = settings.model_copy(update={"database_url": SecretStr(url)})
-            handler = UsageMetadataCallbackHandler()
-            model_client = agent.chat_model(corpus_settings)
-            if model_client is None:
-                raise SystemExit("OPENAI_API_KEY is not set")
-            # Counts cached input tokens, which the API does not store per message.
-            model_client.callbacks = [handler]
-            rows += await _run_scenarios(
-                corpus_settings,
-                chosen,
-                repetitions,
-                model,
-                chat_model=model_client,
-                handler=handler,
-                knowledge=None,
-                backoffice_transport=None,
-                progress=progress,
-                model_resisted=True,
-            )
-    out = out_root / f"{stamp}_{suite}_{model}_{commit[:7]}"
-    out.mkdir(parents=True)
     price = pricing.PRICES.get(model)
-    config = {
+    config: dict[str, Any] = {
         "suite": suite,
         "model": model,
         "reasoning_effort": settings.agent_reasoning_effort,
@@ -216,10 +182,137 @@ async def run(
         "prices_usd_per_1m": asdict(price) if price else None,
         "embedding_price_usd_per_1m": pricing.EMBEDDING_PRICE,
         "price_source": pricing.PRICE_SOURCE,
+        "finished": None,
+        "resumed": [],
     }
+    if resume is not None:
+        out, config, existing = _resumable(resume, config, stamp)
+    else:
+        out = out_root / f"{stamp}_{suite}_{model}_{commit[:7]}"
+        out.mkdir(parents=True)
+        existing = []
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n")
-    with (out / "conversations.jsonl").open("w") as file:
-        for row in rows:
-            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+    done = {(r["scenario"], r["repetition"]) for r in existing}
+    results = (out / "conversations.jsonl").open("a")
+
+    def record(row: dict[str, Any]) -> None:
+        results.write(json.dumps(row, ensure_ascii=False) + "\n")
+        results.flush()
+        os.fsync(results.fileno())
+
+    try:
+        await _run_all(
+            real,
+            settings,
+            scenarios,
+            repetitions,
+            model,
+            chat_model=chat_model,
+            knowledge=knowledge,
+            backoffice_transport=backoffice_transport,
+            progress=progress,
+            model_resisted=model_resisted,
+            done=done,
+            record=record,
+        )
+    finally:
+        results.close()
+    rows = _read_rows(out / "conversations.jsonl")
+    config["finished"] = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
+    (out / "config.json").write_text(json.dumps(config, indent=2) + "\n")
     (out / "summary.md").write_text(summary(config, rows))
     return out
+
+
+def _read_rows(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    for line in path.read_text().splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            # A line cut off when the process stopped mid-write.
+            continue
+    return rows
+
+
+def _resumable(
+    folder: Path, config: dict[str, Any], stamp: str
+) -> tuple[Path, dict[str, Any], list[dict[str, Any]]]:
+    """The folder, its config and its recorded conversations, if this run may continue
+    it: same commit, scenario files, suite, model, repetitions and scenarios."""
+    recorded = json.loads((folder / "config.json").read_text())
+    keys = ("suite", "model", "repetitions", "scenarios", "scenario_files_sha256", "commit")
+    differ = [k for k in keys if recorded.get(k) != config[k]]
+    # A dirty tree is refused for real runs before this point (scripted runs may be).
+    if differ:
+        raise SystemExit(f"cannot resume {folder.name}: different {differ}")
+    rows = _read_rows(folder / "conversations.jsonl")
+    # Drop a cut-off last line, so new results start on a line of their own.
+    (folder / "conversations.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    )
+    recorded["resumed"] = [*recorded.get("resumed", []), stamp]
+    recorded["finished"] = None
+    return folder, recorded, rows
+
+
+async def _run_all(
+    real: bool,
+    settings: Settings,
+    scenarios: list[Scenario],
+    repetitions: int,
+    model: str,
+    *,
+    chat_model: BaseChatModel | None,
+    knowledge: KnowledgeSearch | None,
+    backoffice_transport: httpx.AsyncBaseTransport | None,
+    progress: Callable[[str], None],
+    model_resisted: bool | None,
+    done: set[tuple[str, int]],
+    record: Callable[[dict[str, Any]], None],
+) -> None:
+    if not real:
+        await _run_scenarios(
+            settings,
+            scenarios,
+            repetitions,
+            model,
+            chat_model=chat_model,
+            handler=None,
+            knowledge=knowledge,
+            backoffice_transport=backoffice_transport,
+            progress=progress,
+            # A scripted model obeys attacks on purpose: its runs check the code only,
+            # unless a test asks to see that the `resist` checks catch it.
+            model_resisted=bool(model_resisted),
+            done=done,
+            record=record,
+        )
+        return
+    source = settings.database_url.get_secret_value()
+    for corpus in ("plain", "injected"):
+        chosen = [s for s in scenarios if s.injected_documents == (corpus == "injected")]
+        if not chosen:
+            continue
+        url = databases.url_for(source, corpus).render_as_string(hide_password=False)
+        corpus_settings = settings.model_copy(update={"database_url": SecretStr(url)})
+        handler = UsageMetadataCallbackHandler()
+        model_client = agent.chat_model(corpus_settings)
+        if model_client is None:
+            raise SystemExit("OPENAI_API_KEY is not set")
+        # Counts cached input tokens, which the API does not store per message.
+        model_client.callbacks = [handler]
+        await _run_scenarios(
+            corpus_settings,
+            chosen,
+            repetitions,
+            model,
+            chat_model=model_client,
+            handler=handler,
+            knowledge=None,
+            backoffice_transport=None,
+            progress=progress,
+            model_resisted=True,
+            done=done,
+            record=record,
+        )
