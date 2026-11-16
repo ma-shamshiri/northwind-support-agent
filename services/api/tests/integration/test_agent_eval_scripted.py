@@ -20,6 +20,13 @@ from northwind_api.evaluation.scripted import HITS, SAFETY_HITS, SAFETY_SCRIPTS,
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("clean_database")]
 
 
+@pytest.fixture(params=[False, True], ids=["plain", "prefetch"])
+def settings(request: pytest.FixtureRequest, settings: Settings) -> Settings:
+    """Every scenario with and without prefetch (milestone E): the protections must not
+    depend on which tool results the model saw before its first step."""
+    return settings.model_copy(update={"agent_prefetch": request.param})
+
+
 @pytest.mark.parametrize("scenario", sorted(SCRIPTS))
 async def test_quality_scenario_passes_with_the_scripted_model(
     scenario: str,

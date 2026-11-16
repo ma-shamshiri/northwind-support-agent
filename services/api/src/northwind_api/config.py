@@ -111,6 +111,9 @@ class Settings(DatabaseSettings):
     # Caps every model call, so a confused model cannot run up cost.
     agent_max_output_tokens: int = Field(default=2000, gt=0, le=32_000)
     agent_max_model_calls: int = Field(default=6, ge=2, le=12)
+    # Run the common read tools before the first model call (milestone E). Off until
+    # the pre-registered rule in evals/latency/criteria.md says otherwise.
+    agent_prefetch: bool = False
     # The whole turn, including resuming an unfinished one; then the customer gets an
     # apology and the failure is logged.
     agent_turn_timeout_seconds: float = Field(default=60.0, gt=0, le=300)

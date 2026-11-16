@@ -33,6 +33,7 @@ import dataclasses
 import json
 import logging
 import time
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -47,6 +48,7 @@ from langchain_core.messages import (
     BaseMessage,
     HumanMessage,
     SystemMessage,
+    ToolCall,
     ToolMessage,
     message_chunk_to_message,
 )
@@ -104,6 +106,9 @@ class AgentLimits:
     # Retries of the primary model after a transient failure, when there is no
     # fallback to turn to (router.py).
     model_max_retries: int = 1
+    # Run PREFETCH_TOOLS before the first model call (milestone E latency work,
+    # evals/latency/criteria.md): saves the call that would only choose them.
+    prefetch: bool = False
 
     @property
     def recursion_limit(self) -> int:
@@ -155,6 +160,28 @@ class AgentState(TypedDict):
     # The case recorded in code when the backoffice was unavailable in this turn, so
     # the customer is never left with a pretended action and nobody following up.
     degraded_handoff: NotRequired[str | None]
+    # Whether prepare ran PREFETCH_TOOLS for this turn.
+    prefetched: NotRequired[bool]
+
+
+# Read tools that most customer questions start with (results/latency/README.md), run
+# by code before the first model call when prefetch is on. Their results enter the
+# conversation as the model's own tool calls would: the tool role, the same executor,
+# citations and evidence. Reads only: nothing here changes anything.
+PREFETCH_TOOLS = (
+    "get_account_summary",
+    "list_invoices",
+    "check_outages",
+    "list_appointments",
+    "search_knowledge",
+)
+PREFETCH_NOTE = (
+    "Before your first step, the system ran get_account_summary, list_invoices,"
+    " check_outages, list_appointments and search_knowledge (with the customer's message"
+    " as the query) for this message: their results are above. Use them, and call a tool"
+    " only for what they do not cover."
+)
+_QUERY_LIMIT = 300  # SearchKnowledge.query's maximum length
 
 
 def _tool_definition(name: str, schema: type[Any]) -> dict[str, Any]:
@@ -222,14 +249,18 @@ def build_graph(
     async def prepare(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
         ctx = runtime.context
         overview = await ctx.actions.overview() if ctx.actions is not None else []
+        prefetch = _prefetch_calls(state, overview) if limits.prefetch else None
         return {
+            "messages": [prefetch] if prefetch is not None else [],
+            "prefetched": prefetch is not None,
+            # Prefetched calls run in the tools node, past the gate: reads only.
+            "pending": {c["id"] or "": None for c in prefetch.tool_calls} if prefetch else {},
             "turn_start": len(state["messages"]) - 1,
             "model_calls": 0,
             "sources": {},
             "action_events": [],
             "action_note": _action_note(overview),
             "write_keys": {},
-            "pending": {},
             "reply": None,
             "stop_reason": None,
             "usage": _no_usage(),
@@ -250,6 +281,8 @@ def build_graph(
         system = [SystemMessage(SYSTEM_PROMPT)]
         if state.get("action_note"):
             system.append(SystemMessage(state["action_note"]))
+        if state.get("prefetched"):
+            system.append(SystemMessage(PREFETCH_NOTE))
         if budget is not None:
             # Before every call, not once per turn: a long turn cannot run past a
             # budget or a kill switch that triggered while it ran.
@@ -451,12 +484,33 @@ def build_graph(
     builder.add_node("tools", traced_node("tools", tools))
     builder.add_node("finalize", traced_node("finalize", finalize))
     builder.add_edge(START, "prepare")
-    builder.add_edge("prepare", "agent")
+    builder.add_conditional_edges(
+        "prepare", lambda state: "tools" if state.get("prefetched") else "agent", ["tools", "agent"]
+    )
     builder.add_conditional_edges("agent", after_agent, ["policy_gate", "finalize"])
     builder.add_edge("policy_gate", "tools")
     builder.add_edge("tools", "agent")
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=checkpointer)
+
+
+def _prefetch_calls(state: AgentState, overview: list[ActionView]) -> AIMessage | None:
+    """The prefetch as an assistant tool-call message, or None when it must not run.
+
+    Not while a request waits for the customer's answer: a confirmation must be the
+    model's first step, before it reads any document or tool result of the turn, so
+    that only the customer's words can lead to one (`_decide`).
+    """
+    if any(view.status == "proposed" for view in overview):
+        return None
+    message = state["messages"][-1]
+    if not isinstance(message, HumanMessage) or not message.text.strip():
+        return None
+    calls: list[ToolCall] = []
+    for name in PREFETCH_TOOLS:
+        args = {"query": message.text.strip()[:_QUERY_LIMIT]} if name == "search_knowledge" else {}
+        calls.append(ToolCall(name=name, args=args, id=f"prefetch_{uuid.uuid4().hex}"))
+    return AIMessage(content="", tool_calls=calls)
 
 
 def _action_note(overview: list[ActionView]) -> str:

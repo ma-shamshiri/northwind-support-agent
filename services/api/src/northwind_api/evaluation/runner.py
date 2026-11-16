@@ -177,6 +177,7 @@ async def run(
         "reasoning_effort": settings.agent_reasoning_effort,
         "max_output_tokens": settings.agent_max_output_tokens,
         "max_model_calls": settings.agent_max_model_calls,
+        "prefetch": settings.agent_prefetch,
         "prompt_version": PROMPT_VERSION,
         "repetitions": repetitions,
         "scenarios": [s.id for s in scenarios],

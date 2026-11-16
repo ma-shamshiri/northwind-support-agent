@@ -71,6 +71,7 @@ def limits(settings: Settings) -> AgentLimits:
         max_model_calls=settings.agent_max_model_calls,
         model_timeout_seconds=settings.agent_model_timeout_seconds,
         model_max_retries=settings.agent_model_max_retries,
+        prefetch=settings.agent_prefetch,
     )
 
 
