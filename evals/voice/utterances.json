@@ -1,0 +1,15 @@
+{
+  "scenario": "evening_disconnects",
+  "voice": "cedar",
+  "turns": [
+    "Hi. My internet keeps dropping in the evenings. What can I try myself?",
+    "Is there an outage in my area right now?",
+    "Can a technician come and check my line?",
+    "The first time you mentioned works for me.",
+    "Yes, please go ahead.",
+    "When is the technician coming?",
+    "What does my plan cost each month?",
+    "How do I restart my gateway safely?"
+  ],
+  "interruption": "Sorry, stop there. That's all I needed, thank you."
+}

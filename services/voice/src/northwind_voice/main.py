@@ -37,6 +37,7 @@ from northwind_voice.providers import speech
 logger = logging.getLogger(__name__)
 
 GREETING = "Hello, this is Northwind Fiber support. How can I help?"
+METRICS_PREFIX = "voice turn metrics"
 
 
 class NorthwindVoiceAgent(Agent):
@@ -92,11 +93,10 @@ async def entry(ctx: JobContext) -> None:
         item = event.item
         if not isinstance(item, llm.ChatMessage):
             return
-        # Per-turn latency per stage (LiveKit's metrics), for the voice measurement
-        # (decision 45); never the text itself.
-        logger.info(
-            "voice turn item", extra={"role": item.role, "metrics": dict(item.metrics or {})}
-        )
+        # Per-turn latency per stage (LiveKit's metrics: numbers only, never the text),
+        # read by evals/voice/measure.py against the budget (decision 45).
+        numbers = {k: v for k, v in dict(item.metrics or {}).items() if isinstance(v, int | float)}
+        logger.info("%s %s", METRICS_PREFIX, json.dumps({"role": item.role} | numbers))
         if item.role == "assistant":
             task = asyncio.create_task(
                 reporter.report(item.text_content or "", interrupted=bool(item.interrupted))
