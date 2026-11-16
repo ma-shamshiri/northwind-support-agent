@@ -24,21 +24,27 @@ from northwind_api.evaluation.latency import breakdown, parse_trace, render
 TEMPO = "/api/datasources/proxy/uid/tempo"
 # Tempo's search window: the run happened at most this long ago.
 SEARCH_HOURS = 48
+SEARCH_ATTEMPTS = 6
 
 
 def _fetch(client: httpx.Client, turn_id: str) -> dict[str, Any]:
-    now = int(time.time())
-    found = client.get(
-        f"{TEMPO}/api/search",
-        params={
-            "q": f'{{ span.northwind.turn.id = "{turn_id}" }}',
-            "start": now - SEARCH_HOURS * 3600,
-            "end": now,
-            "limit": 5,
-        },
-    )
-    found.raise_for_status()
-    traces = found.json().get("traces", [])
+    # Tempo makes a trace searchable some seconds after its spans arrive.
+    for attempt in range(SEARCH_ATTEMPTS):
+        now = int(time.time())
+        found = client.get(
+            f"{TEMPO}/api/search",
+            params={
+                "q": f'{{ span.northwind.turn.id = "{turn_id}" }}',
+                "start": now - SEARCH_HOURS * 3600,
+                "end": now,
+                "limit": 5,
+            },
+        )
+        found.raise_for_status()
+        traces = found.json().get("traces", [])
+        if traces or attempt == SEARCH_ATTEMPTS - 1:
+            break
+        time.sleep(5)
     if len(traces) != 1:
         raise RuntimeError(f"turn {turn_id}: {len(traces)} traces found")
     trace = client.get(f"{TEMPO}/api/traces/{traces[0]['traceID']}")

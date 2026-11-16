@@ -216,35 +216,34 @@ def render(rows: Iterable[TurnBreakdown]) -> str:
         lines.append(f"| {label} | {p50:.2f} | {p95:.2f} | {share:.0%} |")
     calls = [c for t in turns for c in t.calls]
     before = [t.calls_before_text for t in turns]
-    lines += ["", f"Turns: {len(turns)}; with reply text: {len(timed)}."]
+    notes = [f"Turns: {len(turns)}; with reply text: {len(timed)}."]
     if before:
-        lines.append(
+        notes.append(
             f"Model calls started before the first text: mean {sum(before) / len(before):.2f},"
             f" max {max(before)}; model calls in total: {len(calls)}."
         )
-    if calls:
-        chunked = [c.to_first_chunk for c in calls if c.to_first_chunk is not None]
-        input_tokens = sum(c.input_tokens for c in calls)
+    chunked = [c.to_first_chunk for c in calls if c.to_first_chunk is not None]
+    if chunked:
+        durations = [c.seconds for c in calls]
+        notes.append(
+            f"Per call: duration p50 {percentile(durations, 0.5):.2f} s"
+            f" (p95 {percentile(durations, 0.95):.2f} s); time to first chunk p50"
+            f" {percentile(chunked, 0.5):.2f} s (p95 {percentile(chunked, 0.95):.2f} s)."
+        )
+    input_tokens = sum(c.input_tokens for c in calls)
+    if input_tokens:
         cached = sum(c.cached_input_tokens for c in calls)
-        lines += [
-            f"Per call: duration p50 {percentile([c.seconds for c in calls], 0.5):.2f} s,"
-            f" time to first chunk p50 {percentile(chunked, 0.5):.2f} s."
-            if chunked
-            else "",
+        notes.append(
             f"Per call: input tokens mean {input_tokens / len(calls):.0f}"
             f" ({cached / input_tokens:.0%} cached), output mean"
             f" {sum(c.output_tokens for c in calls) / len(calls):.0f}, of which reasoning mean"
             f" {sum(c.reasoning_tokens for c in calls) / len(calls):.0f}."
-            if input_tokens
-            else "",
-        ]
+        )
+    if calls:
         steps: dict[str, int] = {}
         for call in calls:
             for name in call.tool_calls or ("(no tool call)",):
                 steps[name] = steps.get(name, 0) + 1
-        lines.append(
-            "Steps chosen: "
-            + ", ".join(f"{n} {c}" for n, c in sorted(steps.items(), key=lambda i: -i[1]))
-            + "."
-        )
-    return "\n".join(line for line in lines if line != "") + "\n"
+        ordered = sorted(steps.items(), key=lambda item: -item[1])
+        notes.append("Steps chosen: " + ", ".join(f"{n} {c}" for n, c in ordered) + ".")
+    return "\n".join(lines) + "\n\n" + "\n".join(notes) + "\n"
