@@ -31,6 +31,16 @@ MESSAGES = (
     "Is anything wrong with my connection right now?",
     "Do I have a technician visit coming up?",
 )
+# With --knowledge (milestone E latency runs): one troubleshooting or policy question
+# per scenario, answered from the knowledge base, after the four account questions.
+# The SLO measurement itself stays the 20 account turns above.
+KNOWLEDGE_MESSAGES = (
+    "My Wi-Fi is weak in the upstairs bedroom. What can I try?",
+    "How do I restart my gateway without losing my settings?",
+    "What does the service credit policy say about outages?",
+    "What happens if I miss a technician appointment?",
+    "What do the lights on my fibre terminal mean?",
+)
 # Below the default rate limit of a burst of 6 and 3 per minute per session.
 PAUSE_SECONDS = 2.0
 
@@ -79,15 +89,18 @@ def _percentile(values: list[float], share: float) -> float:
     return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
 
 
-async def run(api: str) -> list[dict[str, Any]]:
+async def run(api: str, *, knowledge: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     async with httpx.AsyncClient(base_url=api) as client:
-        for scenario in SCENARIOS:
+        for number, scenario in enumerate(SCENARIOS):
             created = await client.post("/v1/sessions/demo", json={"scenario": scenario})
             created.raise_for_status()
             auth = {"Authorization": f"Bearer {created.json()['token']}"}
             thread = (await client.post("/v1/threads", json={}, headers=auth)).json()["id"]
-            for index, content in enumerate(MESSAGES):
+            messages = list(MESSAGES)
+            if knowledge:
+                messages.append(KNOWLEDGE_MESSAGES[number])
+            for index, content in enumerate(messages):
                 result = await _turn(client, auth, thread, content)
                 row = {"scenario": scenario, "message": index} | result
                 rows.append(row)
@@ -122,9 +135,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--api", default="http://127.0.0.1:8000")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--knowledge", action="store_true", help="add 5 knowledge turns")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
-    write(args.out, asyncio.run(run(args.api)))
+    write(args.out, asyncio.run(run(args.api, knowledge=args.knowledge)))
 
 
 if __name__ == "__main__":
