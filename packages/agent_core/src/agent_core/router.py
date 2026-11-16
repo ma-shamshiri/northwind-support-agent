@@ -92,6 +92,9 @@ class CallUsage:
     # Part of input_tokens served from the provider's prompt cache.
     cached_input_tokens: int = 0
     output_tokens: int = 0
+    # Part of output_tokens the model spent reasoning before it wrote anything visible:
+    # they are generated (and paid for) before the first tool call or reply text.
+    reasoning_tokens: int = 0
     cost_usd: float = 0.0
 
 
@@ -111,10 +114,12 @@ def call_usage(message: AIMessage, model: str) -> CallUsage:
     if not metadata:
         return CallUsage()
     cached = metadata.get("input_token_details", {}).get("cache_read", 0) or 0
+    reasoning = metadata.get("output_token_details", {}).get("reasoning", 0) or 0
     return CallUsage(
         input_tokens=metadata["input_tokens"],
         cached_input_tokens=cached,
         output_tokens=metadata["output_tokens"],
+        reasoning_tokens=reasoning,
         cost_usd=pricing.call_cost(
             model, metadata["input_tokens"], cached, metadata["output_tokens"]
         ),
@@ -346,7 +351,11 @@ class ModelRouter:
                     "gen_ai.usage.input_tokens": usage.input_tokens,
                     "gen_ai.usage.cache_read.input_tokens": usage.cached_input_tokens,
                     "gen_ai.usage.output_tokens": usage.output_tokens,
+                    "gen_ai.usage.reasoning.output_tokens": usage.reasoning_tokens,
                     "northwind.cost_usd": usage.cost_usd,
+                    # Tool names only (never arguments): which step the call chose,
+                    # so a trace shows how many calls came before the reply.
+                    "northwind.response.tool_calls": [c["name"] for c in message.tool_calls],
                 }
             )
             return message

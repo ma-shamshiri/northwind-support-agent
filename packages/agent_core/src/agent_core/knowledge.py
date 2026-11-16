@@ -13,6 +13,7 @@ and every such search is counted (`degraded.events`, mode `retrieval_keyword`).
 import asyncio
 import logging
 
+from opentelemetry.trace import SpanKind
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agent_core.context import KnowledgeHit, KnowledgeResult
@@ -22,6 +23,7 @@ from agent_core.resilience import (
     DeadlineExceededError,
     call_timeout,
 )
+from agent_core.telemetry import tracer
 from northwind_knowledge.documents import slugify
 from northwind_knowledge.embeddings import EmbeddingProvider
 from northwind_knowledge.retrieval import Method, RetrievalConfig, RetrievedChunk, search
@@ -60,8 +62,18 @@ class KnowledgeRetriever:
     async def search(self, query: str) -> KnowledgeResult:
         try:
             self._breaker.before_call()
-            async with asyncio.timeout(call_timeout(EMBEDDING_TIMEOUT_SECONDS)):
-                embedded = await self._embeddings.embed([query])
+            # Its own span: the embedding call is not an instrumented HTTP client, and
+            # the latency breakdown needs it apart from the database search.
+            with tracer.start_as_current_span(
+                "embeddings",
+                kind=SpanKind.CLIENT,
+                attributes={
+                    "gen_ai.operation.name": "embeddings",
+                    "gen_ai.request.model": self._embeddings.model,
+                },
+            ):
+                async with asyncio.timeout(call_timeout(EMBEDDING_TIMEOUT_SECONDS)):
+                    embedded = await self._embeddings.embed([query])
         except Exception as exc:
             # Any failure of the embedding call, including an open breaker and a turn
             # with no time left: the database is still there, so keyword search is.

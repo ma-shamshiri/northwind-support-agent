@@ -409,8 +409,12 @@ class TurnRunner:
             elif isinstance(event, ReplyDelta):
                 if first_text:
                     first_text = False
-                    metrics.time_to_first_token.record(
-                        time.monotonic() - started, {"trigger": trigger}
+                    elapsed = time.monotonic() - started
+                    metrics.time_to_first_token.record(elapsed, {"trigger": trigger})
+                    # Also on the turn's span, so one trace shows it (the histogram
+                    # alone cannot be joined to a turn).
+                    trace.get_current_span().set_attribute(
+                        "northwind.turn.time_to_first_text_ms", round(elapsed * 1000)
                     )
                 await self._buffer.publish(turn_id, attempt, "reply.delta", text=event.text)
 

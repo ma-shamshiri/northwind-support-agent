@@ -43,6 +43,7 @@ async def test_one_turn_is_one_trace_with_tokens_and_cost(
 ) -> None:
     chat_model.model_name = "gpt-6.1-sol"
     chat_model.cached_input_tokens = 40
+    chat_model.reasoning_tokens = 6
     chat_model.steps += [
         call("get_account_summary", "acc"),
         respond("Your account is active.", call_id="r1"),
@@ -101,6 +102,20 @@ async def test_one_turn_is_one_trace_with_tokens_and_cost(
         cost = pricing.call_cost("gpt-6.1-sol", *tokens)
         assert attributes["northwind.cost_usd"] == pytest.approx(cost)
         expected_cost += cost
+        assert attributes["gen_ai.usage.reasoning.output_tokens"] == 6
+        assert chat.events[0].name == "first_chunk"
+    # Which step each call chose, and where the reply started (the latency breakdown).
+    chats.sort(key=lambda span: span.start_time or 0)
+    assert [c.attributes["northwind.response.tool_calls"] for c in chats if c.attributes] == [
+        ("get_account_summary",),
+        ("respond",),
+    ]
+    assert [e.name for e in chats[0].events] == ["first_chunk"]
+    assert [e.name for e in chats[1].events] == ["first_chunk", "reply_started"]
+    assert turn.attributes is not None
+    first_text = turn.attributes["northwind.turn.time_to_first_text_ms"]
+    assert isinstance(first_text, int)
+    assert first_text >= 0
 
     # The stored reply carries the same totals.
     with db_engine.connect() as db:

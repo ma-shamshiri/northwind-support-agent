@@ -59,6 +59,7 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import StreamWriter
+from opentelemetry import trace
 from pydantic import ValidationError
 
 from agent_core import actions, gate, pricing
@@ -690,14 +691,22 @@ async def _call_model(
     names: dict[int, str] = {}
     arguments: dict[int, str] = {}
     replies: dict[int, ReplyStream] = {}
+    # Events on the router's `chat` span (current here): when the provider's first
+    # chunk arrived (time to first token, which includes any reasoning) and when the
+    # reply began, so a trace separates waiting from generating (milestone E).
+    span = trace.get_current_span()
     async for chunk in bound.astream(messages):
         if not isinstance(chunk, AIMessageChunk):
             # A model without streaming support returns the whole message at once.
             return chunk
+        if full is None:
+            span.add_event("first_chunk")
         full = chunk if full is None else full + chunk
         for part in chunk.tool_call_chunks:
             index = part.get("index") or 0
             if part.get("name"):
+                if part["name"] == RESPOND and names.get(index) != RESPOND:
+                    span.add_event("reply_started")
                 names[index] = part["name"] or ""
             arguments[index] = arguments.get(index, "") + (part.get("args") or "")
             if names.get(index) == RESPOND:

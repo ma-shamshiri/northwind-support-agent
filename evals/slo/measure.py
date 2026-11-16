@@ -2,8 +2,8 @@
 
     uv run python evals/slo/measure.py --api http://127.0.0.1:8000 --out results/slo/<name>
 
-PAID when the API uses a real model. Writes `turns.jsonl` (one line per turn: timings,
-status and reply kinds, no message text) and `summary.md`. The server-side TTFT
+PAID when the API uses a real model. Writes `turns.jsonl` (one line per turn: turn ID,
+timings, status and reply kinds, no message text) and `summary.md`. The server-side TTFT
 and turn duration come from the API's own metrics, read afterwards from Prometheus.
 """
 
@@ -40,6 +40,7 @@ async def _turn(
 ) -> dict[str, Any]:
     started = time.monotonic()
     first_delta: float | None = None
+    turn_id: str | None = None
     completed: dict[str, Any] | None = None
     event = ""
     async with client.stream(
@@ -54,12 +55,16 @@ async def _turn(
             if line.startswith("event: "):
                 event = line.removeprefix("event: ")
             elif line.startswith("data: "):
+                if event == "turn.started" and turn_id is None:
+                    turn_id = json.loads(line.removeprefix("data: ")).get("turn_id")
                 if event == "reply.delta" and first_delta is None:
                     first_delta = time.monotonic() - started
                 if event == "turn.completed":
                     completed = json.loads(line.removeprefix("data: "))
     replies = (completed or {}).get("replies", [])
     return {
+        # Joins the turn to its trace (evals/latency/breakdown.py) and its database rows.
+        "turn_id": turn_id,
         "http_status": status,
         "client_ttft_seconds": round(first_delta, 3) if first_delta is not None else None,
         "client_turn_seconds": round(time.monotonic() - started, 3),

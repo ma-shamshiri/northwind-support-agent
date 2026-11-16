@@ -126,6 +126,8 @@ class ScriptedChatModel(BaseChatModel):
     model_name: str = "scripted"
     # Part of the reported input tokens to report as served from the prompt cache.
     cached_input_tokens: int = Field(default=0, ge=0)
+    # Part of the reported output tokens to report as reasoning (hidden thinking).
+    reasoning_tokens: int = Field(default=0, ge=0, le=OUTPUT_TOKENS)
     _calls: list[ModelCall] = PrivateAttr(default_factory=list)
     _tools: list[str] = PrivateAttr(default_factory=list)
     _tool_choice: str | None = PrivateAttr(default=None)
@@ -203,6 +205,7 @@ class ScriptedChatModel(BaseChatModel):
             "output_tokens": OUTPUT_TOKENS,
             "total_tokens": input_tokens + OUTPUT_TOKENS,
             "input_token_details": {"cache_read": self.cached_input_tokens},
+            "output_token_details": {"reasoning": self.reasoning_tokens},
         }
         message.response_metadata = {"model_name": self.model_name}
         return message
