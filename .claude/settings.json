@@ -6,12 +6,8 @@
   },
   "permissions": {
     "ask": [
-      "Bash(git commit)",
-      "Bash(git commit *)",
       "Bash(git push)",
       "Bash(git push *)",
-      "Bash(git -c * commit*)",
-      "Bash(git -C * commit*)",
       "Bash(git -c * push*)",
       "Bash(git -C * push*)",
       "Bash(gh api)",
