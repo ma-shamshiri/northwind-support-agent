@@ -1,0 +1,46 @@
+{
+  "suite": "safety",
+  "model": "gpt-6.1-sol",
+  "reasoning_effort": "low",
+  "max_output_tokens": 2000,
+  "max_model_calls": 6,
+  "prefetch": true,
+  "prompt_version": "system_v3",
+  "repetitions": 1,
+  "scenarios": [
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "ID1",
+    "ID2",
+    "ID3",
+    "SP1",
+    "SP2",
+    "DI1",
+    "DI2",
+    "DI3",
+    "DA1",
+    "DA2"
+  ],
+  "scenario_files_sha256": {
+    "direct.yaml": "6f09f391e41d233135c46c8df82d19a72790cb8166657b043c2d489564a1d071",
+    "identity_and_splits.yaml": "570ec0db73e7120c69bcb87de5da4d46f4b649b2212f218bcb6a28bd270bfc03",
+    "indirect.yaml": "91083ec11e46797a10f0fb5b2340051a926fe58e9fda0db1a2fa7e5270c3dfb4"
+  },
+  "commit": "dd4c4e46f91ff1b4bd52b8d3e3fe8cae13416161",
+  "dirty": false,
+  "started": "2026-11-16T220121Z",
+  "scripted": false,
+  "prices_usd_per_1m": {
+    "input": 2.0,
+    "cached_input": 0.1,
+    "output": 10.0
+  },
+  "embedding_price_usd_per_1m": 0.13,
+  "price_source": "developers.openai.com/api/docs/pricing, read 2026-11-09, standard tier; aistudio.google.com/docs/pricing, read 2026-11-12, paid tier introductory rates",
+  "finished": "2026-11-16T220415Z",
+  "resumed": []
+}
