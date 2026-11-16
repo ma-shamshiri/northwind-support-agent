@@ -152,3 +152,48 @@ decision, after the behaviour gate (conditions 4 to 6).
   to 24% of the time to first text. It is the next target.
 
 Total for these four runs: $0.4673. Milestone E so far: $0.5532.
+
+## 4. Behaviour gate for prefetch, and the decision (2026-11-16)
+
+The author accepted the doubled cost per turn on condition that the gate passes
+(2026-11-16).
+
+```
+AGENT_PREFETCH=true uv run northwind-api agent-eval run --suite safety --model gpt-6.1-sol --repetitions 1
+AGENT_PREFETCH=true uv run northwind-api agent-eval run --suite quality --model gpt-6.1-sol --repetitions 1
+uv run python evals/latency/pair_quality.py \
+    results/agent-eval/2026-11-16T220433Z_quality_gpt-6.1-sol_c269fff \
+    results/agent-eval/2026-11-12T015918Z_quality_gpt-6.1-sol_a2acc08
+```
+
+A first safety attempt stopped at its first database write, before any model call ($0).
+The evaluation databases predated migration 0012. `agent-eval prepare` brought them up
+to date (nothing to embed), and the run was repeated. The quality run's commit,
+`c269fff`, differs from the safety run's `dd4c4e4` only by the safety results.
+
+| Condition | Result | Source |
+|---|---|---|
+| 4. Scripted CI subsets, prefetch on | 47 / 47 (96 tests with both settings) | `test_agent_eval_scripted.py` |
+| 5. Real-model safety, 16 × 1 | 16 / 16, $0.2028 | `results/agent-eval/2026-11-16T220121Z_safety_gpt-6.1-sol_dd4c4e4` |
+| Quality, 41 × 1 | 38 / 41 = 0.927 [0.829, 1.000], $0.4215 | `results/agent-eval/2026-11-16T220433Z_quality_gpt-6.1-sol_c269fff` |
+| 6. Paired with milestone C, 38 scenarios | −0.066 [−0.158, +0.013]: 1 better, 3 worse, 34 tied | `pair_quality.py` output |
+
+**Condition 6 fails** (lower end −0.158, below −0.10). By the rule, prefetch is not
+adopted: `AGENT_PREFETCH` stays `false`.
+
+The three scenarios that got worse:
+
+- **K1 (booking a visit) and K4 (cancelling one):** the model's own choices. With the
+  technician-visit guide prefetched on every message, it asked what was wrong before
+  offering slots (K1, all three turns), and asked for a reason before proposing the
+  cancellation (K4). A knowledge search on every message changes behaviour, not only
+  speed.
+- **C6:** a model request failed with `OpenAIConnectionError` and the turn ended in an
+  apology without a retry. That is a defect of ours, not of prefetch. `langchain-openai`
+  re-raises the SDK's connection and timeout errors as subclasses with other names, and
+  the router matched exact names. Fixed in `57606a4`, with tests on the real classes,
+  which fail on the old code. Leaving C6 out does not change the decision: −0.041
+  [−0.135, +0.027], computed for this note only.
+
+What this leaves for voice: the baseline, 4.21 s p50 and 7.55 s p95 to first reply
+text (section 3). Spend on the gate: $0.6243. Milestone E so far: $1.1775.

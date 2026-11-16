@@ -87,4 +87,10 @@ milestone's $3:
 
 ## Deviations
 
-None yet.
+- The author's cost decision was asked for before the gate rather than after it, to avoid paying for a gate whose result would not be used. Their answer: accept the cost if the gate passes.
+
+## Outcome (2026-11-16)
+
+Latency conditions 1 to 3 held; behaviour conditions 4 and 5 held; condition 6 failed
+(−0.066 [−0.158, +0.013]). Prefetch is not adopted. Details and sources:
+`results/latency/README.md`, section 4.
