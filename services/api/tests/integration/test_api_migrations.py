@@ -26,6 +26,7 @@ APP_TABLES = {
     "outbox_events",
     "processed_events",
     "notification_deliveries",
+    "voice_grants",
     "kb_documents",
     "kb_chunks",
     "kb_embeddings",

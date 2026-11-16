@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
@@ -197,6 +198,33 @@ class LoginSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class VoiceGrant(Base):
+    """The voice worker's credential for one call (milestone E, ADR 0009).
+
+    Issued to the thread's owner's session when a call starts; valid only for that
+    thread's voice routes, for at most VOICE_GRANT_TTL_SECONDS, and never beyond the
+    session it came from. Only the SHA-256 hash of the token is stored.
+    """
+
+    __tablename__ = "voice_grants"
+    __table_args__ = (
+        CheckConstraint("octet_length(token_hash) = 32", name="token_hash_is_sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), index=True
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("threads.id", ondelete="CASCADE"), index=True
+    )
+    room: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Thread(Base):
     __tablename__ = "threads"
     __table_args__ = (
@@ -249,6 +277,13 @@ class Message(Base):
             name="cost_fields_only_on_assistant",
         ),
         CheckConstraint("cached_input_tokens >= 0 AND cost_usd >= 0", name="cost_not_negative"),
+        CheckConstraint("channel IN ('text', 'voice')", name="channel_valid"),
+        # What the customer heard exists only for the agent's spoken replies.
+        CheckConstraint(
+            "(spoken_content IS NULL AND interrupted IS NULL)"
+            " OR (role = 'assistant' AND channel = 'voice')",
+            name="spoken_only_on_voice_replies",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -275,6 +310,15 @@ class Message(Base):
     # cache, and the expected cost in USD of the turn's model calls and embeddings.
     cached_input_tokens: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    # From milestone E: how the message was exchanged. A customer message's channel
+    # comes from the credential that posted it (a voice grant means voice), never from
+    # the request; the agent's replies take their turn's channel.
+    channel: Mapped[str] = mapped_column(Text, default="text", server_default="text")
+    # For spoken replies, reported by the voice worker after playback: the part the
+    # customer heard (a prefix of `content`) and whether they talked over the rest.
+    # NULL until reported, which counts as not heard.
+    spoken_content: Mapped[str | None] = mapped_column(Text)
+    interrupted: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class TurnTrigger(StrEnum):

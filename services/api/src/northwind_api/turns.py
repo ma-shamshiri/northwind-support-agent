@@ -110,12 +110,14 @@ def _assistant_message(
     outcome: TurnOutcome | None,
     citations: list[dict[str, str]] | None = None,
     action_request_id: str | None = None,
+    channel: str = "text",
 ) -> Message:
     usage = outcome.usage if outcome is not None else None
     return Message(
         thread_id=thread_id,
         role=MessageRole.ASSISTANT,
         content=content,
+        channel=channel,
         kind=kind,
         citations=citations,
         action_request_id=uuid.UUID(action_request_id) if action_request_id else None,
@@ -338,6 +340,8 @@ async def _store(
 ) -> TurnView:
     replies: list[Message] = []
     resumed_message: Message | None = None
+    # A spoken question gets a spoken answer: the replies take the turn's channel.
+    channel = user_message.channel if user_message is not None else "text"
     if resumed is not None:
         if resumed.reply is not None:
             resumed_message = _assistant_message(
@@ -347,10 +351,11 @@ async def _store(
                 resumed,
                 resumed.reply["citations"] or None,
                 resumed.reply.get("action_request_id"),
+                channel,
             )
         else:
             resumed_message = _assistant_message(
-                thread_id, RESUMED_WITHOUT_REPLY, "apology", resumed
+                thread_id, RESUMED_WITHOUT_REPLY, "apology", resumed, channel=channel
             )
         db.add(resumed_message)
         await db.flush()
@@ -363,13 +368,14 @@ async def _store(
             outcome,
             outcome.reply["citations"] or None,
             outcome.reply.get("action_request_id"),
+            channel,
         )
         status = TurnStatus.COMPLETED
     else:
         # Failed, timed out, abandoned, or the model stopped without a valid reply.
         limited = error in LIMIT_ERRORS
         reply = _assistant_message(
-            thread_id, LIMIT_REPLY if limited else APOLOGY, "apology", outcome
+            thread_id, LIMIT_REPLY if limited else APOLOGY, "apology", outcome, channel=channel
         )
         status = TurnStatus.FAILED
         error = error or (outcome.stop_reason if outcome is not None else "unknown")

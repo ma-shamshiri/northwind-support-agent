@@ -35,6 +35,16 @@ class Principal:
     # created before M5.
     backoffice_account_id: uuid.UUID | None
     scenario: str | None
+    # Set when the caller is the voice worker acting for this customer through a voice
+    # grant (voice.py): the one thread it may use, and the grant to end with the call.
+    voice_thread_id: uuid.UUID | None = None
+    voice_grant_id: uuid.UUID | None = None
+
+    @property
+    def channel(self) -> str:
+        """How this caller's messages are exchanged: from the credential, never the
+        request."""
+        return "voice" if self.voice_thread_id is not None else "text"
 
 
 @dataclass(frozen=True)

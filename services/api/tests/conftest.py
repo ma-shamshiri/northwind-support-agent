@@ -19,11 +19,13 @@ so a second conftest.py would clash with this one.
 """
 
 import asyncio
+import json
 import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -312,12 +314,36 @@ def knowledge() -> StubKnowledge:
     return StubKnowledge()
 
 
+class FakeRooms:
+    """The LiveKit server for tests: records dispatches, signs nothing real."""
+
+    url = "ws://livekit.test"
+
+    def __init__(self) -> None:
+        self.dispatches: list[tuple[str, dict[str, str]]] = []
+        self.fail = False
+
+    async def dispatch(self, room: str, metadata: str) -> None:
+        if self.fail:
+            raise ConnectionError("LiveKit unreachable")
+        self.dispatches.append((room, json.loads(metadata)))
+
+    def join_token(self, room: str, identity: str, ttl: timedelta) -> str:
+        return f"join:{room}:{identity}"
+
+
+@pytest.fixture
+def voice_rooms() -> FakeRooms:
+    return FakeRooms()
+
+
 @asynccontextmanager
 async def open_client(
     settings: Settings,
     backoffice_transport: httpx.AsyncBaseTransport,
     chat_model: ScriptedChatModel,
     knowledge: StubKnowledge,
+    voice_rooms: FakeRooms | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """In-process HTTP client. Runs the app's lifespan, which ASGITransport does not."""
     app = create_app(
@@ -325,6 +351,7 @@ async def open_client(
         backoffice_transport=backoffice_transport,
         chat_model=chat_model,
         knowledge=knowledge,
+        voice_rooms=voice_rooms,
     )
     async with app.router.lifespan_context(app):
         # raise_app_exceptions=False returns the app's own 500 response instead of
@@ -365,6 +392,7 @@ async def client(
     backoffice_transport: httpx.AsyncBaseTransport,
     chat_model: ScriptedChatModel,
     knowledge: StubKnowledge,
+    voice_rooms: FakeRooms,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    async with open_client(settings, backoffice_transport, chat_model, knowledge) as c:
+    async with open_client(settings, backoffice_transport, chat_model, knowledge, voice_rooms) as c:
         yield c

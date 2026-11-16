@@ -12,7 +12,15 @@ required-version = ">=0.13.7"
 # google-genai and google-auth (via langchain-google-genai, milestone D, 2026-11-12):
 # the newest releases are 1-6 days old (google-genai 3.0.0-3.2.0, google-auth 2.62.2);
 # stay on the last releases older than a week. Revisit in milestone F.
-constraint-dependencies = ["regex<=2026.9.29", "google-genai<3", "google-auth<=2.62.1"]
+# livekit-api and livekit-protocol (milestone E, 2026-11-16): 1.2.3 and 1.1.32 came
+# out on 2026-11-14; stay on 1.2.2 and 1.1.31. Revisit in milestone F.
+constraint-dependencies = [
+    "regex<=2026.9.29",
+    "google-genai<3",
+    "google-auth<=2.62.1",
+    "livekit-api<=1.2.2",
+    "livekit-protocol<=1.1.31",
+]
 
 [tool.uv.workspace]
 members = [

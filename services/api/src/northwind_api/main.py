@@ -29,11 +29,12 @@ from northwind_api.config import Settings
 from northwind_api.db import create_engine, create_session_factory
 from northwind_api.errors import install_error_handlers
 from northwind_api.limits import Limits, limit_settings
-from northwind_api.routes import client_config, health, operator, sessions, threads
+from northwind_api.routes import client_config, health, operator, sessions, threads, voice
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.state import AppState
 from northwind_api.turn_events import TurnEventBuffer
+from northwind_api.voice import LiveKitRooms, VoiceRooms
 from northwind_observability.logs import configure_logging
 from northwind_observability.metrics import observe_spend
 from northwind_observability.telemetry import (
@@ -60,6 +61,7 @@ async def resources(
     chat_model: BaseChatModel | None = None,
     knowledge: KnowledgeSearch | None = None,
     fallback_model: BaseChatModel | None = None,
+    voice_rooms: VoiceRooms | None = None,
 ) -> AsyncIterator[AppState]:
     """Everything a turn needs: database, Redis, backoffice client, agent, runner. The
     app's lifespan and the worker (services/worker, the sweeper) both build it here,
@@ -174,6 +176,7 @@ async def resources(
         runner=runner,
         actions=action_service,
         checkpointer=checkpointer,
+        voice_rooms=voice_rooms or _voice_rooms(settings),
     )
     built.append(state)
     try:
@@ -192,6 +195,19 @@ async def resources(
         flush_telemetry()
 
 
+def _voice_rooms(settings: Settings) -> VoiceRooms | None:
+    """The LiveKit server from the settings, or None when voice is not configured."""
+    key, secret = settings.livekit_api_key, settings.livekit_api_secret
+    if settings.livekit_url is None or key is None or secret is None:
+        return None
+    return LiveKitRooms(
+        settings.livekit_url,
+        key.get_secret_value(),
+        secret.get_secret_value(),
+        settings.voice_agent_name,
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -199,6 +215,7 @@ def create_app(
     chat_model: BaseChatModel | None = None,
     knowledge: KnowledgeSearch | None = None,
     fallback_model: BaseChatModel | None = None,
+    voice_rooms: VoiceRooms | None = None,
 ) -> FastAPI:
     """Builds the app. Settings are read from the environment unless given (tests).
 
@@ -223,6 +240,7 @@ def create_app(
             chat_model=chat_model,
             knowledge=knowledge,
             fallback_model=fallback_model,
+            voice_rooms=voice_rooms,
         ) as state:
             app.state.resources = state
             yield
@@ -247,4 +265,5 @@ def create_app(
     app.include_router(sessions.router)
     app.include_router(threads.router)
     app.include_router(operator.router)
+    app.include_router(voice.router)
     return app

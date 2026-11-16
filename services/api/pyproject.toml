@@ -12,6 +12,9 @@ dependencies = [
     # releases wait until they are a week old.
     "langchain-google-genai>=4.4.3,<4.5",
     "langchain-openai>=1.7.4",
+    # LiveKit server API (milestone E): signs room tokens and dispatches the voice
+    # worker. Newer releases wait until they are a week old (root constraints).
+    "livekit-api>=1.2.2,<2",
     "northwind-agent-core",
     "northwind-knowledge",
     "northwind-observability",

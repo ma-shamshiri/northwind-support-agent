@@ -148,6 +148,7 @@ async def create_user_message(
             role=MessageRole.USER,
             content=content,
             client_message_id=client_message_id,
+            channel=principal.channel,
         )
         .on_conflict_do_nothing(index_elements=[Message.thread_id, Message.client_message_id])
         .returning(Message)

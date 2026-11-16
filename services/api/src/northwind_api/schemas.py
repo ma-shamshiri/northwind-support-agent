@@ -129,6 +129,27 @@ class MessageOut(BaseModel):
     citations: list[CitationOut] | None = None
     # The action request this message proposes or reports on (milestone B).
     action_request_id: uuid.UUID | None = None
+    # Milestone E: typed or spoken; for spoken replies, what the customer heard (None
+    # until the voice worker reports it) and whether they talked over the rest.
+    channel: str = "text"
+    spoken_content: str | None = None
+    interrupted: bool | None = None
+
+
+class SpokenIn(BaseModel):
+    """What the voice worker played of a reply (milestone E)."""
+
+    spoken: str = Field(max_length=8000)
+    interrupted: bool
+
+
+class VoiceCallOut(BaseModel):
+    """A started call: the room to join and the token to join it with."""
+
+    room: str
+    url: str
+    token: str
+    expires_at: datetime
 
 
 class MessageListOut(BaseModel):

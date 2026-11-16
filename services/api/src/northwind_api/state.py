@@ -18,6 +18,7 @@ from northwind_api.limits import Limits
 from northwind_api.runner import TurnRunner
 from northwind_api.sandboxes import SandboxProvisioner
 from northwind_api.turn_events import TurnEventBuffer
+from northwind_api.voice import VoiceRooms
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,8 @@ class AppState:
     actions: ActionService | None = None
     # For deleting a thread's checkpoints (retention, in the worker).
     checkpointer: AsyncPostgresSaver | None = None
+    # The LiveKit server (milestone E); None without its settings: calls get 503.
+    voice_rooms: VoiceRooms | None = None
 
 
 def get_state(request: Request) -> AppState:

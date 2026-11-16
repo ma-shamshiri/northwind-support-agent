@@ -187,6 +187,17 @@ class Settings(DatabaseSettings):
         # OPENAI_API_KEY= in .env means "no key", not an empty key.
         return value if value is not None and value.get_secret_value() else None
 
+    # Voice (milestone E, ADR 0009). Without the LiveKit settings, starting a call
+    # answers 503 and everything else works. The URL is the LiveKit server's WebSocket
+    # address, for the browser and (as HTTP) for the API's server calls.
+    livekit_url: str | None = None
+    livekit_api_key: SecretStr | None = None
+    livekit_api_secret: SecretStr | None = None
+    # The name the voice worker registers with; LiveKit dispatches it only when asked.
+    voice_agent_name: str = "northwind-voice"
+    # How long a call's grant lasts at most (never past the session it came from).
+    voice_grant_ttl_seconds: int = Field(default=1800, gt=0, le=7200)
+
     @field_validator("redis_url")
     @classmethod
     def _require_redis_scheme(cls, value: SecretStr) -> SecretStr:
