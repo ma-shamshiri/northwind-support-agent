@@ -195,3 +195,15 @@ def test_transient_failures() -> None:
     assert is_transient(ProviderError(503))
     assert not is_transient(ProviderError(400))
     assert not is_transient(ValueError("bad reply"))
+
+
+def test_a_subclass_of_a_transient_provider_error_is_transient() -> None:
+    """Integrations re-raise provider errors as subclasses with names of their own."""
+
+    class APIConnectionError(Exception):  # the SDK's name
+        pass
+
+    class WrappedConnectionError(APIConnectionError):  # an integration's wrapper
+        pass
+
+    assert is_transient(WrappedConnectionError())

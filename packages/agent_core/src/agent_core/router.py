@@ -132,7 +132,10 @@ def is_transient(exc: BaseException) -> bool:
         return False  # no time left for anyone
     if isinstance(exc, TimeoutError | httpx.TransportError | ConnectionError):
         return True
-    if type(exc).__name__ in _TRANSIENT_NAMES:
+    # By class name along the hierarchy, without importing provider SDKs here:
+    # langchain-openai re-raises the SDK's errors as subclasses with other names
+    # (OpenAIConnectionError, OpenAITimeoutError), which an exact-name check missed.
+    if any(cls.__name__ in _TRANSIENT_NAMES for cls in type(exc).__mro__):
         return True
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     return isinstance(status, int) and status in _TRANSIENT_STATUSES
