@@ -1,12 +1,12 @@
-# Service-level objectives (SLOs), from the measurement on 2026-11-12
-# (results/slo/README.md, rule in evals/slo/criteria.md). Provisional: revisited with
-# the load test in milestone F.
+# Service-level objectives (SLOs), by the rule in evals/slo/criteria.md: first measured on
+# 2026-11-12 (52 s), updated from the milestone E baseline on 2026-11-16 (12 s);
+# results/slo/README.md. Provisional: revisited with the load test in milestone F.
 #
 #   Turn success: 99% of turns end with the agent's reply, not the apology (7 days).
-#   Time to first token: 95% of turns show reply text within 52 seconds (7 days).
+#   Time to first token: 95% of turns show reply text within 12 seconds (7 days).
 #
 # An error budget is what the objective allows to go wrong: 1% of turns may fail, 5%
-# may be slower than 52 s. The alerts fire on the burn rate, how fast the budget is
+# may be slower than 12 s. The alerts fire on the burn rate, how fast the budget is
 # being used: 14.4 times the allowed rate over both 1 hour and 5 minutes (the budget
 # would be gone in about half a day), or 6 times over 6 hours and 30 minutes. Two
 # windows each: the long one shows it is real, the short one that it is still going on.
@@ -36,19 +36,19 @@ groups:
           / sum(rate(agent_turns_total{outcome=~"completed|failed|error"}[6h]))
       - record: slo:ttft_slow:ratio_rate5m
         expr: >-
-          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="52"}[5m]))
+          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="12"}[5m]))
           / sum(rate(agent_time_to_first_token_seconds_count[5m]))
       - record: slo:ttft_slow:ratio_rate30m
         expr: >-
-          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="52"}[30m]))
+          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="12"}[30m]))
           / sum(rate(agent_time_to_first_token_seconds_count[30m]))
       - record: slo:ttft_slow:ratio_rate1h
         expr: >-
-          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="52"}[1h]))
+          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="12"}[1h]))
           / sum(rate(agent_time_to_first_token_seconds_count[1h]))
       - record: slo:ttft_slow:ratio_rate6h
         expr: >-
-          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="52"}[6h]))
+          1 - sum(rate(agent_time_to_first_token_seconds_bucket{le="12"}[6h]))
           / sum(rate(agent_time_to_first_token_seconds_count[6h]))
 
   - name: slo-alerts
@@ -76,7 +76,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Over 72% of turns take more than 52 s to show reply text"
+          summary: "Over 72% of turns take more than 12 s to show reply text"
       - alert: TimeToFirstTokenBudgetBurningSlowly
         expr: >-
           slo:ttft_slow:ratio_rate6h > (6 * 0.05)
@@ -84,4 +84,4 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Over 30% of turns take more than 52 s to show reply text"
+          summary: "Over 30% of turns take more than 12 s to show reply text"

@@ -61,8 +61,9 @@ time_to_first_token = _meter.create_histogram(
     "agent.time_to_first_token",
     unit="s",
     description="From the start of a turn's attempt to its first reply text",
-    # 52 s is the SLO threshold (deploy/observability/rules/slo.yml): the alert counts
-    # the turns in that bucket, so it must be a boundary.
+    # 12 s is the SLO threshold (deploy/observability/rules/slo.yml): the alert counts
+    # the turns in that bucket, so it must be a boundary. 52 s was the first threshold
+    # (milestone D) and stays a boundary, so older data reads the same.
     explicit_bucket_boundaries_advisory=[
         0.25,
         0.5,
@@ -74,6 +75,7 @@ time_to_first_token = _meter.create_histogram(
         5,
         7.5,
         10,
+        12,
         15,
         20,
         25,
