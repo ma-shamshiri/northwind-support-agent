@@ -691,16 +691,22 @@ async def _call_model(
     names: dict[int, str] = {}
     arguments: dict[int, str] = {}
     replies: dict[int, ReplyStream] = {}
-    # Events on the router's `chat` span (current here): when the provider's first
-    # chunk arrived (time to first token, which includes any reasoning) and when the
-    # reply began, so a trace separates waiting from generating (milestone E).
+    # Events on the router's `chat` span (current here): when the first output arrived
+    # (time to first token, which includes any reasoning) and when the reply began, so
+    # a trace separates waiting from generating (milestone E). The Responses API sends
+    # metadata chunks first, so only a chunk with text or tool-call content counts.
     span = trace.get_current_span()
+    output_seen = False
     async for chunk in bound.astream(messages):
         if not isinstance(chunk, AIMessageChunk):
             # A model without streaming support returns the whole message at once.
             return chunk
-        if full is None:
-            span.add_event("first_chunk")
+        if not output_seen and (
+            chunk.text
+            or any(part.get("name") or part.get("args") for part in chunk.tool_call_chunks)
+        ):
+            output_seen = True
+            span.add_event("first_output")
         full = chunk if full is None else full + chunk
         for part in chunk.tool_call_chunks:
             index = part.get("index") or 0

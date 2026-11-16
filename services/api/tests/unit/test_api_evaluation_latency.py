@@ -82,7 +82,7 @@ TRACE = {
                             100.5,
                             105.5,
                             _usage(3500, 3200, 40, 30, ("search_knowledge",)),
-                            {"first_chunk": 104.5},
+                            {"first_output": 104.5},
                         ),
                         _span("execute_tool search_knowledge", "x", "t", 105.6, 106.4),
                         _span("retrieval", "q", "x", 105.6, 106.4),
@@ -94,7 +94,7 @@ TRACE = {
                             106.7,
                             112.5,
                             _usage(5000, 3400, 120, 60, ("respond",)),
-                            {"first_chunk": 110.9, "reply_started": 110.9},
+                            {"first_output": 110.9, "reply_started": 110.9},
                         ),
                     ]
                 }

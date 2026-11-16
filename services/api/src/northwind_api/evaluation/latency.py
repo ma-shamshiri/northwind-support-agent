@@ -134,7 +134,8 @@ def breakdown(turn_id: str, spans: Sequence[Span]) -> TurnBreakdown:
     waiting = generating = 0.0
     calls: list[ModelCall] = []
     for number, chat in enumerate(chats, start=1):
-        first_chunk = chat.events.get("first_chunk")
+        # `first_chunk` in the first baseline (any stream event), `first_output` since.
+        first_chunk = chat.events.get("first_output", chat.events.get("first_chunk"))
         reply = chat.events.get("reply_started")
         if chat in before:
             stop = min(chat.end_ns, end)

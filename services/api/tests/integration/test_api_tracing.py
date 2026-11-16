@@ -103,15 +103,15 @@ async def test_one_turn_is_one_trace_with_tokens_and_cost(
         assert attributes["northwind.cost_usd"] == pytest.approx(cost)
         expected_cost += cost
         assert attributes["gen_ai.usage.reasoning.output_tokens"] == 6
-        assert chat.events[0].name == "first_chunk"
+        assert chat.events[0].name == "first_output"
     # Which step each call chose, and where the reply started (the latency breakdown).
     chats.sort(key=lambda span: span.start_time or 0)
     assert [c.attributes["northwind.response.tool_calls"] for c in chats if c.attributes] == [
         ("get_account_summary",),
         ("respond",),
     ]
-    assert [e.name for e in chats[0].events] == ["first_chunk"]
-    assert [e.name for e in chats[1].events] == ["first_chunk", "reply_started"]
+    assert [e.name for e in chats[0].events] == ["first_output"]
+    assert [e.name for e in chats[1].events] == ["first_output", "reply_started"]
     assert turn.attributes is not None
     first_text = turn.attributes["northwind.turn.time_to_first_text_ms"]
     assert isinstance(first_text, int)
