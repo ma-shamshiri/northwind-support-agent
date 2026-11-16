@@ -51,3 +51,41 @@ turn started, and the per-call split between waiting and generating. Milestone E
 spans record these from now on. The 2026-11-09 turns are different conversations
 (smoke runs, milestone A and B checks), so that column compares per-call latency, not
 turn latency.
+
+## 2. Baseline with the new spans (2026-11-16)
+
+```
+AGENT_SCRIPTED_DEMO=false LIMITS_KEY_PREFIX=latency-baseline-1 \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+    uv run uvicorn --factory northwind_api.main:create_app --port 8000
+uv run python evals/slo/measure.py --knowledge \
+    --out results/latency/2026-11-16T212556Z_baseline_gpt-6.1-sol_89fc34e
+uv run python evals/latency/breakdown.py \
+    --run results/latency/2026-11-16T212556Z_baseline_gpt-6.1-sol_89fc34e
+```
+
+Commit `89fc34e`, `gpt-6.1-sol`, reasoning effort `low`, prompt `system_v3`; the 20 SLO
+turns plus 5 knowledge questions (`--knowledge`), 21:25 to 21:29 UTC. The run's own
+limits prefix keeps it clear of the demo-session limit (a first attempt was refused
+429 on its first session, before any model call: $0). A scripted-model dry run checked
+the pipeline first (not kept). Cost $0.0859, from the stored replies' `cost_usd`.
+
+| Measure | Value | Source |
+|---|---|---|
+| Turns answered without apology | 25 / 25 | `summary.md` |
+| Client time to first reply text p50 / p95 / max | 3.90 / 6.04 / 6.87 s | `summary.md` |
+| Model calls before the first text, mean (max) | 2.20 (3) | `breakdown.md` |
+| Share of the first text in model calls | 94% | `breakdown.md` |
+| Share in tools (with retrieval) / our own code / before the turn | 4% / 2% / 1% | `breakdown.md` |
+| Per call duration p50 / p95 | 2.12 / 3.62 s | `breakdown.md` |
+| Per call input tokens (cached), output, reasoning | 3,263 (88%), 51, 0 | `breakdown.md` |
+
+The provider was about five times faster than on 2026-11-12 (per call 2.12 s against
+10.90 s), so this run and milestone D's cannot be compared directly; each candidate is
+therefore measured against a fresh baseline in the same session
+(`evals/latency/criteria.md`).
+
+Known limitation of this run: the `first_chunk` event marks the provider's first stream
+event, which may carry no output (the Responses API sends metadata first), so the split
+between "waiting" and "generating" here is not reliable. Corrected for later runs:
+the event now marks the first chunk with output.

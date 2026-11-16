@@ -70,7 +70,7 @@ def main() -> None:
                 document = json.loads(path.read_text())
             else:
                 document = _fetch(client, row["turn_id"])
-                path.write_text(json.dumps(document))
+                path.write_text(json.dumps(document) + "\n")
             results.append(breakdown(row["turn_id"], parse_trace(document)))
     with (args.run / "breakdown.jsonl").open("w") as file:
         for result in results:
