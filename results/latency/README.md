@@ -89,3 +89,66 @@ Known limitation of this run: the `first_chunk` event marks the provider's first
 event, which may carry no output (the Responses API sends metadata first), so the split
 between "waiting" and "generating" here is not reliable. Corrected for later runs:
 the event now marks the first chunk with output.
+
+## 3. Prefetch against the baseline, alternating (2026-11-16)
+
+Rule: `evals/latency/criteria.md` (commit `8ca5fab`, before these runs). Commit `7db0d65`,
+`gpt-6.1-sol`, effort `low`. Four runs of `measure.py --knowledge`, 21:46 to 21:59 UTC,
+in the order baseline, prefetch, baseline, prefetch. The arms differ only in
+`AGENT_PREFETCH`, with limits prefix `latency-ab-<n>`. Per run:
+
+```
+AGENT_SCRIPTED_DEMO=false AGENT_PREFETCH=<false|true> LIMITS_KEY_PREFIX=latency-ab-<n> \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+    uv run uvicorn --factory northwind_api.main:create_app --port 8000
+uv run python evals/slo/measure.py --knowledge --out results/latency/<stamp>_ab<n>-<arm>_gpt-6.1-sol_7db0d65
+uv run python evals/latency/breakdown.py --run results/latency/<that folder>
+```
+
+Then the pooled comparison, in `2026-11-16-prefetch-comparison.md`:
+
+```
+uv run python evals/latency/compare.py \
+    --arm baseline results/latency/2026-11-16T214625Z_ab1-baseline_gpt-6.1-sol_7db0d65 \
+                   results/latency/2026-11-16T215235Z_ab3-baseline_gpt-6.1-sol_7db0d65 \
+    --arm prefetch results/latency/2026-11-16T214952Z_ab2-prefetch_gpt-6.1-sol_7db0d65 \
+                   results/latency/2026-11-16T215557Z_ab4-prefetch_gpt-6.1-sol_7db0d65 \
+    --out results/latency/2026-11-16-prefetch-comparison.md
+```
+
+Cost per turn is the stored replies' `cost_usd`: model calls and the query embedding,
+at the prices in `agent_core.pricing`.
+
+| Arm (50 turns each) | Answered | TTFT p50 | TTFT p95 | Cost per turn | Cost | Source |
+|---|---|---|---|---|---|---|
+| Baseline | 50 / 50 | 4.21 s | 7.55 s | $0.00316 | $0.1578 | comparison |
+| Prefetch | 50 / 50 | 2.37 s | 5.70 s | $0.00619 | $0.3095 | comparison |
+
+| Run | TTFT p50 / p95 | Calls before the first text | Per call: input (cached) | Cost per turn | Source |
+|---|---|---|---|---|---|
+| 1 baseline | 4.23 / 7.55 s | 2.20 | 3,251 (90%) | $0.00315 | `breakdown.md`, comparison |
+| 2 prefetch | 2.47 / 5.09 s | 1.16 | 6,629 (69%) | $0.00630 | same |
+| 3 baseline | 4.02 / 6.47 s | 2.16 | 3,261 (90%) | $0.00316 | same |
+| 4 prefetch | 2.36 / 5.70 s | 1.16 | 6,620 (71%) | $0.00608 | same |
+
+**Against the rule:**
+
+1. p50: 2.37 s ≤ 0.70 × 4.21 s = 2.95 s. Holds (44% lower).
+2. p95: 5.70 s ≤ 7.55 s. Holds.
+3. 50 / 50 answered in both arms. Holds.
+
+Cost per turn is 1.96 times the baseline's, above 1.5, so adoption is the author's
+decision, after the behaviour gate (conditions 4 to 6).
+
+**What changed:**
+
+- With prefetch, the model asked for a tool itself only for the connection history
+  (`get_device_status`, 4 of 25 turns per run). The other turns replied in their first
+  call.
+- Prefetched results are new in every turn, so a smaller share of each call is cached
+  (90% down to about 70%). That, not the total input (7,099 to 7,685 tokens per turn),
+  is why the cost doubles.
+- The query embedding (about 0.6 s, `breakdown.md`) now runs in every turn and is 21%
+  to 24% of the time to first text. It is the next target.
+
+Total for these four runs: $0.4673. Milestone E so far: $0.5532.
