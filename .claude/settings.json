@@ -5,6 +5,10 @@
     "sessionUrl": false
   },
   "permissions": {
+    "allow": [
+      "Bash(git commit)",
+      "Bash(git commit *)"
+    ],
     "ask": [
       "Bash(git push)",
       "Bash(git push *)",
