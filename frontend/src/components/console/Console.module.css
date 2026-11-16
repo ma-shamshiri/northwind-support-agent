@@ -319,3 +319,21 @@
   margin-bottom: 12px;
   color: var(--brand);
 }
+
+/* Voice (milestone E): how a message was exchanged, and what was not heard. */
+.channel {
+  font-weight: 400;
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.notHeard {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.notHeardLabel {
+  font-style: italic;
+  text-decoration: none;
+  display: inline-block;
+}

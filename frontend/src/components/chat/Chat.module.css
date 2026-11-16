@@ -462,3 +462,39 @@
 .end {
   scroll-margin-bottom: 96px;
 }
+
+/* Voice call (milestone E). */
+.voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 1rem;
+}
+
+.voiceStatus {
+  margin: 0;
+  font-weight: 600;
+}
+
+.voiceProblem {
+  margin: 0;
+  color: var(--danger, #b42318);
+}
+
+.voiceTranscript {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 10rem;
+  overflow-y: auto;
+}
+
+.voiceInterim {
+  opacity: 0.6;
+}
+
+.voiceSpeaker {
+  font-weight: 600;
+}

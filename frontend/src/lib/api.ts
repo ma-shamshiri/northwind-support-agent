@@ -41,6 +41,18 @@ export interface Message {
   citations: Citation[] | null;
   /** The action request this message proposes or reports on. */
   action_request_id?: string | null;
+  /** Milestone E: typed or spoken; for spoken replies, what the customer heard. */
+  channel?: "text" | "voice";
+  spoken_content?: string | null;
+  interrupted?: boolean | null;
+}
+
+/** A started voice call: the LiveKit room and the browser's token to join it. */
+export interface VoiceCall {
+  room: string;
+  url: string;
+  token: string;
+  expires_at: string;
 }
 
 export type ActionStatus =
@@ -272,4 +284,13 @@ export function openThreadEvents(
     signal,
     cache: "no-store",
   });
+}
+
+export async function startVoiceCall(token: string, threadId: string): Promise<VoiceCall> {
+  return json(
+    await fetch(`${API_URL}/v1/threads/${threadId}/voice-calls`, {
+      method: "POST",
+      headers: headers(token),
+    }),
+  );
 }

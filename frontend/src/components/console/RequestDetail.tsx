@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { STATUS_LABELS } from "@/components/chat/MessageView";
+import type { Message } from "@/lib/api";
+import { heardParts } from "@/lib/voice";
 import {
   decide,
   duration,
@@ -286,8 +288,11 @@ export function RequestDetail({ id }: { id: string }) {
                     <li key={message.id} className={styles.message}>
                       <span className={styles.speaker}>
                         {message.role === "user" ? (request.customer_name ?? "Customer") : "Assistant"}
+                        {message.channel === "voice" && (
+                          <span className={styles.channel}> by voice</span>
+                        )}
                       </span>
-                      {message.content}
+                      <MessageText message={message} />
                     </li>
                   ))}
                 </ol>
@@ -305,5 +310,23 @@ export function RequestDetail({ id }: { id: string }) {
         </>
       ) : null}
     </ConsoleShell>
+  );
+}
+
+/** A message; for a spoken reply the customer talked over, the unheard rest is marked. */
+function MessageText({ message }: { message: Message }) {
+  const parts = heardParts(message);
+  if (parts === null) {
+    return <>{message.content}</>;
+  }
+  return (
+    <>
+      {parts.heard}{" "}
+      {parts.notHeard && (
+        <span className={styles.notHeard}>
+          <span className={styles.notHeardLabel}>not heard:</span> {parts.notHeard}
+        </span>
+      )}
+    </>
   );
 }

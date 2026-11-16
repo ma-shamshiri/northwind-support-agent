@@ -21,6 +21,7 @@ import { clearAll, parseSession, sessionSnapshot, type StoredSession } from "@/l
 import styles from "./Chat.module.css";
 import { ActionCard, AssistantMessage, CustomerMessage, Sources } from "./MessageView";
 import { useChat } from "./useChat";
+import { VoicePanel } from "./VoicePanel";
 
 const MAX_LENGTH = 8000;
 
@@ -176,6 +177,7 @@ function Conversation({ session }: { session: StoredSession }) {
         <div ref={end} className={styles.end} />
       </main>
 
+      <VoicePanel session={session} />
       <Composer disabled={answering} onSend={send} />
     </div>
   );
