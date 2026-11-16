@@ -1,0 +1,12 @@
+# LiveKit server for local development (milestone E, ADR 0009). The keys come from
+# LIVEKIT_KEYS (compose.yaml, from .env); nothing secret is in this file.
+port: 7880
+bind_addresses: ["0.0.0.0"]
+rtc:
+  # Media: one UDP port, with TCP as the fallback. Advertised as 127.0.0.1 (--node-ip):
+  # the browser and the worker run on this machine.
+  udp_port: 7882
+  tcp_port: 7881
+  use_external_ip: false
+logging:
+  level: info

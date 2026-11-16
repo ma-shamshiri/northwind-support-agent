@@ -109,6 +109,25 @@ services:
       - "127.0.0.1:3001:3000"
     depends_on: [prometheus, tempo]
 
+  # --- Voice (milestone E, ADR 0009), started only with the profile:
+  #   docker compose --profile voice up -d
+  # The LiveKit server: rooms for voice calls. The API and the voice worker run on the
+  # host and use LIVEKIT_URL (ws://127.0.0.1:7880) with the key pair from .env.
+  livekit:
+    profiles: [voice]
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "127.0.0.1"]
+    environment:
+      # Empty without the .env values; the server then refuses to start, and nothing
+      # else in this file needs them.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-}: ${LIVEKIT_API_SECRET:-}"
+    volumes:
+      - ./deploy/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+
 volumes:
   postgres-data:
   redis-data:

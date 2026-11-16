@@ -1,0 +1,137 @@
+"""The voice worker: one LiveKit Agents session per call (ADR 0009).
+
+    uv run northwind-voice start     # or `dev` for reloading; `download-files` first
+
+LiveKit dispatches the worker to a call's room with the call's grant in the job's
+metadata (the API's voice.py). The session hears the customer (Silero VAD and
+speech-to-text), and its `llm_node` asks the API instead of a model, so every turn
+goes through the agent, its rules and its limits like a typed one.
+"""
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterable
+from typing import Any
+
+import httpx
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    ConversationItemAddedEvent,
+    JobContext,
+    JobProcess,
+    ModelSettings,
+    cli,
+    llm,
+)
+from livekit.plugins import silero
+
+from northwind_observability.logs import configure_logging
+from northwind_voice.api import VoiceApi
+from northwind_voice.bridge import SpokenReporter, TurnBridge
+from northwind_voice.config import VoiceSettings
+from northwind_voice.providers import speech
+
+logger = logging.getLogger(__name__)
+
+GREETING = "Hello, this is Northwind Fiber support. How can I help?"
+
+
+class NorthwindVoiceAgent(Agent):
+    def __init__(self, bridge: TurnBridge) -> None:
+        # The instructions are the API's: the agent core sees every turn.
+        super().__init__(instructions="Answers come from the Northwind API.")
+        self._bridge = bridge
+
+    async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[Any], model_settings: ModelSettings
+    ) -> AsyncIterable[str]:
+        transcript = _latest_customer_words(chat_ctx)
+        if not transcript:
+            return
+        async for text in self._bridge.speak(transcript):
+            yield text
+
+
+def _latest_customer_words(chat_ctx: llm.ChatContext) -> str:
+    for item in reversed(chat_ctx.items):
+        if isinstance(item, llm.ChatMessage) and item.role == "user":
+            return (item.text_content or "").strip()
+    return ""
+
+
+def _prewarm(proc: JobProcess) -> None:
+    proc.userdata["vad"] = silero.VAD.load()
+
+
+async def entry(ctx: JobContext) -> None:
+    """One call. Module level: LiveKit starts each job in a process of its own, which
+    imports this function by name and reads the settings itself."""
+    settings = VoiceSettings()
+    metadata = json.loads(ctx.job.metadata or "{}")
+    client = httpx.AsyncClient(base_url=settings.voice_api_url)
+    api = VoiceApi(client, metadata["grant"], metadata["thread_id"])
+    bridge = TurnBridge(api, ack_delay=settings.voice_ack_delay_seconds)
+    reporter = SpokenReporter(api, bridge)
+    hearing, speaking = speech(settings)
+    session: AgentSession[None] = AgentSession(
+        stt=hearing,
+        tts=speaking,
+        vad=ctx.proc.userdata["vad"],
+        # Off: a speculative reply would post the customer's words to the API,
+        # possibly a confirmation, before they finished speaking (ADR 0009).
+        preemptive_generation=False,
+        min_endpointing_delay=settings.voice_min_endpointing_delay_seconds,
+    )
+    pending: set[asyncio.Task[None]] = set()
+
+    @session.on("conversation_item_added")
+    def _added(event: ConversationItemAddedEvent) -> None:
+        item = event.item
+        if not isinstance(item, llm.ChatMessage):
+            return
+        # Per-turn latency per stage (LiveKit's metrics), for the voice measurement
+        # (decision 45); never the text itself.
+        logger.info(
+            "voice turn item", extra={"role": item.role, "metrics": dict(item.metrics or {})}
+        )
+        if item.role == "assistant":
+            task = asyncio.create_task(
+                reporter.report(item.text_content or "", interrupted=bool(item.interrupted))
+            )
+            pending.add(task)
+            task.add_done_callback(pending.discard)
+
+    async def _end() -> None:
+        await asyncio.gather(*pending, return_exceptions=True)
+        await api.end_call()
+        await client.aclose()
+
+    ctx.add_shutdown_callback(_end)
+    await ctx.connect()
+    await session.start(agent=NorthwindVoiceAgent(bridge), room=ctx.room)
+    session.say(GREETING, add_to_chat_ctx=False)
+
+
+def build_server(settings: VoiceSettings) -> AgentServer:
+    key, secret = settings.livekit_api_key, settings.livekit_api_secret
+    server = AgentServer(
+        ws_url=settings.livekit_url,
+        api_key=key.get_secret_value() if key else None,
+        api_secret=secret.get_secret_value() if secret else None,
+        setup_fnc=_prewarm,
+    )
+    server.rtc_session(entry, agent_name=settings.voice_agent_name)
+    return server
+
+
+def main() -> None:
+    settings = VoiceSettings()
+    configure_logging("northwind-voice", settings.log_level, settings.log_format)
+    cli.run_app(build_server(settings))
+
+
+if __name__ == "__main__":
+    main()

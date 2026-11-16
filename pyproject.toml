@@ -13,13 +13,21 @@ required-version = ">=0.13.7"
 # the newest releases are 1-6 days old (google-genai 3.0.0-3.2.0, google-auth 2.62.2);
 # stay on the last releases older than a week. Revisit in milestone F.
 # livekit-api and livekit-protocol (milestone E, 2026-11-16): 1.2.3 and 1.1.32 came
-# out on 2026-11-14; stay on 1.2.2 and 1.1.31. Revisit in milestone F.
+# out on 2026-11-14; 1.1.28 to 1.1.31 were withdrawn. Stay on 1.2.2 and 1.1.27, with
+# livekit-agents 1.8.8 (services/voice). Revisit in milestone F.
 constraint-dependencies = [
     "regex<=2026.9.29",
     "google-genai<3",
     "google-auth<=2.62.1",
     "livekit-api<=1.2.2",
-    "livekit-protocol<=1.1.31",
+    "livekit-protocol<=1.1.27",
+    # Transitive dependencies of livekit-agents (milestone E, 2026-11-16) whose newest
+    # releases were 1-6 days old: the last releases older than a week. Revisit in F.
+    "livekit-local-inference<=0.2.7",
+    "markdown-it-py<=4.2.0",
+    "numpy<=2.5.4",
+    "onnxruntime<=1.31.1",
+    "typer<=0.29.0",
 ]
 
 [tool.uv.workspace]
@@ -30,6 +38,7 @@ members = [
     "services/api",
     "services/backoffice",
     "services/worker",
+    "services/voice",
 ]
 
 [tool.uv.sources]
@@ -39,6 +48,7 @@ northwind-backoffice = { workspace = true }
 northwind-knowledge = { workspace = true }
 northwind-observability = { workspace = true }
 northwind-worker = { workspace = true }
+northwind-voice = { workspace = true }
 
 [dependency-groups]
 # Installed by a plain `uv sync`. The members are listed so that every workspace
@@ -53,6 +63,7 @@ dev = [
     "northwind-knowledge",
     "northwind-observability",
     "northwind-worker",
+    "northwind-voice",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -100,6 +111,7 @@ known-first-party = [
     "northwind_backoffice",
     "northwind_knowledge",
     "northwind_observability",
+    "northwind_voice",
     "northwind_worker",
 ]
 
@@ -129,6 +141,8 @@ files = [
     "services/backoffice/tests",
     "services/worker/src",
     "services/worker/tests",
+    "services/voice/src",
+    "services/voice/tests",
 ]
 
 [tool.pytest.ini_options]
@@ -139,6 +153,7 @@ testpaths = [
     "services/api/tests",
     "services/backoffice/tests",
     "services/worker/tests",
+    "services/voice/tests",
 ]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.

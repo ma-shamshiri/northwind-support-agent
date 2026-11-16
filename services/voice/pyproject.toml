@@ -1,0 +1,28 @@
+[project]
+name = "northwind-voice"
+version = "0.1.0"
+description = "Voice worker: LiveKit Agents in front of the API's agent (ADR 0009)."
+requires-python = "==3.12.*"
+dependencies = [
+    "httpx>=0.28.1",
+    # Exact: the framework's turn handling, interruption and transcript behaviour are
+    # what the voice rules rely on (ADR 0009). 1.8.8, not newer (author's decision,
+    # 2026-11-16): from 1.8.9 every release needs livekit-protocol 1.1.32 (2 days old;
+    # 1.1.28 to 1.1.31 were withdrawn), and 1.8.8 works with 1.1.27. Revisit in F.
+    "livekit-agents==1.8.8",
+    "livekit-plugins-openai==1.8.8",
+    "livekit-plugins-silero==1.8.8",
+    "northwind-observability",
+    "pydantic-settings>=2.16.2",
+]
+
+[project.scripts]
+# `uv run northwind-voice start` (LiveKit Agents' own CLI: start, dev, download-files)
+northwind-voice = "northwind_voice.main:main"
+
+[tool.uv.sources]
+northwind-observability = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
