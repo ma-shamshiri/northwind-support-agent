@@ -24,7 +24,7 @@ outcome of a run that had already finished, instead of starting a new one.
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -153,6 +153,30 @@ async def view(db: AsyncSession, user_message: Message) -> TurnView:
     return TurnView(user_message, replies, turn.id, turn.status, turn.error_code)
 
 
+async def heard_note(db: AsyncSession, user_message: Message) -> str | None:
+    """For a spoken message after an interrupted spoken reply: what the customer heard
+    of it, so the model does not assume they heard the rest (ADR 0009)."""
+    if user_message.channel != "voice":
+        return None
+    previous = await db.scalar(
+        select(Message)
+        .where(
+            Message.thread_id == user_message.thread_id,
+            Message.role == MessageRole.ASSISTANT,
+            Message.created_at < user_message.created_at,
+        )
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(1)
+    )
+    if previous is None or previous.channel != "voice" or not previous.interrupted:
+        return None
+    heard = previous.spoken_content or ""
+    return (
+        "The customer talked over your previous reply: they heard only"
+        f' "{heard}". Treat anything after that as not said.'
+    )
+
+
 def context(
     state: "AppState",
     principal: Principal,
@@ -226,6 +250,9 @@ async def run(
     outcome: TurnOutcome | None = None
     error: str | None = None
     mine = str(user_message.id)
+    # From the stored message, so a takeover (whose context comes from the account,
+    # not a session) answers on the same channel.
+    ctx = replace(ctx, channel=user_message.channel, heard_note=await heard_note(db, user_message))
     try:
         # The deadline shortens every call inside to what the turn has left.
         async with resilience.turn_deadline(timeout_seconds):

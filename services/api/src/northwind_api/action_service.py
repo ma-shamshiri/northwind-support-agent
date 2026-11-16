@@ -34,6 +34,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from agent_core import voice_consent
 from agent_core.actions import ActionRunner, ActionUnavailableError
 from agent_core.backoffice import BackofficeError
 from agent_core.context import ActionView, AgentContext
@@ -61,7 +62,14 @@ POLICY_UNAVAILABLE = "policy_check_unavailable"
 # (service-credit-policy) promises a review, not a time, so this stays vague.
 REVIEW_TIME = "A colleague usually reviews these within a few hours"
 
-Refusal = Literal["not_found", "same_turn", "proposal_not_finished", "not_waiting"]
+Refusal = Literal[
+    "not_found",
+    "same_turn",
+    "proposal_not_finished",
+    "not_waiting",
+    "not_clear_yes",
+    "read_back_not_heard",
+]
 
 _REFUSALS: dict[Refusal, str] = {
     "not_found": "There is no such request in this conversation.",
@@ -71,6 +79,14 @@ _REFUSALS: dict[Refusal, str] = {
     ),
     "proposal_not_finished": "Not confirmed yet: the proposal is still being written.",
     "not_waiting": "This request is no longer waiting for a confirmation.",
+    "not_clear_yes": (
+        "Not confirmed: on a call only a clear yes confirms. Ask the customer to say yes"
+        " to confirm, or no to cancel."
+    ),
+    "read_back_not_heard": (
+        "Not confirmed: the customer did not hear the whole summary of this request."
+        " Say what it will do again; the system reads the details and asks for a yes."
+    ),
 }
 
 
@@ -145,6 +161,41 @@ def to_view(request: ActionRequest, message: str | None = None) -> ActionView:
         message=message or outcome_text(request),
         expires=None,
     )
+
+
+async def _spoken_refusal(
+    db: AsyncSession, request: ActionRequest, confirming_turn_id: uuid.UUID
+) -> Refusal | None:
+    """The stricter rules for a confirmation said on a call (ADR 0009, decision 44):
+    a clear yes, after a read-back the customer heard to the end. Typed confirmations
+    keep the text rules only (author's decision)."""
+    said = await db.scalar(
+        select(Message)
+        .join(AgentTurn, AgentTurn.user_message_id == Message.id)
+        .where(AgentTurn.id == confirming_turn_id)
+    )
+    if said is None or said.channel != "voice":
+        return None
+    if not voice_consent.is_clear_yes(said.content):
+        return "not_clear_yes"
+    read_back = await db.scalar(
+        select(Message)
+        .where(Message.action_request_id == request.id, Message.role == MessageRole.ASSISTANT)
+        .order_by(Message.created_at, Message.id)
+        .limit(1)
+    )
+    # No stored read-back yet means the proposing turn has not finished, so nothing
+    # was said: refused. A proposal shown in text was read on screen.
+    if read_back is None or (read_back.channel == "voice" and not _heard_in_full(read_back)):
+        return "read_back_not_heard"
+    return None
+
+
+def _heard_in_full(message: Message) -> bool:
+    """Played to the end without being talked over. Unreported counts as not heard."""
+    if message.interrupted is not False or message.spoken_content is None:
+        return False
+    return " ".join(message.spoken_content.split()) == " ".join(message.content.split())
 
 
 @dataclass(frozen=True)
@@ -337,6 +388,11 @@ class ActionService:
             if proposing == TurnStatus.RUNNING:
                 await db.commit()
                 return Confirmation(request, "proposal_not_finished")
+            if confirming_turn_id is not None:
+                spoken = await _spoken_refusal(db, request, confirming_turn_id)
+                if spoken is not None:
+                    await db.commit()
+                    return Confirmation(request, spoken)
             await db.execute(
                 text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(request.account_id)}
             )

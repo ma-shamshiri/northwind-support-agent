@@ -141,3 +141,9 @@ class AgentContext:
     # Token budgets and the spending kill switch, around every model call. None: no
     # limits (unit tests, evaluation harness).
     budget: ModelBudget | None = None
+    # How the customer's message arrived (milestone E): "text" or "voice", from the
+    # stored message, which takes it from the caller's credential.
+    channel: str = "text"
+    # Voice only: written by code when the customer talked over the previous reply,
+    # saying what they actually heard, so the model does not assume the rest was said.
+    heard_note: str | None = None

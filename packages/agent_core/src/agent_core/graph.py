@@ -64,7 +64,7 @@ from langgraph.types import StreamWriter
 from opentelemetry import trace
 from pydantic import ValidationError
 
-from agent_core import actions, gate, pricing
+from agent_core import actions, gate, pricing, spoken
 from agent_core.context import ActionView, AgentContext
 from agent_core.events import AgentEvent, ReplyDelta, ReplyStream, activity
 from agent_core.history import window
@@ -91,6 +91,9 @@ logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "system_v3"
 SYSTEM_PROMPT = (files("agent_core") / "prompts" / f"{PROMPT_VERSION}.md").read_text("utf-8")
+# Added on voice turns only (ADR 0009), so text turns keep the evaluated prompt.
+VOICE_PROMPT_VERSION = "voice_v1"
+VOICE_PROMPT = (files("agent_core") / "prompts" / f"{VOICE_PROMPT_VERSION}.md").read_text("utf-8")
 
 
 @dataclass(frozen=True)
@@ -283,6 +286,10 @@ def build_graph(
             system.append(SystemMessage(state["action_note"]))
         if state.get("prefetched"):
             system.append(SystemMessage(PREFETCH_NOTE))
+        if runtime.context.channel == "voice":
+            system.append(SystemMessage(VOICE_PROMPT))
+            if runtime.context.heard_note:
+                system.append(SystemMessage(runtime.context.heard_note))
         if budget is not None:
             # Before every call, not once per turn: a long turn cannot run past a
             # budget or a kill switch that triggered while it ran.
@@ -436,7 +443,7 @@ def build_graph(
             "degraded_handoff": handoff,
         }
 
-    def finalize(state: AgentState) -> dict[str, Any]:
+    def finalize(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
         response = _last_ai(state["messages"])
         answered = {m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)}
         closing: list[ToolMessage] = []
@@ -460,6 +467,8 @@ def build_graph(
             stop = "iteration_limit"
         if reply is not None:
             reply = _settle_kind(reply, state.get("action_events", []))
+            if runtime.context.channel == "voice":
+                reply = _with_read_back(reply, state.get("action_events", []))
         for call in response.tool_calls:
             if call["id"] and call["id"] not in answered:
                 note = (
@@ -492,6 +501,15 @@ def build_graph(
     builder.add_edge("tools", "agent")
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=checkpointer)
+
+
+def _with_read_back(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[str, Any]:
+    """On a call, a proposal is read back by code, in words, and ends with the question:
+    the customer hears exactly what they would agree to, whatever the model wrote."""
+    summaries = [e["summary"] for e in events if e["status"] == "proposed" and e.get("summary")]
+    if not summaries:
+        return reply
+    return {**reply, "reply": f"{reply['reply'].rstrip()} {spoken.read_back(summaries)}"}
 
 
 def _prefetch_calls(state: AgentState, overview: list[ActionView]) -> AIMessage | None:
@@ -656,7 +674,8 @@ async def _propose(
             " done."
         ),
     }
-    event = {"request_id": str(view.request_id), "status": "proposed"}
+    # The summary is kept for a voice read-back, which code appends in finalize.
+    event = {"request_id": str(view.request_id), "status": "proposed", "summary": view.summary}
     return ToolResult(name, "awaiting_confirmation", data), event
 
 
