@@ -13,7 +13,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -33,6 +33,7 @@ from northwind_api.config import Settings
 from northwind_api.leases import LeaseLostError
 from northwind_api.main import create_app
 from northwind_api.models import AgentTurn, Message
+from northwind_api.runner import TurnRunner
 from northwind_backoffice.config import Settings as BackofficeSettings
 
 pytestmark = pytest.mark.integration
@@ -421,6 +422,46 @@ async def test_a_runner_that_loses_its_lease_stops_and_stores_nothing(
         ).one()
     assert replies == 0
     assert tuple(row) == ("running", 2, "other")
+
+
+@pytest.mark.parametrize(
+    ("change", "stopped"),
+    [
+        # This attempt stored the turn just before the renewal: it must go on to publish
+        # turn.completed (a live call waited 86 s for it when this cancelled the work).
+        ("status = 'completed', finished_at = now(), lease_expires_at = NULL", False),
+        ("lease_owner = 'other', attempt = 2", True),  # taken over: stop
+    ],
+)
+async def test_a_failed_renewal_stops_the_work_only_if_the_turn_was_taken(
+    client: httpx.AsyncClient,
+    db_engine: Engine,
+    sessions: async_sessionmaker[AsyncSession],
+    change: str,
+    stopped: bool,
+) -> None:
+    turn_id, _, _ = await _new_turn(client, db_engine, expired=False)
+    with db_engine.begin() as conn:
+        conn.execute(text(f"UPDATE agent_turns SET {change} WHERE id = :id"), {"id": turn_id})  # noqa: S608 - fixed test values
+    runner = TurnRunner(
+        agent=cast(Any, None),
+        sessions=sessions,
+        buffer=cast(Any, None),
+        context_for=cast(Any, None),
+        timeout_seconds=30,
+        lease_seconds=0.3,
+        owner="dead-process",
+    )
+    work = asyncio.create_task(asyncio.sleep(10))
+    lost = asyncio.Event()
+
+    async with asyncio.timeout(5):
+        await runner._heartbeat(uuid.UUID(turn_id), 1, work, lost)
+    with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+        await asyncio.wait_for(asyncio.shield(work), 0.1)  # settles a cancellation
+
+    assert (lost.is_set(), work.cancelled()) == (stopped, stopped)
+    work.cancel()
 
 
 # --- Graceful shutdown ---------------------------------------------------------------

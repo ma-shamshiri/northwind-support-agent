@@ -515,6 +515,13 @@ class TurnRunner:
                     renewed: bool | None = await leases.renew(
                         db, turn_id, self.owner, attempt, self.lease_seconds
                     )
+                    if renewed is False and await leases.finished_by(
+                        db, turn_id, self.owner, attempt
+                    ):
+                        # The work stored the turn between two renewals and is about
+                        # to publish `turn.completed`: cancelling it now would leave
+                        # the client waiting for an end that never comes.
+                        return
             except Exception:
                 logger.warning("turn %s: could not renew its lease", turn_id)
                 renewed = None

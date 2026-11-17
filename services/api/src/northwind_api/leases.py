@@ -48,6 +48,20 @@ async def renew(
     return renewed is not None
 
 
+async def finished_by(db: AsyncSession, turn_id: uuid.UUID, owner: str, attempt: int) -> bool:
+    """True if this attempt itself finished the turn: a renewal then fails because the
+    turn is no longer running, not because another process took it over."""
+    finished = await db.scalar(
+        select(AgentTurn.id).where(
+            AgentTurn.id == turn_id,
+            AgentTurn.status != TurnStatus.RUNNING,
+            AgentTurn.lease_owner == owner,
+            AgentTurn.attempt == attempt,
+        )
+    )
+    return finished is not None
+
+
 async def holds(db: AsyncSession, turn_id: uuid.UUID, owner: str, attempt: int) -> bool:
     """True if this process holds an unexpired lease on the turn right now."""
     held = await db.scalar(
