@@ -25,9 +25,11 @@ class VoiceSettings(BaseSettings):
     # Seconds after the customer stops before a tool's acknowledgement is spoken, if no
     # reply text has arrived (decision 45's budget).
     voice_ack_delay_seconds: float = Field(default=1.0, ge=0, le=10)
-    # Seconds of silence after which the customer's turn ends (Silero VAD plus
-    # LiveKit's endpointing delay).
-    voice_min_endpointing_delay_seconds: float = Field(default=0.5, ge=0.1, le=5)
+    # Seconds after the end of speech before the customer's turn ends. Longer than the
+    # speech-to-text's final transcript (non-streaming, about 1.1 s measured): with
+    # 0.5 s a turn was committed without its last sentence, which became a turn of its
+    # own and cost a second agent turn (results/voice-latency/README.md).
+    voice_min_endpointing_delay_seconds: float = Field(default=1.2, ge=0.1, le=5)
     openai_api_key: SecretStr | None = None
     log_level: str = "INFO"
     log_format: Literal["json", "text"] = "json"

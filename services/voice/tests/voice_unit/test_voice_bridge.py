@@ -161,8 +161,7 @@ async def _spoken_turn(content: str, *, ack: bool = False) -> tuple[FakeApi, Spo
     bridge, api = _bridge(fake)
     await _said(bridge, "question")
     if ack:
-        assert bridge.last is not None
-        bridge.last.before.append("One moment, checking your account. ")
+        bridge.recent[-1].before.append("One moment, checking your account. ")
     return fake, SpokenReporter(api, bridge)
 
 
@@ -212,3 +211,88 @@ def test_speech_needs_the_openai_key() -> None:
         VoiceSettings(_env_file=None, openai_api_key=SecretStr("test-key-not-real"))
     )
     assert (hearing.model, speaking.model) == ("gpt-transcribe", "gpt-4o-mini-tts")
+
+
+class HeldApi:
+    """The first turn's stream is held open until released, like a turn still running
+    in the API after LiveKit abandoned its reply; later posts are answered at once."""
+
+    def __init__(self) -> None:
+        self.release = asyncio.Event()
+        self.first_finished = False
+        self.posted: list[str] = []
+        self.first_finished_when_posted: list[bool] = []
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        self.posted.append(json.loads(request.content)["content"])
+        self.first_finished_when_posted.append(self.first_finished)
+        if len(self.posted) == 1:
+            return httpx.Response(201, content=self._held(), headers=_STREAM)
+        return httpx.Response(201, content=_sse(_completed("Try a restart.")), headers=_STREAM)
+
+    async def _held(self) -> Any:
+        await self.release.wait()
+        yield _sse(_completed("Hello, how can I help?"))
+        self.first_finished = True
+
+
+_STREAM = {"content-type": "text/event-stream"}
+
+
+def _held_bridge(fake: HeldApi, previous_wait: float) -> TurnBridge:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler), base_url="http://api")
+    return TurnBridge(VoiceApi(client, "the-grant", THREAD), previous_wait=previous_wait)
+
+
+async def test_words_after_an_abandoned_reply_wait_for_its_api_turn() -> None:
+    # "Hi." is committed as a turn, then "My internet keeps dropping." arrives: LiveKit
+    # abandons the first reply, but its API turn still holds the thread (409 if posted).
+    fake = HeldApi()
+    bridge = _held_bridge(fake, previous_wait=5.0)
+    first = asyncio.create_task(_said(bridge, "Hi."))
+    await asyncio.sleep(0.05)
+    first.cancel()  # what LiveKit does to the llm_node of a superseded turn
+
+    second = asyncio.create_task(_said(bridge, "My internet keeps dropping."))
+    await asyncio.sleep(0.05)
+    assert fake.posted == ["Hi."]  # not posted while the first API turn runs
+
+    fake.release.set()
+    said = await second
+
+    assert fake.posted == ["Hi.", "My internet keeps dropping."]
+    assert fake.first_finished_when_posted == [False, True]
+    assert "".join(said) == "Try a restart."
+
+
+async def test_a_previous_turn_that_never_ends_is_given_up_on() -> None:
+    fake = HeldApi()
+    bridge = _held_bridge(fake, previous_wait=0.05)
+    first = asyncio.create_task(_said(bridge, "Hi."))
+    await asyncio.sleep(0.05)
+    first.cancel()
+
+    said = await _said(bridge, "My internet keeps dropping.")
+
+    assert fake.posted == ["Hi.", "My internet keeps dropping."]
+    assert "".join(said) == "Try a restart."
+
+
+async def test_a_reply_talked_over_is_reported_after_the_next_turn_started() -> None:
+    # Barge-in: the customer's words start the next turn before LiveKit reports what
+    # played of the reply they talked over.
+    fake = FakeApi(_sse(("reply.delta", {"text": "Restart it."}), _completed("Restart it.")))
+    bridge, api = _bridge(fake)
+    await _said(bridge, "What can I try?")
+    fake.body = _sse(("reply.delta", {"text": "Glad to help."}), _completed("Glad to help.", "r2"))
+    await _said(bridge, "Stop, thanks.")
+    reporter = SpokenReporter(api, bridge)
+
+    await reporter.report("Restart", interrupted=True)
+    await reporter.report("Glad to help.", interrupted=False)
+    await reporter.report("Restart", interrupted=True)  # once per turn
+
+    assert fake.spoken == [
+        ("r1", {"spoken": "Restart", "interrupted": True}),
+        ("r2", {"spoken": "Glad to help.", "interrupted": False}),
+    ]

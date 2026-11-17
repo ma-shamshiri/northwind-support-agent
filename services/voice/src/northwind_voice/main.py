@@ -40,6 +40,18 @@ GREETING = "Hello, this is Northwind Fiber support. How can I help?"
 METRICS_PREFIX = "voice turn metrics"
 
 
+class ApiBackedLLM(llm.LLM[Any]):
+    """Stands in for a model: LiveKit replies to a finished turn only when the
+    session has an LLM (agent_activity, 1.8.8), but `llm_node` below never calls it."""
+
+    @property
+    def provider(self) -> str:
+        return "northwind-api"
+
+    def chat(self, **_: Any) -> llm.LLMStream:
+        raise NotImplementedError("the voice agent's llm_node asks the API, not a model")
+
+
 class NorthwindVoiceAgent(Agent):
     def __init__(self, bridge: TurnBridge) -> None:
         # The instructions are the API's: the agent core sees every turn.
@@ -80,11 +92,14 @@ async def entry(ctx: JobContext) -> None:
     session: AgentSession[None] = AgentSession(
         stt=hearing,
         tts=speaking,
+        llm=ApiBackedLLM(),
         vad=ctx.proc.userdata["vad"],
-        # Off: a speculative reply would post the customer's words to the API,
-        # possibly a confirmation, before they finished speaking (ADR 0009).
-        preemptive_generation=False,
-        min_endpointing_delay=settings.voice_min_endpointing_delay_seconds,
+        turn_handling={
+            "endpointing": {"min_delay": settings.voice_min_endpointing_delay_seconds},
+            # Off: a speculative reply would post the customer's words to the API,
+            # possibly a confirmation, before they finished speaking (ADR 0009).
+            "preemptive_generation": {"enabled": False},
+        },
     )
     pending: set[asyncio.Task[None]] = set()
 
@@ -95,7 +110,13 @@ async def entry(ctx: JobContext) -> None:
             return
         # Per-turn latency per stage (LiveKit's metrics: numbers only, never the text),
         # read by evals/voice/measure.py against the budget (decision 45).
-        numbers = {k: v for k, v in dict(item.metrics or {}).items() if isinstance(v, int | float)}
+        # Durations only, in milliseconds' precision: the epoch timestamps are not
+        # needed, and long digit runs would be masked by the log redaction.
+        numbers = {
+            k: round(v, 3)
+            for k, v in dict(item.metrics or {}).items()
+            if isinstance(v, int | float) and not k.endswith("_at")
+        }
         logger.info("%s %s", METRICS_PREFIX, json.dumps({"role": item.role} | numbers))
         if item.role == "assistant":
             task = asyncio.create_task(
