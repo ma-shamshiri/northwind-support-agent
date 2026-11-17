@@ -20,6 +20,7 @@ from livekit.agents import (
     AgentServer,
     AgentSession,
     ConversationItemAddedEvent,
+    FlushSentinel,
     JobContext,
     JobProcess,
     ModelSettings,
@@ -30,7 +31,7 @@ from livekit.plugins import silero
 
 from northwind_observability.logs import configure_logging
 from northwind_voice.api import VoiceApi
-from northwind_voice.bridge import SpokenReporter, TurnBridge
+from northwind_voice.bridge import Flush, SpokenReporter, TurnBridge
 from northwind_voice.config import VoiceSettings
 from northwind_voice.providers import speech
 
@@ -60,12 +61,12 @@ class NorthwindVoiceAgent(Agent):
 
     async def llm_node(
         self, chat_ctx: llm.ChatContext, tools: list[Any], model_settings: ModelSettings
-    ) -> AsyncIterable[str]:
+    ) -> AsyncIterable[str | FlushSentinel]:
         transcript = _latest_customer_words(chat_ctx)
         if not transcript:
             return
         async for text in self._bridge.speak(transcript):
-            yield text
+            yield FlushSentinel() if isinstance(text, Flush) else text
 
 
 def _latest_customer_words(chat_ctx: llm.ChatContext) -> str:

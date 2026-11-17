@@ -11,7 +11,15 @@ import httpx
 import pytest
 
 from northwind_voice.api import VoiceApi
-from northwind_voice.bridge import APOLOGY, RESTART, SLOW_DOWN, SpokenReporter, TurnBridge
+from northwind_voice.bridge import (
+    APOLOGY,
+    FLUSH,
+    RESTART,
+    SLOW_DOWN,
+    Flush,
+    SpokenReporter,
+    TurnBridge,
+)
 
 THREAD = "5b8f3c1e-0000-4000-8000-000000000001"
 
@@ -49,7 +57,8 @@ def _bridge(fake: FakeApi, ack_delay: float = 10.0) -> tuple[TurnBridge, VoiceAp
 
 
 async def _said(bridge: TurnBridge, transcript: str) -> list[str]:
-    return [text async for text in bridge.speak(transcript)]
+    """The text given to text-to-speech, without the flush marks."""
+    return [text async for text in bridge.speak(transcript) if isinstance(text, str)]
 
 
 def _completed(content: str, reply_id: str = "r1") -> tuple[str, dict[str, Any]]:
@@ -113,12 +122,13 @@ async def test_a_slow_tool_gets_one_acknowledgement_from_its_label() -> None:
             )
 
     bridge, _ = _bridge(Slow(), ack_delay=0.05)
-    said: list[str] = []
+    said: list[str | Flush] = []
     async for text in bridge.speak("Any drops?"):
         said.append(text)
         gate.set()
 
-    assert said == ["One moment, checking your connection history. ", "No drops today."]
+    # Flushed: spoken now, not held by the sentence tokenizer until the reply comes.
+    assert said == ["One moment, checking your connection history. ", FLUSH, "No drops today."]
 
 
 async def test_no_acknowledgement_when_the_reply_comes_quickly() -> None:

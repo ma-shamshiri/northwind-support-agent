@@ -34,6 +34,14 @@ RESTART = "Sorry, let me start that again. "
 _DONE = object()
 
 
+class Flush:
+    """Speak what was yielded so far now: an acknowledgement is a sentence of its own,
+    and LiveKit's sentence tokenizer would otherwise hold it for the next one."""
+
+
+FLUSH = Flush()
+
+
 def acknowledgement(label: str) -> str:
     return f"One moment, {label[:1].lower()}{label[1:]}. "
 
@@ -70,7 +78,7 @@ class TurnBridge:
         # thread: posting the next words now would get 409 `turn_in_progress`.
         self._previous: asyncio.Task[None] | None = None
 
-    async def speak(self, transcript: str) -> AsyncIterator[str]:
+    async def speak(self, transcript: str) -> AsyncIterator[str | Flush]:
         turn = SpokenTurn()
         self.recent.append(turn)
         started = self._clock()
@@ -91,6 +99,7 @@ class TurnBridge:
                 acked.add(label)
                 turn.before.append(acknowledgement(label))
                 yield turn.before[-1]
+                yield FLUSH
                 continue
             if item is _DONE:
                 return
@@ -111,6 +120,7 @@ class TurnBridge:
                 turn.before += [streamed, RESTART]
                 streamed = ""
                 yield RESTART
+                yield FLUSH
             elif event.type == "turn.completed":
                 tail = self._finish(turn, event, streamed)
                 if tail:
