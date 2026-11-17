@@ -1,0 +1,66 @@
+{
+ "thread_id": "3870652f-3f24-4a17-a0da-aaf9270ec530",
+ "interruption_at": 1794929799.7804651,
+ "replies": [
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "clarifying_question"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "answer"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "clarifying_question"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "confirmation_request"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "action_result"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "answer"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "answer"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "answer"
+  },
+  {
+   "channel": "voice",
+   "interrupted": true,
+   "reported": true,
+   "kind": "answer"
+  },
+  {
+   "channel": "voice",
+   "interrupted": false,
+   "reported": true,
+   "kind": "answer"
+  }
+ ]
+}
