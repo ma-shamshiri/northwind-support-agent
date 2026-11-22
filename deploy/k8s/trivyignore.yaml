@@ -1,0 +1,10 @@
+# Trivy checks skipped for the rendered manifests (CI job "manifests"), each with its
+# reason. Nothing else is skipped.
+misconfigurations:
+  # "ConfigMap with secrets": matches words such as "token" in values. It fires on the
+  # alert rules' descriptions ("Time to first token", deploy/observability/rules).
+  # Every ConfigMap here is generated from tracked files and literals, which the
+  # gitleaks scans in pre-commit and CI cover; real secrets are only in Secrets made by
+  # deploy/k8s/create_secrets.py and never in Git.
+  - id: KSV-0109
+    statement: false positive on alert-rule text; tracked files are scanned by gitleaks

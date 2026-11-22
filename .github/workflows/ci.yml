@@ -174,6 +174,43 @@ jobs:
       - name: Build
         run: pnpm build
 
+  # The Kubernetes manifests (deploy/k8s): both overlays rendered with Kustomize, then
+  # validated against the Kubernetes API schemas and checked for insecure settings.
+  # The cloud overlay is never applied, so this is its only test. All tools run as
+  # pinned containers.
+  manifests:
+    runs-on: ubuntu-24.04
+    env:
+      KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.8.1@sha256:899fcd3bc898160e62bcaf82932b0cb29ba38d16272353db2e7acbba82129429
+      KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+      TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Render the overlays
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendered"
+          for overlay in local cloud; do
+            docker run --rm -v "$PWD:/repo:ro" "$KUSTOMIZE_IMAGE" \
+              build "/repo/deploy/k8s/overlays/$overlay" >"$RUNNER_TEMP/rendered/$overlay.yaml"
+          done
+
+      # Unknown fields fail too (-strict), against the Kubernetes version of the local
+      # cluster (deploy/k8s/cluster.sh).
+      - name: Schema validation
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/rendered:/m:ro" "$KUBECONFORM_IMAGE" \
+            -strict -summary -kubernetes-version 1.36.0 /m/local.yaml /m/cloud.yaml
+
+      # Fails on a HIGH or CRITICAL misconfiguration; the skipped checks and their
+      # reasons are in deploy/k8s/trivyignore.yaml.
+      - name: Configuration check
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/rendered:/m:ro" -v "$PWD/deploy/k8s:/ignore:ro" "$TRIVY_IMAGE" \
+            config --exit-code 1 --severity HIGH,CRITICAL \
+            --ignorefile /ignore/trivyignore.yaml /m
+
   # One container image per service, built and scanned on every push; nothing is
   # pushed to a registry (milestone F runs on a local cluster). Trivy runs as a pinned
   # container, so no installer runs on the runner.
