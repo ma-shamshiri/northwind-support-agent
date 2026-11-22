@@ -74,7 +74,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-identities=(api worker backoffice frontend grafana stranger)
+identities=(api worker backoffice frontend grafana voice stranger)
 for identity in "${identities[@]}"; do
   start_probe "$identity"
 done
@@ -102,6 +102,17 @@ check frontend deny backoffice 8001
 check frontend deny api 8000
 check frontend deny api.openai.com 443
 
+check api allow livekit 7880
+
+check voice allow livekit 7880
+check voice allow livekit-media 7881
+check voice allow api 8000
+check voice deny postgres 5432
+check voice deny backoffice 8001
+check voice deny redis 6379
+
+check frontend deny livekit 7880
+
 check grafana allow prometheus 9090
 check grafana allow tempo 3200
 check grafana deny postgres 5432
@@ -112,6 +123,7 @@ check stranger deny redis 6379
 check stranger deny backoffice 8001
 check stranger deny api 8000
 check stranger deny otel-collector 4318
+check stranger deny livekit 7880
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed" >&2

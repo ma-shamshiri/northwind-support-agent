@@ -201,10 +201,11 @@ def _voice_rooms(settings: Settings) -> VoiceRooms | None:
     if settings.livekit_url is None or key is None or secret is None:
         return None
     return LiveKitRooms(
-        settings.livekit_url,
+        settings.livekit_public_url or settings.livekit_url,
         key.get_secret_value(),
         secret.get_secret_value(),
         settings.voice_agent_name,
+        server_url=settings.livekit_url,
     )
 
 

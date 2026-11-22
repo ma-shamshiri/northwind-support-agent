@@ -1,0 +1,9 @@
+# livekit.yaml as a ConfigMap for the local cluster (deploy/k8s/base includes this
+# directory); the same file configures Compose's LiveKit, so the two cannot drift.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+configMapGenerator:
+  - name: livekit-config
+    files:
+      - livekit.yaml

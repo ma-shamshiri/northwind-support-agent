@@ -5,7 +5,8 @@
 #   deploy/k8s/cluster.sh images   build the five images and import them into it
 #   deploy/k8s/cluster.sh down     delete the cluster and everything in it
 #
-# Everything is bound to 127.0.0.1: the ingress on 8080 and the Kubernetes API on 6550,
+# Everything is bound to 127.0.0.1: the ingress on 8080, LiveKit's media on 7881/tcp
+# and 7882/udp (voice calls), and the Kubernetes API on 6550,
 # as Compose binds its ports to loopback. One node only, and a hard memory cap on it,
 # so the cluster cannot push the laptop into swap (sizing: docs/implementation-plan.md,
 # milestone F). Images never leave the laptop: they are imported into the node, not
@@ -40,6 +41,8 @@ up() {
     --servers-memory "$MEMORY_CAP" \
     --api-port 127.0.0.1:6550 \
     --port "127.0.0.1:8080:80@loadbalancer" \
+    --port "127.0.0.1:7881:7881/tcp@loadbalancer" \
+    --port "127.0.0.1:7882:7882/udp@loadbalancer" \
     --k3s-arg "--kubelet-arg=image-gc-high-threshold=99@server:0" \
     --k3s-arg "--kubelet-arg=image-gc-low-threshold=98@server:0" \
     --k3s-arg "--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:0" \

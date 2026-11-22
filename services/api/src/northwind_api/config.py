@@ -191,6 +191,10 @@ class Settings(DatabaseSettings):
     # answers 503 and everything else works. The URL is the LiveKit server's WebSocket
     # address, for the browser and (as HTTP) for the API's server calls.
     livekit_url: str | None = None
+    # The address browsers are given instead, where it differs from the API's own: in
+    # the local cluster the API reaches ws://livekit:7880 and browsers the ingress
+    # (deploy/k8s). Unset, browsers get livekit_url.
+    livekit_public_url: str | None = None
     livekit_api_key: SecretStr | None = None
     livekit_api_secret: SecretStr | None = None
     # The name the voice worker registers with; LiveKit dispatches it only when asked.

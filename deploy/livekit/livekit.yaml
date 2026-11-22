@@ -1,12 +1,19 @@
-# LiveKit server for local development (milestone E, ADR 0009). The keys come from
-# LIVEKIT_KEYS (compose.yaml, from .env); nothing secret is in this file.
+# LiveKit server for local development (milestone E, ADR 0009): in Compose (profile
+# voice) and in the local cluster (deploy/k8s). The keys come from LIVEKIT_KEYS (from
+# .env); nothing secret is in this file.
 port: 7880
 bind_addresses: ["0.0.0.0"]
 rtc:
   # Media: one UDP port, with TCP as the fallback. Advertised as 127.0.0.1 (--node-ip):
-  # the browser and the worker run on this machine.
+  # the browser runs on this machine and reaches the port there (in the cluster,
+  # through k3d's port mapping).
   udp_port: 7882
   tcp_port: 7881
   use_external_ip: false
+  # Also advertise the server's own interface address, next to 127.0.0.1: the voice
+  # worker in the cluster reaches LiveKit's pod there, as 127.0.0.1 inside the worker's
+  # pod is the worker itself. In Compose it is the container's address, reachable
+  # from the host as well.
+  advertise_internal_ip: true
 logging:
   level: info

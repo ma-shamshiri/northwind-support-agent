@@ -33,8 +33,43 @@ configMapGenerator:
       - CORS_ALLOWED_ORIGINS=["https://app.northwind.example"]
       # The cluster's pod network, where the ingress controller runs.
       - FORWARDED_ALLOW_IPS=10.244.0.0/16
+      # LiveKit Cloud (decision 20), the same address for the API and for browsers.
+      - LIVEKIT_URL=wss://REPLACE-PROJECT.livekit.cloud
+  - name: northwind-voice-config
+    behavior: merge
+    literals:
+      - LIVEKIT_URL=wss://REPLACE-PROJECT.livekit.cloud
+      - VOICE_SPEECH_PROVIDER=openai
 
 patches:
+  # LiveKit Cloud replaces the in-cluster LiveKit server.
+  - target:
+      kind: Deployment
+      name: livekit
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: livekit
+  - target:
+      kind: Service
+      name: livekit
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: livekit
+  - target:
+      kind: Service
+      name: livekit-media
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: livekit-media
   # Neon replaces the in-cluster Postgres: DATABASE_URL and BACKOFFICE_DATABASE_URL
   # in the Secrets point at it.
   - target:

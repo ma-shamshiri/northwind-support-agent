@@ -3,6 +3,8 @@ from pydantic import ValidationError
 
 from agent_core import router
 from northwind_api.config import Settings
+from northwind_api.main import _voice_rooms
+from northwind_api.voice import LiveKitRooms
 
 DB_URL = "postgresql+psycopg://user:s3cret-db-pass@127.0.0.1:5432/app"
 REDIS_URL = "redis://127.0.0.1:6379/0"
@@ -142,3 +144,27 @@ def test_an_approved_fallback_model_is_accepted(monkeypatch: pytest.MonkeyPatch)
 
 def test_an_empty_fallback_model_means_none() -> None:
     assert _settings(agent_fallback_model="").agent_fallback_model is None
+
+
+@pytest.mark.parametrize(
+    ("public_url", "browser_url"),
+    [
+        (None, "ws://127.0.0.1:7880"),
+        ("", "ws://127.0.0.1:7880"),
+        ("ws://livekit.northwind.localhost:8080", "ws://livekit.northwind.localhost:8080"),
+    ],
+)
+def test_browsers_get_the_public_livekit_url_and_the_api_keeps_its_own(
+    public_url: str | None, browser_url: str
+) -> None:
+    settings = _settings(
+        livekit_url="ws://127.0.0.1:7880",
+        livekit_public_url=public_url,
+        livekit_api_key="livekit-key",
+        livekit_api_secret="livekit-secret-not-real-0123456789",
+    )
+    rooms = _voice_rooms(settings)
+    assert isinstance(rooms, LiveKitRooms)
+    assert rooms.url == browser_url
+    # The server-to-server calls (dispatch) always go to LIVEKIT_URL, over HTTP.
+    assert rooms._http_url == "http://127.0.0.1:7880"

@@ -30,6 +30,17 @@ spec:
                 name: api
                 port:
                   name: http
+    # LiveKit signalling (WebSocket) for voice calls in the browser (voice.yaml).
+    - host: livekit.northwind.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: livekit
+                port:
+                  name: signal
     # Dashboards, anonymous and loopback-only like Compose's (observability.yaml).
     - host: grafana.northwind.localhost
       http:

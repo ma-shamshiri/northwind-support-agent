@@ -105,7 +105,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [api, frontend, grafana]
+        values: [api, frontend, grafana, livekit]
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -118,6 +118,65 @@ spec:
       ports:
         - port: 8000
         - port: 3000
+        - port: 7880
+---
+# The voice worker asks the API for each spoken turn (ADR 0009).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-from-voice
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: voice
+      ports:
+        - port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: livekit-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: livekit
+  policyTypes: [Ingress]
+  ingress:
+    # Server API (the API dispatches the worker) and signalling (the worker).
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [api, voice]
+      ports:
+        - port: 7880
+    # Media from the worker, in the cluster.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: voice
+      ports:
+        - protocol: TCP
+          port: 7881
+        - protocol: UDP
+          port: 7882
+    # Media from browsers, through the node (livekit-media). Any source: a call's
+    # media is admitted only for a participant who joined with a room token.
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 7881
+        - protocol: UDP
+          port: 7882
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -338,3 +397,57 @@ spec:
               app.kubernetes.io/name: tempo
       ports:
         - port: 3200
+---
+# The API's server calls to LiveKit (dispatching the voice worker to a call's room).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-livekit-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: livekit
+      ports:
+        - port: 7880
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voice-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: voice
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: livekit
+      ports:
+        - protocol: TCP
+          port: 7880
+        - protocol: TCP
+          port: 7881
+        - protocol: UDP
+          port: 7882
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api
+      ports:
+        - port: 8000
+    # Speech-to-text and text-to-speech (OpenAI) over HTTPS, as for the API.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - protocol: TCP
+          port: 443

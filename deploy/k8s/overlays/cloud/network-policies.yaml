@@ -1,6 +1,7 @@
 # In the cloud plan Postgres is Neon, outside the cluster: the pods that use the
 # database may also reach public addresses on 5432 (Neon's hosts are not fixed, so a
-# policy cannot name them), and the setup Job reaches OpenAI for real embeddings.
+# policy cannot name them), the setup Job reaches OpenAI for real embeddings, and the
+# voice worker reaches LiveKit Cloud's media servers.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -38,3 +39,26 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+# LiveKit Cloud: signalling on 443 (voice-egress in the base) and media over UDP and
+# TCP to its servers, whose addresses and ports are not fixed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voice-livekit-cloud-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: voice
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - protocol: UDP
+          port: 1024
+          endPort: 65535
+        - protocol: TCP
+          port: 7881

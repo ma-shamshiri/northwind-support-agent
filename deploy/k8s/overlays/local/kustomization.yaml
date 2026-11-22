@@ -17,3 +17,11 @@ configMapGenerator:
       # The client address for rate limits comes from X-Forwarded-For, trusted only
       # from k3s's pod network, where Traefik runs (uvicorn reads this variable).
       - FORWARDED_ALLOW_IPS=10.42.0.0/16
+      # Browsers reach LiveKit through the ingress; the API through its Service.
+      - LIVEKIT_PUBLIC_URL=ws://livekit.northwind.localhost:8080
+  - name: northwind-voice-config
+    behavior: merge
+    literals:
+      # Scripted speech-to-text and text-to-speech ($0), as the text channel runs on
+      # the scripted model. A real call needs openai here (paid, with approval).
+      - VOICE_SPEECH_PROVIDER=scripted

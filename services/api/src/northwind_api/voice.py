@@ -55,9 +55,20 @@ class VoiceRooms(Protocol):
 
 
 class LiveKitRooms:
-    def __init__(self, url: str, api_key: str, api_secret: str, agent_name: str) -> None:
+    """`url` is what browsers are given; the API's own calls go to `server_url`, the
+    same server by an address the API can reach (they differ in the local cluster)."""
+
+    def __init__(
+        self,
+        url: str,
+        api_key: str,
+        api_secret: str,
+        agent_name: str,
+        server_url: str | None = None,
+    ) -> None:
         self.url = url
-        self._http_url = url.replace("ws://", "http://", 1).replace("wss://", "https://", 1)
+        own = server_url or url
+        self._http_url = own.replace("ws://", "http://", 1).replace("wss://", "https://", 1)
         self._key = api_key
         self._secret = api_secret
         self._agent_name = agent_name

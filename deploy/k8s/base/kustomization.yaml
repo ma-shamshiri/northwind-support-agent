@@ -23,6 +23,9 @@ resources:
   - ingress.yaml
   - observability.yaml
   - network-policies.yaml
+  - voice.yaml
+  # livekit.yaml as a ConfigMap.
+  - ../../livekit
   # The observability configuration files as ConfigMaps.
   - ../../observability
 
@@ -35,8 +38,28 @@ configMapGenerator:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - LOG_FORMAT=json
       - LOG_LEVEL=INFO
+      # The LiveKit server, for the API's own calls (dispatching the voice worker).
+      - LIVEKIT_URL=ws://livekit:7880
   - name: northwind-backoffice-config
     literals:
       - BACKOFFICE_LOG_FORMAT=json
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - BACKOFFICE_LOG_LEVEL=INFO
+  - name: northwind-voice-config
+    literals:
+      - LIVEKIT_URL=ws://livekit:7880
+      - VOICE_API_URL=http://api:8000
+      - LOG_FORMAT=json
+      - LOG_LEVEL=INFO
+
+# No Service environment variables in any pod (LIVEKIT_PORT=tcp://..., REDIS_PORT=...):
+# Kubernetes adds them for every Service in the namespace, and LiveKit took
+# LIVEKIT_PORT for its own port setting and failed to start. Everything here finds
+# services by DNS name.
+patches:
+  - target:
+      kind: (Deployment|StatefulSet|Job)
+    patch: |
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
