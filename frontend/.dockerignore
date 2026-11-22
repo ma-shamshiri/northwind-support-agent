@@ -5,7 +5,6 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !next.config.ts
-!next-env.d.ts
 !tsconfig.json
 !src/
 **/*.test.ts
