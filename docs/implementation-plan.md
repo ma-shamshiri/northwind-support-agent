@@ -2,7 +2,7 @@
 
 Living source of truth for scope, decisions and progress. Updated at the end of every milestone.
 
-Last updated: 2026-11-16 (milestone D recorded complete; milestone E started).
+Last updated: 2026-11-22 (milestone E recorded complete; milestone F started and re-scoped to a local cluster).
 
 ## 1. Scope
 
@@ -60,10 +60,13 @@ Identity rule: the customer or operator identity always comes from the server-si
 | LiveKit Agents | Open-source real-time voice agent framework with WebRTC transport: end-of-turn detection, interruption and transcript synchronisation built in. With `livekit-client` in the browser. [ADR 0009](adr/0009-voice-channel.md) | Confirmed |
 | Next.js + TypeScript, pnpm | Familiar React framework with first-class Vercel hosting; pnpm for fast, strict installs and supply-chain checks. With Vitest and Testing Library (unit and component tests) and Playwright (one end-to-end test). | Confirmed |
 | OpenTelemetry (SDK, Collector), Prometheus, Tempo, Grafana | Vendor-neutral telemetry: one trace per customer turn, metrics, dashboards and alerts as files; local Compose profile. Langfuse deferred (decision 19). [ADR 0008](adr/0008-observability-and-reliability.md) | Confirmed (local stack, D); cloud backends F |
-| Docker Compose, kind | Local Postgres/Redis; local Kubernetes identical in shape to the cloud cluster. | Confirmed (Docker Compose); Proposed (kind) |
-| OpenTofu | Open-source infrastructure as code; reproducible create and teardown. | Proposed |
-| GitHub Actions, GHCR | CI/CD and image registry next to the code. | Proposed |
-| k6 | Scriptable load tests with thresholds. | Proposed |
+| Docker Compose | Local Postgres, Redis, observability and LiveKit for development. | Confirmed |
+| k3d (k3s in Docker) | Local Kubernetes that fits the laptop: about 0.5 GiB idle, with metrics-server (for the autoscaler), Traefik ingress, local-path volumes and NetworkPolicy enforcement built in; manifests stay standard so the cloud cluster can differ (decision 46). | Confirmed |
+| Kustomize | Manifests as plain YAML: a base with `local` and `cloud` overlays; built into kubectl, and `configMapGenerator` reuses the observability files of milestone D (decision 47). | Confirmed |
+| OpenTofu | Open-source infrastructure as code for the cloud plan. | Designed only (no cloud account in F; ADR 0010) |
+| GitHub Actions, GHCR | CI next to the code: image builds and scans in F; GHCR is the cloud plan's registry. | Confirmed (Actions); Designed only (GHCR) |
+| Trivy, kubeconform | Image vulnerability scans (fail on HIGH or CRITICAL with a fix available), Dockerfile and manifest configuration checks, and manifest schema validation in CI; run as pinned containers, nothing installed. | Confirmed |
+| Locust | Load tests in Python that read SSE streams event by event and resume with `Last-Event-ID`; a separate uv dependency group `load` (decision 48). | Confirmed |
 
 ## 4. Decisions
 
@@ -74,8 +77,8 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 1 | Product domain | ISP support; generic e-commerce; banking | ISP support: natural mix of RAG, tools, approvals and voice | Confirmed | M1 |
 | 2 | Agent orchestration | LangGraph + Postgres checkpoints; hand-written loop; other agent SDKs | LangGraph 1.2 with the Postgres checkpointer (own pool, schema `agent_checkpoints`, durability `sync`): five nodes (prepare, agent, policy_gate, tools, finalize); identity from the run context only; policy in code. Crash-and-resume proven with a killed process. Amended in B: writes with consequences run in a separate action graph per request, with the interrupts there rather than in `policy_gate` (decision 33). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md), [ADR 0006](adr/0006-action-requests-confirmation-and-approval.md) | Confirmed | M5, B |
 | 3 | Async messaging | Redis Streams + transactional outbox; Kafka; Postgres-only queue | Redis Streams + outbox: reliable without Kafka's operational weight | Confirmed | M1 |
-| 4 | Database hosting | A: Neon Free (pgvector) + Redis in-cluster; B: DO Managed Postgres + Redis in-cluster | A (lean); see trade-offs below | Open | F |
-| 5 | Backend hosting | A: Vercel + k3s on two Hetzner Cloud servers + OpenTofu + k3s built-in ingress; B: Vercel + DOKS + DO load balancer + OpenTofu | A (lean); see trade-offs below | Open | F |
+| 4 | Database hosting | A: Neon Free (pgvector) + Redis in-cluster; B: DO Managed Postgres + Redis in-cluster | Locally: Postgres with pgvector in the cluster (decision 22). Cloud plan: Neon with Redis in the cluster, designed in ADR 0010 and not deployed (author's decision, 2026-11-22: hosting $0 in F) | Confirmed (local); Designed (cloud) | F |
+| 5 | Backend hosting | A: Vercel + k3s on two Hetzner Cloud servers + OpenTofu + k3s built-in ingress; B: Vercel + DOKS + DO load balancer + OpenTofu | F runs Kubernetes on the laptop only (k3d, decision 46). Cloud plan: DigitalOcean Kubernetes, Neon and Vercel, designed in ADR 0010 and not deployed; no OpenTofu code until there is an account to verify it against (author's decision, 2026-11-22) | Confirmed (local); Designed (cloud) | F |
 | 6 | Observability | OpenTelemetry + Grafana Cloud + Langfuse; self-hosted Prometheus/Grafana | OpenTelemetry in every service through `packages/observability`; locally the Collector, Tempo, Prometheus and Grafana (Compose profile, dashboards and rules as files); the cloud backends are chosen in F (no cloud account in D). [ADR 0008](adr/0008-observability-and-reliability.md) | Confirmed (local); Open (cloud backends) | D, F |
 | 7 | Voice pipeline | LiveKit Agents, cascaded (STT, LLM, TTS) vs speech-to-speech | Cascaded on LiveKit Agents 1.8.8 (pinned, `services/voice/pyproject.toml`): the worker's `llm_node` posts the transcript to the API and streams its reply, so every rule of the text channel applies; preemptive generation off; a turn ends 1.2 s after the end of speech (measured, `results/voice-latency/README.md`). [ADR 0009](adr/0009-voice-channel.md) | Confirmed | E |
 | 8 | Frontend | Next.js + TypeScript, two views; plain React SPA | Next.js 16 (App Router), TypeScript strict, two views (customer view in A, operator console in B); CSS modules, no UI library; Vitest, Testing Library, Playwright | Confirmed | A |
@@ -92,9 +95,9 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 19 | Langfuse hosting | Local (Docker Compose) vs Langfuse Cloud | Deferred: the OpenTelemetry spans carry model, tokens and cost per call; self-hosting needs Postgres, ClickHouse, Redis and object storage, and the cloud sends conversation content to a third party. Revisit with real traffic and a calibrated judge. [ADR 0008](adr/0008-observability-and-reliability.md) | Deferred | Revisit after F |
 | 20 | LiveKit server | Local `livekit-server` vs LiveKit Cloud | Self-hosted `livekit/livekit-server` v1.13.11 in Compose (profile `voice`, loopback), keys from `.env`; no account. [ADR 0009](adr/0009-voice-channel.md) | Confirmed (local); Open (F hosting) | E, F |
 | 21 | STT and TTS providers | Depends on 7 and 9 | OpenAI on the existing key: `gpt-transcribe` ($0.0045 per minute) and `gpt-4o-mini-tts` with voice `marin`, Silero VAD locally; behind LiveKit's STT/TTS interfaces, scripted ones for tests. [ADR 0009](adr/0009-voice-channel.md) | Confirmed | E |
-| 22 | Postgres under kind | In-cluster Postgres vs Compose outside the cluster | None yet | Open | F |
-| 23 | OpenTofu state backend | Local file (backed up manually) vs object storage (Hetzner Object Storage, DO Spaces) | None yet | Open | F |
-| 24 | Own a domain | Buy one vs provider subdomains | Optional; see trade-off below | Open | F |
+| 22 | Postgres in the local cluster | In-cluster Postgres vs Compose outside the cluster | In the cluster: a StatefulSet on the same pgvector image as Compose, with a local-path volume, so the cluster is self-contained; the cloud overlay drops it for Neon | Confirmed | F |
+| 23 | OpenTofu state backend | Local file (backed up manually) vs object storage (Hetzner Object Storage, DO Spaces) | Deferred with the cloud deployment (ADR 0010) | Deferred | Cloud deployment |
+| 24 | Own a domain | Buy one vs provider subdomains | Deferred with the cloud deployment; locally `*.northwind.localhost` on loopback | Deferred | Cloud deployment |
 | 25 | Postgres version | Local Postgres 18 (pgvector image) vs 17 | Postgres 18 locally; schema and queries stay compatible with Postgres 17, avoiding PG18-only features such as built-in `uuidv7()`, until decision 4 confirms the cloud version | Confirmed | F |
 | 26 | Database access | SQLAlchemy 2 async ORM + Alembic with psycopg 3 or asyncpg; raw SQL | SQLAlchemy + Alembic with psycopg 3. Verified 2026-11-08 against the `langgraph-checkpoint-postgres` README (Context7): the LangGraph checkpointer depends on psycopg 3, but needs its own connection or pool (`autocommit=True`, `row_factory=dict_row`) and creates its tables with `.setup()`, outside Alembic. One driver, two pools from M5. | Confirmed | M2 |
 | 27 | Backoffice boundary and write contract | Tables in the API database; separate service sharing the database; separate service and database | Separate service with its own database, scoped service tokens, `Idempotency-Key` stored in the same transaction as the side effect, hard limits enforced by the backoffice. [ADR 0002](adr/0002-backoffice-boundary-and-idempotency-contract.md) | Confirmed | M3 |
@@ -116,6 +119,9 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 43 | Latency before the first reply text | Lower reasoning effort; prefetch the common read tools; smaller prompt or history | Measured first (`results/latency/README.md`): 94-99% of the time is model calls, 2.2 in a row, no reasoning tokens, the provider's per-call latency varying fivefold by day. Prefetch, the one candidate the breakdown supported, cut p50 44% (4.21 s to 2.37 s) at 1.96x the cost per turn and failed the pre-registered quality margin (−0.066 [−0.158, +0.013]), so it is off (`AGENT_PREFETCH=false`). Revisit a narrower prefetch in F (author's choice, 2026-11-16). `evals/latency/criteria.md` | Confirmed | E, F |
 | 44 | Spoken confirmations | The model judges a "yes" as in text; a code allowlist | Voice only (author's decision, 2026-11-16): a later turn and first step, a transcript that matches a strict fail-closed allowlist, and a read-back heard in full; the read-back is written by code in words. Text is unchanged. [ADR 0009](adr/0009-voice-channel.md) | Confirmed | E |
 | 45 | Voice latency budget | Guess; derive from Part 1 | 6.7 s p50 to first answer audio, 3.1 s to any audio (an acknowledgement); the agent's 4.2 s is measured, the speech stages were allowances. Measured 2026-11-22 (one scripted call, 8 turns): 5.31 s p50 to first audio, usually the acknowledgement, so under the answer budget and over the any-audio one; the end of turn takes 1.2 s against 0.6 s (`results/voice-latency/README.md`). [ADR 0009](adr/0009-voice-channel.md) | Confirmed (provisional) | E |
+| 46 | Local Kubernetes | k3d; kind | k3d: lighter on a laptop with 5.7 GiB free, and ships metrics-server, Traefik and NetworkPolicy enforcement; kind is closer to upstream but needs those installed (author's choice, 2026-11-22) | Confirmed | F |
+| 47 | Manifests | Kustomize; Helm | Kustomize, a base plus `local` and `cloud` overlays; no third-party chart is needed (author's choice, 2026-11-22) | Confirmed | F |
+| 48 | Load-test tool | Locust; k6 | Locust: reads SSE per event and resumes with `Last-Event-ID`; k6 would need the xk6-sse extension and a custom build (author's choice, 2026-11-22) | Confirmed | F |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -269,6 +275,9 @@ On 2026-11-09, after M5, the remaining milestones M6-M15 were regrouped into six
 - Manual steps: install kubectl, kind, OpenTofu and k6; decide decisions 4, 5, 22, 23, 24; create provider accounts and API tokens; set billing alerts; create the Vercel project; confirm GHCR package visibility; optional domain and DNS; approve any extra cloud spend for the load-test window.
 - Reduced depth if needed: raw manifests without Helm or Kustomize overlays; a manual approval step instead of a fully automatic deploy; one game day instead of two.
 - Commits: Dockerfiles; manifests, kind, probes and shutdown; OpenTofu; deploy pipeline and frontend hosting; load test; game days and runbook; final documentation pass.
+- Re-scoped (author's decision, 2026-11-22): hosting costs $0, so Kubernetes runs locally on the laptop (k3d, Kustomize, decisions 46 and 47) and nothing is deployed to a cloud. The cloud setup (DigitalOcean Kubernetes, Neon, Vercel) is designed and documented in ADR 0010, with a `cloud` overlay built and linted in CI but never applied. Not done in F, as a consequence: OpenTofu code, pushing images to GHCR, automatic deploys, the Vercel project, `tofu apply` and `destroy`, and a public URL. Added: images scanned in CI (Trivy), manifests linted (kubeconform), network policies, an autoscaler for the API, a load test in scripted demo mode with Locust (decision 48, $0), two game days and a rolling update under that load, each checked for duplicated side effects in the backoffice.
+- Laptop and sizing (measured 2026-11-22): 12 logical CPUs (i7-1355U), 15 GiB RAM with 5.7 GiB available while the usual desktop applications and Compose run, 29 GB free disk. The cluster's working set is kept at or below 4 GiB at the load-test peak, leaving at least 1.5 GiB free, under a hard memory cap on the k3d node. Provisional requests: about 2.9 GiB without voice and 3.6 GiB with it, replaced by measured values. Voice runs in the cluster only if it fits that budget, otherwise it stays in Compose with the reason recorded.
+- Planned checkpoints: housekeeping (this record; the LiveKit pin; the other supply-chain constraints; the duplicated voice logs); images for api, backoffice and worker; voice and frontend images; image builds and scans in CI; the cluster, data layer, secrets script and migration Job; the applications with probes, security contexts, graceful shutdown and the autoscaler; observability in the cluster; network policies; voice; manifest lint in CI; the load test (criteria committed first) and its results; game day plans and the integrity checker; game day 1; game day 2 with the rolling update and a rollback; README, runbook and ADR 0010; final documentation.
 
 ## 6. Documentation schedule
 
@@ -309,12 +318,10 @@ Documents are created only when there is real content.
 - [x] E: no LiveKit Cloud account (self-hosted in Compose) and no new provider account (the OpenAI key); LiveKit keys in `.env` (2026-11-16)
 - [x] E: approve the latency, behaviour-gate and voice measurement runs (2026-11-16 to 2026-11-22)
 - [x] E: browser call by the user: troubleshooting, a booking read back and confirmed by voice, an interruption (2026-11-22)
-- [ ] F: install kubectl, kind, OpenTofu and k6
-- [ ] F: create a Hetzner Cloud or DigitalOcean account (per decision 5), API token and billing alert
-- [ ] F: create a Neon account (option A)
-- [ ] F: create the Vercel project
-- [ ] F: confirm GHCR package visibility
-- [ ] F (optional): buy a domain and configure DNS
+- [ ] F: install kubectl and k3d (Trivy, kubeconform and kustomize run as containers; Locust through uv)
+- [ ] F: approve or skip the optional paid checks in the cluster (one real-model turn, one short voice call)
+- [ ] F: a final look at the README and a short screen recording of the demo
+- [ ] Cloud deployment (after F, not scheduled): a DigitalOcean account, API token and billing alert; a Neon account; the Vercel project; GHCR package visibility; optionally a domain and DNS
 
 ## 8. Estimated cloud cost
 
@@ -383,7 +390,7 @@ Accepted gaps, each with the milestone that closes it.
 
 ## 10. Progress
 
-Current milestone: F (containers, Kubernetes, cloud deployment). E complete (2026-11-22).
+Current milestone: F (containers, local Kubernetes, load test, game days, final documentation; re-scoped 2026-11-22). E complete (2026-11-22).
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
