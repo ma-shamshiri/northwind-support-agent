@@ -1,0 +1,7 @@
+# The local cluster (k3d, deploy/k8s/cluster.sh): images imported into the node, never
+# pulled from a registry.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base

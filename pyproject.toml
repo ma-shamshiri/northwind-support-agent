@@ -145,6 +145,7 @@ files = [
     "services/worker/tests",
     "services/voice/src",
     "services/voice/tests",
+    "deploy/k8s",
 ]
 
 [tool.pytest.ini_options]
@@ -156,6 +157,7 @@ testpaths = [
     "services/backoffice/tests",
     "services/worker/tests",
     "services/voice/tests",
+    "deploy/k8s/tests",
 ]
 # importlib mode lets test files in different members share names without
 # clashing, and imports packages only from the installed environment.

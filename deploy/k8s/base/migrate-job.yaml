@@ -1,0 +1,80 @@
+# The schema: run by deploy/k8s/deploy.sh before the applications start, never by the
+# applications themselves, so replicas never race on DDL (agent_core checkpoints.py).
+# Init containers run one after another, in this order. Safe to repeat; deploy.sh
+# deletes and re-creates the Job on every deploy, because a Job's pod template cannot
+# be changed in place.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    app.kubernetes.io/name: migrate
+    northwind.io/stage: migrate
+spec:
+  backoffLimit: 2
+  # Kept a day for its logs, then removed.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: &pod-security
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: backoffice-database
+          image: northwind-backoffice:local
+          command: ["northwind-backoffice", "create-database"]
+          envFrom: &backoffice-env
+            - configMapRef:
+                name: northwind-backoffice-config
+            - secretRef:
+                name: northwind-backoffice
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: &job-resources
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          volumeMounts: &tmp-mount
+            - name: tmp
+              mountPath: /tmp
+        - name: backoffice-migrations
+          image: northwind-backoffice:local
+          command: ["alembic", "-c", "services/backoffice/pyproject.toml", "upgrade", "head"]
+          envFrom: *backoffice-env
+          securityContext: *container-security
+          resources: *job-resources
+          volumeMounts: *tmp-mount
+        - name: api-migrations
+          image: northwind-api:local
+          command: ["alembic", "upgrade", "head"]
+          envFrom: &api-env
+            - configMapRef:
+                name: northwind-api-config
+            - secretRef:
+                name: northwind-api
+          securityContext: *container-security
+          resources: *job-resources
+          volumeMounts: *tmp-mount
+      containers:
+        # The LangGraph checkpoint tables, created by the library outside Alembic.
+        - name: checkpoints
+          image: northwind-api:local
+          command: ["northwind-api", "setup-checkpoints"]
+          envFrom: *api-env
+          securityContext: *container-security
+          resources: *job-resources
+          volumeMounts: *tmp-mount
+      volumes: &tmp-volume
+        - name: tmp
+          emptyDir: {}

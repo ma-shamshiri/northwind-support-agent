@@ -1,0 +1,66 @@
+# setup: data the applications need, after the schema. The knowledge base is ingested
+# with the offline fake embeddings ($0), which the scripted demo needs; a real-model
+# deployment would ingest with OpenAI instead (paid, with approval). The operator
+# account comes from OPERATOR_EMAIL and OPERATOR_PASSWORD; on a repeat run its
+# password is reset to the current one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setup
+  labels:
+    app.kubernetes.io/name: setup
+    northwind.io/stage: setup
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: setup
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: &pod-security
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: knowledge
+          image: northwind-api:local
+          command: ["northwind-knowledge", "ingest", "--provider", "fake"]
+          envFrom:
+            - configMapRef:
+                name: northwind-api-config
+            - secretRef:
+                name: northwind-api
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: &job-resources
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          volumeMounts: &tmp-mount
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: operator
+          image: northwind-api:local
+          command: ["northwind-api", "create-operator", "--replace-password"]
+          envFrom:
+            - configMapRef:
+                name: northwind-api-config
+            - secretRef:
+                name: northwind-api
+            - secretRef:
+                name: northwind-operator
+          securityContext: *container-security
+          resources: *job-resources
+          volumeMounts: *tmp-mount
+      volumes:
+        - name: tmp
+          emptyDir: {}

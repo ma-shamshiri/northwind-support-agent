@@ -1,0 +1,31 @@
+# The shape of the deployment, the same locally and in the cloud plan; the overlays in
+# ../overlays set what differs (decision 47). Secrets are not here: they are created
+# from .env by ../create_secrets.py and never written to a tracked file.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: northwind
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: northwind
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - migrate-job.yaml
+  - setup-job.yaml
+
+# Settings that are not secrets. A hash in each generated name means a changed value
+# rolls the pods that use it.
+configMapGenerator:
+  - name: northwind-api-config
+    literals:
+      - BACKOFFICE_URL=http://backoffice:8001
+      - LOG_FORMAT=json
+      - LOG_LEVEL=INFO
+  - name: northwind-backoffice-config
+    literals:
+      - BACKOFFICE_LOG_FORMAT=json
+      - BACKOFFICE_LOG_LEVEL=INFO
