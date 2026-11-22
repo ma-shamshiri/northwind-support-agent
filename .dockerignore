@@ -1,0 +1,21 @@
+# Build context of the Python images (services/*/Dockerfile, built from the repository
+# root). An allowlist: nothing enters the context unless named here, so .env, results,
+# evaluation data and the Git history never reach an image or the build cache.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!packages/
+!services/
+!knowledge_base/
+
+# Excluded again inside the allowed directories (later lines win).
+**/tests
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/.venv
+**/.mypy_cache
+**/.ruff_cache
+**/.pytest_cache

@@ -26,6 +26,7 @@ from northwind_observability.telemetry import configure_telemetry, instrument_li
 from northwind_worker import __version__
 from northwind_worker.config import WorkerSettings
 from northwind_worker.consumer import Consumer
+from northwind_worker.health import Heartbeats, serve_health
 from northwind_worker.jobs import JOBS, Job, with_lock
 from northwind_worker.notifications import NotificationHandler
 from northwind_worker.relay import CONSUMERS, Relay, stream_name
@@ -81,6 +82,7 @@ class Worker:
             )
         ]
         self.gauges = Gauges()
+        self.heartbeats = Heartbeats()
 
     async def run(self, stop: asyncio.Event) -> None:
         for consumer in self.consumers:
@@ -101,13 +103,16 @@ class Worker:
         logger.info("worker stopped")
 
     async def _every(self, seconds: float, step: Callable[[], Awaitable[object]]) -> None:
+        name = getattr(step, "__name__", str(step))
+        self.heartbeats.register(name, seconds)
         while True:
             try:
                 await step()
             except Exception:
                 # A failed step (database or Redis down) is retried next time; the
                 # loop itself must not die.
-                logger.exception("worker step %s failed", getattr(step, "__name__", step))
+                logger.exception("worker step %s failed", name)
+            self.heartbeats.beat(name)
             await asyncio.sleep(seconds)
 
     def _job(self, job: Job) -> Callable[[], Awaitable[object]]:
@@ -118,12 +123,16 @@ class Worker:
         return step
 
     async def _consume(self, consumer: Consumer) -> None:
+        name = f"consume:{consumer.group}"
+        # A poll waits up to 5 s for new entries before it returns.
+        self.heartbeats.register(name, 5.0)
         while True:
             try:
                 await consumer.poll()
             except Exception:
                 logger.exception("consumer %s failed to read", consumer.group)
                 await asyncio.sleep(1.0)
+            self.heartbeats.beat(name)
 
     async def sample(self) -> None:
         async with self._sessions() as db:
@@ -148,7 +157,9 @@ class Worker:
             self.gauges.pending[consumer.group] = int(summary["pending"])
 
 
-async def run(settings: WorkerSettings, stop: asyncio.Event) -> None:
+async def run(
+    settings: WorkerSettings, stop: asyncio.Event, health_port: int | None = None
+) -> None:
     configure_logging("northwind-worker", settings.log_level, settings.log_format)
     configure_telemetry("northwind-worker", __version__, settings.otel_exporter_otlp_endpoint)
     instrument_libraries()
@@ -163,4 +174,13 @@ async def run(settings: WorkerSettings, stop: asyncio.Event) -> None:
             lambda _: [Observation(n, {"group": g}) for g, n in gauges.pending.items()],
             lambda _: [Observation(n, {"status": s}) for s, n in gauges.requests.items()],
         )
-        await worker.run(stop)
+        if health_port is None:
+            await worker.run(stop)
+            return
+        # All interfaces: the orchestrator's probe comes from outside the container.
+        health = await serve_health(worker.heartbeats, "0.0.0.0", health_port)  # noqa: S104
+        try:
+            await worker.run(stop)
+        finally:
+            health.close()
+            await health.wait_closed()

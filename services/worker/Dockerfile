@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+# The worker image. Build from the repository root:
+#   docker build -f services/worker/Dockerfile -t northwind-worker .
+
+# uv only in the build stage. Base images are pinned by digest; the tags say what the
+# digests are, for people and for update tools.
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+
+FROM python:3.12-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS build
+COPY --from=uv /uv /usr/local/bin/uv
+# Bytecode compiled at build time, because the root filesystem is read-only at run
+# time; files copied rather than linked from the cache; the image's own Python.
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
+WORKDIR /src
+# Dependencies first, in their own layer: it is rebuilt only when the lockfile or a
+# member's dependencies change. uv needs every workspace member's pyproject.toml to
+# read the workspace, even for one package.
+COPY pyproject.toml uv.lock .python-version ./
+COPY packages/agent_core/pyproject.toml packages/agent_core/
+COPY packages/knowledge/pyproject.toml packages/knowledge/
+COPY packages/observability/pyproject.toml packages/observability/
+COPY services/api/pyproject.toml services/api/
+COPY services/backoffice/pyproject.toml services/backoffice/
+COPY services/worker/pyproject.toml services/worker/
+COPY services/voice/pyproject.toml services/voice/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --package northwind-worker --no-install-workspace
+# Then our own packages, installed as regular (non-editable) packages, so the final
+# image needs no source tree.
+COPY packages packages
+COPY services/api services/api
+COPY services/worker services/worker
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --package northwind-worker --no-editable
+
+FROM python:3.12-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+# No package installer in the final image: the environment is complete, and pip would
+# only be something to patch.
+RUN rm -rf /usr/local/bin/pip* /usr/local/lib/python3.12/site-packages/pip* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY --from=build /app/.venv /app/.venv
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+# Liveness only (northwind_worker.health): the worker serves no other traffic.
+EXPOSE 8002
+CMD ["northwind-worker", "run", "--health-port", "8002"]
