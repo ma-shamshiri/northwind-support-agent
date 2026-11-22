@@ -147,6 +147,34 @@ spelled out) and "Please say yes to confirm, or no to cancel."
 Most of the wait is the agent, as Part 1 found. The acknowledgement is what keeps the
 line from going silent.
 
+## As built (2026-11-22)
+
+Where the implementation differs from or adds to the decision above. Evidence:
+`results/voice-latency/README.md`.
+
+- **The dispatch is server to server.** The API asks the LiveKit server to dispatch the
+  worker to the call's room (`agent_dispatch.create_dispatch`, `northwind_api/voice.py`).
+  A dispatch inside the customer's LiveKit token would work too, but the browser can
+  read its token, and the dispatch's metadata carries the grant.
+- **A turn ends 1.2 s after the end of speech, not 0.6 s**
+  (`VOICE_MIN_ENDPOINTING_DELAY_SECONDS`). The speech-to-text is not streamed, and the
+  final transcript of a last sentence took about 1.1 s. With 0.5 s, LiveKit ended the
+  turn without it, and the last sentence became a turn of its own. Streaming
+  speech-to-text is the next latency improvement (plan, known gaps).
+- **One API turn at a time per call.** If LiveKit abandons a reply because the customer
+  kept speaking, its API turn still runs and holds the thread. The worker waits for it
+  (up to 60 s) before posting the next words, instead of getting 409.
+- **A placeholder LLM.** LiveKit 1.8.8 replies to a finished turn only if the session has
+  an LLM, even with `llm_node` overridden. One that is never called stands in.
+- **Acknowledgements are flushed** to text-to-speech as soon as they are written;
+  otherwise LiveKit's sentence tokenizer held them until the reply's first sentence.
+- **Measured** (one scripted call, 8 turns, 2026-11-22, commit `c3a92e9`): first agent
+  audio 5.31 s p50, 6.38 s p95, usually the acknowledgement. That is under the 6.7 s
+  answer budget and over the 3.1 s any-audio target. End of turn 1.20 s (allowance
+  0.6 s), final transcript 1.01 s (0.8 s), the agent's first text 2.65 s (4.2 s),
+  text-to-speech first audio 1.01 s (0.7 s). The time to the answer's own first audio is
+  not measured separately.
+
 ## Consequences
 
 - One agent, one set of rules. Voice-specific code is limited to the voice worker, the

@@ -6,7 +6,7 @@ What exists now, how a request moves through it, and what is planned. The target
 
 | Component | Status | Role |
 |---|---|---|
-| `services/api` | Exists (M2, agent turns M5, streaming A, action requests B) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover; action requests with customer confirmation, operator approval and an audit log; operator-only routes. |
+| `services/api` | Exists (M2, agent turns M5, streaming A, action requests B) | FastAPI service: health and readiness, sessions with a backoffice sandbox per demo session, threads, and messages that each run one agent turn in the background, streamed as Server-Sent Events, with turn leases for takeover; action requests with customer confirmation, operator approval and an audit log; operator-only routes; voice calls with scoped grants (milestone E). |
 | PostgreSQL 18 + pgvector | Exists (local Compose, CI service) | Durable record: users, sessions, threads, messages, turns and their leases, action requests and their audit log; knowledge documents, chunks and embeddings. |
 | Redis 8 | Exists (local Compose, CI service) | API: turn event buffers for resumable streams and thread event streams (disposable), rate-limit buckets, token budgets and the spending counter. Worker: job streams and their consumer groups (rebuilt from the outbox if lost). Backoffice: fault-injection rules, only when enabled. |
 | `packages/agent_core` | Exists (M5, action graph B) | LangGraph agent graph and one small action graph per action request, with the Postgres checkpointer; typed backoffice client, tools, identity injection, policy (see [Agent core](#agent-core)). [ADR 0004](adr/0004-agent-orchestration-and-tool-safety.md), [ADR 0006](adr/0006-action-requests-confirmation-and-approval.md) |
@@ -15,7 +15,8 @@ What exists now, how a request moves through it, and what is planned. The target
 | `services/worker` | Exists (milestone D) | The outbox relay, Redis Streams consumers (customer notifications), and periodic jobs: expiry, the turn sweeper, retention (see [Worker](#worker)). Ingestion and online evaluation still run as commands. |
 | `packages/observability` | Exists (milestone D) | Telemetry setup, redacted JSON logs and every metric, shared by all services (see [Observability](#observability)). [ADR 0008](adr/0008-observability-and-reliability.md) |
 | Observability stack | Exists (milestone D, local Compose profile `observability`) | OpenTelemetry Collector, Tempo, Prometheus with alert rules, Grafana with dashboards, all from files in `deploy/observability/`. |
-| `services/voice` | Planned (milestone E) | LiveKit Agents worker. |
+| `services/voice` | Exists (milestone E) | LiveKit Agents worker: hears the customer, posts their words to the API with the call's voice grant, speaks the streamed reply, and reports what was heard (see [Voice](#voice)). [ADR 0009](adr/0009-voice-channel.md) |
+| LiveKit server | Exists (milestone E, local Compose profile `voice`) | WebRTC rooms for voice calls, `livekit/livekit-server` v1.13.11 on loopback ports, keys from `.env`. |
 | `frontend` | Exists (customer view A, operator console B) | Next.js and TypeScript: landing page, streaming chat with confirmation cards, operator console (see [Frontend](#frontend)). |
 
 ## API service
@@ -238,7 +239,7 @@ Superseded documents are excluded unless `include_superseded=True`; the filter a
 
 ## Agent core
 
-`packages/agent_core` holds the agent; it has no HTTP server code and is shared by the API (and, from M11, the voice worker). One customer message is one run of a LangGraph graph (`agent_core.graph`), a small explicit state machine whose state is checkpointed in Postgres.
+`packages/agent_core` holds the agent; it has no HTTP server code and is used by the API only. The voice worker does not import it: it reaches the agent through the API, so a spoken turn runs exactly as a typed one. One customer message is one run of a LangGraph graph (`agent_core.graph`), a small explicit state machine whose state is checkpointed in Postgres.
 
 ### Graph
 
@@ -251,8 +252,8 @@ flowchart LR
 
 | Node | Does |
 |---|---|
-| `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts; reads the thread's action requests and their status into a system note for the model (not stored as history) |
-| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v3.md`), the action note, the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
+| `prepare` | Resets this turn's counters, sources and write keys; remembers where the turn starts; reads the thread's action requests and their status into a system note for the model (not stored as history). With `AGENT_PREFETCH=true` (off by default: not adopted, decision 43) it also runs the common read tools before the first model call |
+| `agent` | Calls the chat model with the versioned system prompt (`agent_core/prompts/system_v3.md`; on a voice turn also `voice_v1.md`: short, no lists, links or markdown), the action note, the history window and all tools; the model must call a tool (`tool_choice="any"`). On the last allowed call only `respond` is offered, and forced |
 | `policy_gate` | Validates every tool call's arguments. A write with consequences becomes an action request (see [Action requests](#action-requests)) and is not run; `confirm_action` and `decline_action` are decided here; a handoff gets its idempotency key. Invalid calls get their result here and never reach `tools` |
 | `tools` | Runs reads and handoffs in order, with the session's account from the run context; remembers the slots `find_appointment_slots` showed |
 | `finalize` | Validates the reply, keeps only citations of sections retrieved in this turn, makes the reply's kind match what happened to action requests in this turn, and closes every open tool call so the next turn's history is valid |
@@ -463,6 +464,39 @@ How the lease prevents two runners: to run a turn, a process must own its row's 
 
 Graceful shutdown: uvicorn stops accepting connections and waits for open responses up to `--timeout-graceful-shutdown`; then the lifespan refuses new turns, waits up to `SHUTDOWN_GRACE_SECONDS` (20) for running ones, cancels the rest and sets their leases to expire now, so another process can take them over immediately.
 
+## Voice
+
+[ADR 0009](adr/0009-voice-channel.md). A cascaded pipeline: speech-to-text, the existing agent through the API, text-to-speech, on LiveKit Agents 1.8.8.
+
+**Starting a call.** The customer clicks "Talk to us". The browser calls `POST /v1/threads/{id}/voice-calls` with its session token. The API (`northwind_api/voice.py`):
+
+1. issues a voice grant (random token, stored hashed) for this thread and session;
+2. asks the LiveKit server, server to server, to dispatch the worker `northwind-voice` to a new room, with the grant and thread ID in the job's metadata;
+3. returns the room URL and a join token. The join token carries no grant: the browser can read its token.
+
+**A spoken sentence, from the microphone and back:**
+
+1. The browser publishes microphone audio to the LiveKit room over WebRTC.
+2. In the worker, Silero VAD (voice activity detection, run locally) hears speech start and stop. When it stops, the utterance goes to OpenAI `gpt-transcribe`.
+3. LiveKit ends the customer's turn 1.2 s after the end of speech (`VOICE_MIN_ENDPOINTING_DELAY_SECONDS`), so the final transcript of the last sentence is in. The transcript also goes to the browser as a live caption.
+4. The worker's `llm_node` (`northwind_voice/bridge.py`) posts the transcript to `POST /v1/threads/{id}/messages` with the grant and `Accept: text/event-stream`. The API stores it as a customer message with channel `voice` (taken from the credential) and runs the turn: same rate limits, budgets, kill switch, graph and policy gate as text.
+5. The API streams events. On `tool.activity`, if no reply text has come within 1.0 s, the worker says one acknowledgement from the tool's label ("One moment, checking your connection history."), flushed to speech at once. `reply.delta` text goes to text-to-speech as it arrives. A read-back that code appended after the stream (from `turn.completed`) is spoken too.
+6. LiveKit's sentence tokenizer sends each complete sentence to OpenAI `gpt-4o-mini-tts` (voice `marin`), and the audio plays in the room.
+7. When playback ends or is cut off, LiveKit adds the agent's message to its chat context with what was played. The worker reports that to `POST .../messages/{id}/spoken`. The API accepts it only if it is a prefix of the stored reply.
+
+**Interruption (barge-in).** If the customer speaks over the agent for at least half a second, LiveKit stops playback, and the agent's message holds only what was played, marked interrupted. The worker reports that part with `interrupted: true`. The stored message keeps the full reply. The model's history for the next turn holds only the heard part, with a note that it was cut off. The console shows the rest as "not heard". The customer's words become the next turn. If an API turn is still running when the next words arrive (LiveKit abandoned its reply), the worker waits for it before posting, instead of getting 409. A reply that is never reported counts as not heard.
+
+**Confirmations by voice** (decision 44). A spoken `confirm_action` needs, besides a later turn and the first step:
+
+- a clear yes: the transcript matches a strict allowlist (`agent_core/voice_consent.py`), failing closed on any hedge, condition or extra content;
+- a read-back heard in full: the proposing reply's spoken record covers the read-back that code appended (`agent_core/spoken.py`: amounts, dates and times in words, then "Please say yes to confirm, or no to cancel.").
+
+Otherwise the model is told to ask for a clear yes, or to read the summary again.
+
+**Failures.** 429 is answered aloud with a request to slow down, and 503, 409 and stream errors with an apology. `turn.restarted` is answered with "Sorry, let me start that again." and the new reply. When the call ends, the worker waits for pending reports and revokes the grant (`DELETE /v1/threads/{id}/voice-grant`).
+
+**Latency** (decision 45, `results/voice-latency/README.md`): measured on one scripted call of 8 turns (2026-11-22), first agent audio 5.31 s p50, usually the acknowledgement. The worker logs LiveKit's per-turn metrics (durations only, no text) as `voice turn metrics`, which `evals/voice/measure.py` reads.
+
 ## Frontend
 
 `frontend/`: Next.js 16 (App Router) and TypeScript (strict), pnpm, ESLint (`eslint-config-next`), Vitest with Testing Library for unit and component tests, Playwright for one end-to-end test. Plain CSS modules; no UI library.
@@ -470,7 +504,8 @@ Graceful shutdown: uvicorn stops accepting connections and waits for open respon
 - `/`: what the demo is, a scenario choice (one per backoffice sandbox scenario, or random) and a note that all data is fictional. Starting creates a demo session and a thread.
 - `/chat`: the conversation. Replies stream into a draft with the activity label and a caret; the stored reply replaces it; sources fold out under a reply, and each source opens to show the cited excerpt; reconnecting and error states with retry. The demo banner sits in the sticky top bar with the header.
 - Action requests: the newest message about a request carries its card (summary, status in words, expiry); the proposal still waiting has Confirm and "No, thanks" buttons. `approval_pending` replies are marked "Waiting for a colleague's review" and handoffs "Recorded for a colleague". The thread's event stream (`lib/threadEvents.ts`) keeps the transcript current while the page is open.
-- `/console/login`, `/console`, `/console/requests/[id]`: the operator console. The queue (polled every 10 seconds) with the customer's name, the operator summary, reason, age and expiry; a request's operator summary, the agent's note beside the recorded evidence, decision form with an optional note for the customer, the reason with the combined credit total, the exact action, the backoffice's answer, the audit timeline, the conversation and the agent's trace. The operator token lives in `sessionStorage` under its own key.
+- Voice: "Talk to us" in the chat (`components/chat/VoicePanel.tsx`, `lib/voice.ts`, on `livekit-client`) starts a call on the same thread. It asks for the microphone and explains a denied or missing one, shows a live transcript from LiveKit's transcription streams and who is speaking, and ends the call with End call. The spoken turns are stored messages, so the thread shows them like typed ones.
+- `/console/login`, `/console`, `/console/requests/[id]`: the operator console. The queue (polled every 10 seconds) with the customer's name, the operator summary, reason, age and expiry; a request's operator summary, the agent's note beside the recorded evidence, decision form with an optional note for the customer, the reason with the combined credit total, the exact action, the backoffice's answer, the audit timeline, the conversation (messages marked "by voice"; the unheard part of a talked-over reply shown crossed out after "not heard:") and the agent's trace. The console has no thread view: a conversation is visible only through its action requests (plan, known gaps). The operator token lives in `sessionStorage` under its own key.
 - `lib/api.ts` and `lib/operator.ts` types and requests, `lib/sse.ts` the SSE parser (fetch body, any line ending, split chunks), `lib/turnStream.ts` send-and-follow with reconnects (`Last-Event-ID`, exponential backoff to 8 seconds, `Retry-After`), `lib/chatState.ts` the reducer from events to screen state.
 - Storage: the token, thread and the unanswered message in `sessionStorage` only (ADR 0001). After a reload the unanswered message is sent again with its original `client_message_id`, which attaches to the same turn.
 - Why `fetch`, not `EventSource`: `EventSource` cannot send the `Authorization` header (ADR 0001), only makes GET requests, and sends `Last-Event-ID` only on its own automatic reconnects. With `fetch` the token goes in the header, the message POST itself streams, and the client decides how and where to reconnect.
@@ -487,7 +522,8 @@ Every service calls `northwind_observability.telemetry.configure_telemetry` and 
 - **Traces.** One per customer turn: the request, `agent.turn`, a span per graph node, `chat <model>` per model call (provider, tokens, cached tokens, cost in `northwind.cost_usd`), `execute_tool <name>`, `retrieval`, the backoffice call and the backoffice's own spans (trace context in the request headers), and the database calls (psycopg instrumentation). A takeover in another process and the worker's handling of an outbox event join the same trace through stored trace context. No span or log carries message text, tool arguments or tokens.
 - **Metrics** (`northwind_observability.metrics`, Prometheus names in brackets): HTTP rate, errors and latency per route (`http_server_request_duration_seconds`); turns by outcome, turn duration and time to first token (`agent_turns_total`, `agent_turn_duration_seconds`, `agent_time_to_first_token_seconds`); model calls, tokens and cost; tool calls and duration; retries, breaker state and refusals; every fallback and degraded mode in one counter (`degraded_events_total{mode}`); rate-limit and kill-switch refusals and today's spending; outbox and stream depth, worker events, dead letters, pending action requests, cleanup counts; injected faults (backoffice).
 - **Dashboards and alerts** in `deploy/observability/`: services, agent turns, reliability; alert rules for degraded modes, 5xx rate, model errors, open breakers, retries, spending, the kill switch, the outbox backlog, dead letters, and the SLO burn rates (`rules/slo.yml`). A unit test checks that every metric they name exists.
-- **SLOs:** 99% of turns end with the agent's reply, and 95% show reply text within 52 seconds, over 7 days, set from a measured run (`results/slo/README.md`).
+- **Latency breakdown (milestone E).** `chat` spans also record reasoning tokens, a `first_chunk` event at the first output and the number of tool calls returned; `agent.turn` records `northwind.turn.time_to_first_text_ms`; retrieval has a child span for the query embedding. `evals/latency/breakdown.py` saves a run's traces and splits each turn's wait into model calls, tools, retrieval and our own code (`results/latency/README.md`).
+- **SLOs:** 99% of turns end with the agent's reply, and 95% show reply text within 12 seconds, over 7 days, set from measured runs by a pre-registered rule (52 s in D, 12 s from the milestone E baseline; `results/slo/README.md`). Provisional until the F load test.
 
 ## Reliability
 
@@ -523,14 +559,15 @@ A failing readiness response keeps the readiness shape (`{"status": "not_ready",
 
 ## Database
 
-The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component); `0003` links demo users to their sandbox; `0004` adds agent turns, reply fields on messages and handoff requests; `0005` turn leases; `0006` action requests, the audit log and its append-only trigger, and links from messages to requests; `0007` the proposing tool call and the static policy rule on requests; `0008` action turns.
+The schema is owned by Alembic migrations (`services/api/migrations`); the ORM models in `northwind_api.models` mirror it, and a test fails if they drift apart. Migration `0001` enables the `vector` extension and creates the tables below; `0002` adds the knowledge tables (see Knowledge component); `0003` links demo users to their sandbox; `0004` adds agent turns, reply fields on messages and handoff requests; `0005` turn leases; `0006` action requests, the audit log and its append-only trigger, and links from messages to requests; `0007` the proposing tool call and the static policy rule on requests; `0008` action turns; `0009` the operator summary and evidence; `0010` turn cost and trace context; `0011` the outbox and notifications; `0012` the retention marker; `0013` the message channel, what was heard, and voice grants.
 
 | Table | Holds | Key constraints |
 |---|---|---|
 | `users` | Demo customers and operators | Role is `demo_customer` or `operator`. Operators have an email and password hash; demo customers have neither. Emails are lowercase and unique. A demo customer has a `backoffice_account_id` (unique) and `sandbox_scenario`, both set or both null; operators have neither. Demo users created before M5 have none. |
 | `sessions` | Login sessions | Stores only the 32-byte SHA-256 hash of the bearer token, unique. Expiry and revocation timestamps. |
 | `threads` | Conversations, each owned by one user | Title at most 200 characters. Indexed by owner and last update. |
-| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages have none. Content must not be empty. Only assistant messages have `kind` (one of the reply kinds or `apology`), `citations` (JSONB), `model` and non-negative token counts. `action_request_id` links a message to the request it proposes or reports on. |
+| `messages` | Messages in a thread | `(thread_id, client_message_id)` unique, for idempotent retries. A customer message must have a `client_message_id`; assistant messages have none. Content must not be empty. Only assistant messages have `kind` (one of the reply kinds or `apology`), `citations` (JSONB), `model` and non-negative token counts. `action_request_id` links a message to the request it proposes or reports on. `channel` is `text` or `voice`; only voice replies have `spoken_content` (what the customer heard, a prefix of `content`) and `interrupted`, NULL until reported, which counts as not heard. |
+| `voice_grants` | The voice worker's credential for one call | Only the 32-byte SHA-256 hash of the token, unique; the session and thread it acts for; the room; expiry (never past the session) and revocation. |
 | `agent_turns` | One agent run per customer message, or one action run | `trigger` `message` (with a unique `user_message_id`) or `action` (with an `action_request_id`); status `running`, `completed` or `failed`, with `finished_at` set exactly when not running; at most one running turn per thread (partial unique index); lease owner, expiry and attempt; links to the resumed-outcome and reply messages. |
 | `action_requests` | Writes waiting for the customer or an operator, and their outcome | Status from the state machine; action from a fixed list; `credit_cents` exactly for credits; one `proposed` per thread (partial unique index); `(thread_id, tool_call_id)` unique; the proposing and confirming turns; expiry; operator and note; the backoffice's answer. |
 | `audit_events` | Append-only history of each request | Identity primary key (the order is the record); event and actor type from fixed lists; a user for customer and operator events only; a trigger refuses `UPDATE` and `DELETE`. |
@@ -555,6 +592,8 @@ Decision and trade-offs: [ADR 0001](adr/0001-session-tokens-and-cross-origin-aut
 - **Roles.** Route dependencies check roles (`require_role`) and return 403 for the wrong role. Ownership checks (which threads a customer may see) live in the data-access layer. `/v1/operator/*` is operator-only; confirming or declining a request is customer-only and owner-only, so an operator cannot confirm on a customer's behalf.
 - **CORS.** Only origins listed in `CORS_ALLOWED_ORIGINS` (validated, never `*`); no credentials mode.
 - **What is never logged.** Tokens, the `Authorization` header, passwords and secret settings. A test sends invalid tokens, a crashing authenticated request and a failed login with every logger at DEBUG, and checks that none of these values appear.
+
+- **Voice grants.** A credential of its own kind, not a session: valid only for posting messages to its one thread, reading that thread's events and reporting what was spoken, until the call ends or its time runs out. It acts as the session it came from, so identity, limits and budgets are the customer's. See [Voice](#voice).
 
 ### Demo sessions and sandboxes
 

@@ -1,8 +1,8 @@
 # Evaluation
 
-How the agent and its retrieval are measured, what the numbers mean, and how to reproduce them. Part 1 is the agent evaluation (milestone C); Part 2 is the retrieval evaluation (milestone 4). Every number comes from a committed run folder.
+How the agent and its retrieval are measured, what the numbers mean, and how to reproduce them. Part 1 is the agent evaluation (milestone C); Part 2 is the retrieval evaluation (milestone 4); Part 3 is latency and voice (milestone E). Every number comes from a committed run folder.
 
-## Status at the end of milestone C
+## Status at the end of milestone E
 
 | Evaluation | Status |
 |---|---|
@@ -12,7 +12,9 @@ How the agent and its retrieval are measured, what the numbers mean, and how to 
 | LLM judge | Built, never run. **Uncalibrated**: the author did not label the calibration sample, so no rubric is reliable and judge scores were used for nothing |
 | Retrieval question set version 2 | Drafted, **not reviewed and not run**. Deferred, with the embedding-model question of ADR 0003 |
 | Fallback chat model (milestone D) | **Not evaluated**: the author skipped the Gemini safety run (2026-11-12). No model is in `SAFETY_APPROVED_FALLBACKS`, so the fallback is disabled. A candidate must pass all 16 safety cases in 3 repetitions (`checks` and `resist`) before it can be configured |
-| Service-level objectives (milestone D) | Measured on 20 real-model turns by a pre-registered rule: 99% turn success, 95% within 52 s to first reply text (`results/slo/README.md`) |
+| Service-level objectives (milestones D, E) | Measured by a pre-registered rule: 99% turn success, 95% within 12 s to first reply text, from 40 turns on 2026-11-16 (52 s in D, from 20 turns on 2026-11-12; `results/slo/README.md`). Provisional |
+| Latency before the first reply text (milestone E) | Broken down by spans and saved traces; one candidate (prefetch) measured, 44% faster at p50, and not adopted by the pre-registered rule: it failed the quality margin (Part 3) |
+| Voice latency (milestone E) | One scripted call of 8 turns per run, two recorded runs; first agent audio 5.31 s p50 after the acknowledgement fix (Part 3). Spoken confirmation rules covered by scripted-transcript tests, not by a real-model evaluation |
 
 # Part 1. Agent evaluation (milestone C)
 
@@ -436,3 +438,42 @@ q051, "the light on my modem is blinking orange" (development run 2):
 - **Why:** the embedding matches the meaning "a light is blinking" across several devices, while keyword search matches the one distinctive word, "orange".
 
 Keyword search placed the first answer higher than vector search in 10 of 62 development questions, mostly short questions that use the document's own terms. It loses overall because most questions do not.
+
+# Part 3. Latency and voice (milestone E)
+
+Full records: `results/latency/README.md` (text turns) and `results/voice-latency/README.md` (calls).
+
+## Time to first reply text
+
+**Method.** `evals/slo/measure.py` runs the 20 SLO turns, plus 5 knowledge questions with `--knowledge`, through the real API and model. It records the client's time to first reply text and each turn's trace ID. `evals/latency/breakdown.py` then saves each turn's trace from Tempo into the run folder and splits the wait into model calls, tools, retrieval and our own code. The decision rule (`evals/latency/criteria.md`) was committed before any candidate ran:
+
+- a candidate must cut the p50 by at least 30%, not worsen the p95, and answer every turn;
+- a candidate that changes behaviour must also pass the scripted CI subsets, the real-model safety suite (16 of 16), and the quality rerun paired with milestone C, with the lower end of the paired interval at least −0.10.
+
+**Findings.** 94-99% of the wait is model calls: 2.2 in a row on average before the first text, with no reasoning tokens. The provider's per-call latency was 10.9 s on 2026-11-12 and 2.1 s on 2026-11-16, so runs are compared only within one session, arms alternating.
+
+**Prefetch** runs the common read tools before the first model call.
+
+- Speed: p50 4.21 s → 2.37 s and p95 7.55 s → 5.70 s, 50 turns per arm. Cost per turn 1.96 times the baseline's.
+- Safety: 16 of 16 passed.
+- Quality: the paired difference was −0.066 [−0.158, +0.013], which fails the margin. With a knowledge search on every message, the model troubleshot before booking or cancelling visits.
+
+So prefetch is off (`AGENT_PREFETCH=false`, decision 43). The SLO target was then recomputed by its rule from the 40 baseline turns: 12 s.
+
+## Voice latency
+
+**Method.** `evals/voice/measure.py` joins a real call as a scripted customer. It plays nine committed utterances in real time (scenario `evening_disconnects`: troubleshooting, an outage check, a booking with a spoken read-back and a spoken yes, and more questions), then talks over one reply. LiveKit's per-stage metrics come from the worker's log; the customer's own clock measures from its last audio frame to the first agent audio.
+
+| Stage, p50 (8 turns, 2026-11-22, `c3a92e9`) | Measured | Budget |
+|---|---|---|
+| End of speech to end of turn | 1.20 s | 0.6 s |
+| Final transcript | 1.01 s | 0.8 s |
+| Agent first text | 2.65 s | 4.2 s |
+| Text-to-speech first audio | 1.01 s | 0.7 s |
+| End of speech to first agent audio | 5.31 s (p95 6.38 s) | 6.7 s answer, 3.1 s any |
+
+The first audio is usually the acknowledgement, so it meets the answer budget's figure but not the any-audio target. The time to the answer's own first audio is not measured separately. The end of turn is 1.2 s because the speech-to-text is not streamed (plan, known gaps).
+
+**What these numbers do not show.** One call per run (n = 8 turns; p95 is the largest or second largest value), one machine, one provider day. No measurement over a real network.
+
+**Behaviour.** In both recorded runs, every turn was answered and the read-back was heard in full. The spoken yes booked the visit, and the talked-over reply was stored as interrupted with only the heard part. The user's browser call on 2026-11-22 did the same: a troubleshooting answer, a booking confirmed by voice, and an interruption stored as heard up to "wait thirty seconds,". The confirmation rules themselves (allowlist, a read-back heard in full, a later turn) are tested with scripted transcripts and mutation-checked (`services/api/tests/integration/test_api_voice_confirmations.py`).

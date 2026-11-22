@@ -217,6 +217,30 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 uv run uvicorn --factory north
 
 Grafana: http://127.0.0.1:3001 (dashboards in the folder Northwind; traces in Explore, data source Tempo). Prometheus: http://127.0.0.1:9090 (`/alerts`). Dashboards and alert rules are files in `deploy/observability/`. Limits and worker settings: `.env.example`. Design: [architecture.md](architecture.md), [ADR 0008](adr/0008-observability-and-reliability.md).
 
+## Voice
+
+Needs Compose, the API with a real model (or scripted, see below), the backoffice, and in `.env` the LiveKit key pair (`LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, 32+ characters) and `OPENAI_API_KEY` for speech. Speech is paid: `gpt-transcribe` per minute of customer audio and `gpt-4o-mini-tts` per audio token.
+
+```sh
+docker compose --profile voice up -d                 # the LiveKit server on 127.0.0.1:7880-7882
+uv run northwind-voice download-files                # once: the Silero VAD model
+uv run northwind-voice start                         # the worker; `dev` reloads on changes
+CORS_ALLOWED_ORIGINS='["http://localhost:3000"]' uv run uvicorn --factory northwind_api.main:create_app
+```
+
+Then, with the frontend running, start a chat at http://localhost:3000 and click "Talk to us". The browser asks for the microphone. Headphones keep the agent's voice out of the microphone. End the call with End call; the spoken turns are in the thread and, for a booking or credit, in the request's detail in the console.
+
+Without the three `LIVEKIT_` values, `POST .../voice-calls` answers 503 and the rest of the API works as before. `VOICE_SPEECH_PROVIDER=scripted` makes no speech calls (tests). Settings: `.env.example`, section voice worker. Design: [architecture.md](architecture.md#voice), [ADR 0009](adr/0009-voice-channel.md).
+
+**Voice latency measurement** (PAID: model and speech, about $0.13 per call on 2026-11-22). With the API, worker (logging JSON to a file), LiveKit and backoffice running, a scripted customer plays the committed utterances in `evals/voice/utterances/` into a real call:
+
+```sh
+LOG_FORMAT=json uv run northwind-voice start > worker.log 2>&1 &
+uv run python evals/voice/measure.py --worker-log worker.log --out results/voice-latency/<stamp>_call_<commit>
+```
+
+`--turns N` plays only the first N turns. The utterances were made once with `evals/voice/make_utterances.py` (paid, about $0.002); regenerating them changes the measurement's input. Results: `results/voice-latency/README.md`.
+
 ## Knowledge base
 
 Support documents live in `knowledge_base/`, one Markdown file per document with YAML front matter. `knowledge_base/README.md` describes the format, how the corpus was written and the deliberately difficult content.
@@ -333,6 +357,7 @@ The repository is a uv workspace: several Python packages in one repository, sha
 | `northwind-backoffice` | `services/backoffice` | `northwind_backoffice` |
 | `northwind-observability` | `packages/observability` | `northwind_observability` |
 | `northwind-worker` | `services/worker` | `northwind_worker` |
+| `northwind-voice` | `services/voice` | `northwind_voice` |
 
 Dev tools live in the root `dev` dependency group, never in a member's runtime dependencies. To add a runtime dependency to a member: `uv add --package northwind-api <name>`. Commit `uv.lock` with the change.
 
@@ -368,7 +393,7 @@ The first pre-commit run downloads the hook environments, including a Go toolcha
 
 ## Local infrastructure
 
-`compose.yaml` runs Postgres 18 with pgvector (`pgvector/pgvector:0.8.7-pg18-trixie`) and Redis 8 (`redis:8.10.3`), and, with the profile `observability`, the observability stack. Both are bound to `127.0.0.1` only, so nothing is reachable from other machines on the network. Credentials and ports come from `.env`.
+`compose.yaml` runs Postgres 18 with pgvector (`pgvector/pgvector:0.8.7-pg18-trixie`) and Redis 8 (`redis:8.10.3`), and, with the profile `observability`, the observability stack; with the profile `voice`, the LiveKit server. Both are bound to `127.0.0.1` only, so nothing is reachable from other machines on the network. Credentials and ports come from `.env`.
 
 The host ports default to 5432 (Postgres) and 6379 (Redis). If either is already taken on your machine, set `POSTGRES_PORT` or `REDIS_PORT` in `.env` to a free port (for example `POSTGRES_PORT=55432`) and run `docker compose up -d` again. Inside the containers the ports stay 5432 and 6379; only the host side changes, so host tools must use the port from `.env`.
 

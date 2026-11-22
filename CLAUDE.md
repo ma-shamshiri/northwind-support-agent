@@ -43,20 +43,20 @@ The source of truth for scope, decisions, milestones and progress is [docs/imple
 services/api/          FastAPI: auth, threads, SSE streaming, approvals, budgets   (exists: health, sessions, threads, agent turns, SSE, leases, demo mode, action requests, operator routes, audit log, evaluation harness, limits and kill switch, outbox, retention)
 services/backoffice/   Simulated business systems, idempotent writes, faults       (exists: reads, writes, sandboxes, faults)
 services/worker/       Outbox relay, stream consumers, periodic jobs               (exists: relay, notifications, expiry, turn sweeper, retention)
-services/voice/        LiveKit Agents worker                                       (planned, milestone E)
+services/voice/        LiveKit Agents worker                                       (exists: voice worker, API bridge, spoken reports)
 packages/agent_core/   LangGraph graph, tools, policies, prompts, model client     (exists: graph, action graph, tools, gate, policy, outage credits, backoffice client, checkpoints, deadlines, retries, breakers, model router)
 packages/observability/ Telemetry setup, JSON logs and redaction, metrics          (exists)
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
 frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view, operator console)
 knowledge_base/        Knowledge base source documents                             (exists)
-evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules; SLO measurement)
-results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval, SLO, milestone D live checks)
-deploy/                Observability stack config; Kubernetes and OpenTofu (F)     (exists: observability; planned: Kubernetes, OpenTofu)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0008, screenshots)
+evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules; SLO measurement; latency breakdown; voice measurement and utterances)
+results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval, SLO, milestone D live checks, latency, voice latency)
+deploy/                Observability stack config; Kubernetes and OpenTofu (F)     (exists: observability, LiveKit; planned: Kubernetes, OpenTofu)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0009, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
 .github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
-compose.yaml           Local Postgres (pgvector) and Redis; profile observability  (exists)
+compose.yaml           Local Postgres (pgvector) and Redis; profiles observability, voice (exists)
 pyproject.toml         uv workspace root and tool configuration                    (exists)
 .claude/settings.json  Shared Claude Code settings: attribution off, guardrails    (exists)
 ```
@@ -98,6 +98,10 @@ git config core.hooksPath .githooks
 | Observability stack | `docker compose --profile observability up -d`; set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`; Grafana http://127.0.0.1:3001, Prometheus http://127.0.0.1:9090 |
 | Spending kill switch | `uv run northwind-api spending status\|pause\|resume` |
 | Purge old backoffice idempotency keys | `uv run northwind-backoffice purge-idempotency-keys` (the service also does it hourly) |
+| LiveKit server (voice) | `docker compose --profile voice up -d` (needs `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` in `.env`) |
+| Run the voice worker | `uv run northwind-voice download-files` once, then `uv run northwind-voice start` (needs LiveKit, the API, `OPENAI_API_KEY`; speech is PAID) |
+| Latency breakdown of a run | `uv run python evals/latency/breakdown.py --run <folder of evals/slo/measure.py>` (reads traces from Grafana's Tempo proxy; no model calls) |
+| Voice latency measurement | `uv run python evals/voice/measure.py --worker-log <worker JSON log> --out results/voice-latency/<name>` (PAID, needs approval; API, worker, LiveKit, backoffice running) |
 | SLO measurement | `uv run python evals/slo/measure.py --out results/slo/<name>` against a running API (PAID with a real model, needs approval) |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
