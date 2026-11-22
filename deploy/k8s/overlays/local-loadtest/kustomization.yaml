@@ -1,0 +1,29 @@
+# The local cluster for the load test and the game days (evals/load/criteria.md): the
+# local overlay with two changes, recorded with every run.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../local
+
+configMapGenerator:
+  - name: northwind-api-config
+    behavior: merge
+    literals:
+      # Every simulated customer comes from the laptop, one address (k3s's ServiceLB
+      # shows the cluster all of them as 10.42.0.1), and starts a demo session per
+      # conversation: the per-address limit on new sessions (a burst of 5, then 6 an
+      # hour) would stop the test in seconds. Only this limit changes; the limits per
+      # session (messages, tokens) and the kill switch stay as they are.
+      - RATE_LIMIT_DEMO_SESSIONS_BURST=1000000
+      - RATE_LIMIT_DEMO_SESSIONS_PER_HOUR=1000000
+
+patches:
+  # The load is text only; the voice worker's 0.8 GiB is left to the laptop.
+  - target:
+      kind: Deployment
+      name: voice
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 0

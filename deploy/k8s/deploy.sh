@@ -2,7 +2,8 @@
 # Deploys an overlay in order: namespace; Secrets from .env; settings and data layer;
 # the migrate Job, then the setup Job, each to completion; then everything else.
 #
-#   deploy/k8s/deploy.sh [overlay]      (default: local; run from anywhere)
+#   deploy/k8s/deploy.sh [overlay]      (default: local; local-loadtest for the load
+#                                        test; run from anywhere)
 #
 # The applications never migrate a schema themselves, so the migrate Job finishes
 # before any of them is applied. Safe to repeat: unchanged objects stay as they are,
@@ -14,7 +15,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="$repo_root/deploy/k8s/overlays/$overlay"
 namespace=northwind
 
-if [ "$overlay" = local ] && [ "$(kubectl config current-context)" != k3d-northwind ]; then
+if [[ "$overlay" == local* ]] && [ "$(kubectl config current-context)" != k3d-northwind ]; then
   echo "The local overlay deploys to the k3d-northwind context only (deploy/k8s/cluster.sh up)." >&2
   exit 2
 fi

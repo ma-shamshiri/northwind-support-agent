@@ -30,6 +30,10 @@ constraint-dependencies = [
     "numpy<=2.5.5",
     "onnxruntime<=1.32.0",
     "typer<=0.29.1",
+    # Transitive dependencies of locust (the load group, milestone F, 2026-11-22):
+    # geventhttpclient 2.6.2 and configargparse 1.10.0-1.10.2 are under a week old.
+    "geventhttpclient<=2.6.1",
+    "configargparse<=1.9.0",
 ]
 
 [tool.uv.workspace]
@@ -71,6 +75,12 @@ dev = [
     "pytest-asyncio>=1.4.1.post1",
     "ruff>=0.17.4",
     "types-pyyaml>=6.0.12.20261103",
+]
+# The load test (evals/load, milestone F, decision 48). Not installed by a plain
+# `uv sync`: `uv sync --group load`. Exact, like every tool whose behaviour a recorded
+# result depends on.
+load = [
+    "locust==2.47.0",
 ]
 
 [tool.alembic]
