@@ -31,5 +31,8 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 EXPOSE 3000
+# The base image's nonroot user, by number: Kubernetes can verify runAsNonRoot only for
+# a numeric user.
+USER 65532:65532
 # The image's entrypoint is node.
 CMD ["server.js"]

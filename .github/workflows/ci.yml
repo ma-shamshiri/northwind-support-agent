@@ -173,3 +173,62 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  # One container image per service, built and scanned on every push; nothing is
+  # pushed to a registry (milestone F runs on a local cluster). Trivy runs as a pinned
+  # container, so no installer runs on the runner.
+  images:
+    runs-on: ubuntu-24.04
+    strategy:
+      # Every image is reported, not only the first one that fails.
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: services/api/Dockerfile
+            context: .
+          - name: backoffice
+            dockerfile: services/backoffice/Dockerfile
+            context: .
+          - name: worker
+            dockerfile: services/worker/Dockerfile
+            context: .
+          - name: voice
+            dockerfile: services/voice/Dockerfile
+            context: .
+          - name: frontend
+            dockerfile: frontend/Dockerfile
+            context: frontend
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+      IMAGE: northwind-${{ matrix.name }}:ci
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The frontend's API address is fixed at build time; any valid URL builds it.
+      - name: Build
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXT: ${{ matrix.context }}
+        run: |
+          docker build --file "$DOCKERFILE" --tag "$IMAGE" \
+            --build-arg NEXT_PUBLIC_API_URL=http://api.northwind.localhost:8080 "$CONTEXT"
+          docker image ls "$IMAGE"
+
+      # Fails on a HIGH or CRITICAL vulnerability that has a fix available, in OS
+      # packages or in the application's dependencies. Issues without a fix are not
+      # actionable here and are left to the next base image or release.
+      - name: Vulnerability scan
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress "$IMAGE"
+
+      # Dockerfile best practices (non-root user, no secrets in layers, ...).
+      - name: Dockerfile check
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" \
+            config --exit-code 1 --severity HIGH,CRITICAL --misconfig-scanners dockerfile \
+            "/repo/$DOCKERFILE"

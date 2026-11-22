@@ -38,9 +38,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package northwind-backoffice --no-editable
 
 FROM python:3.12-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+# Debian's security fixes released since the base image (the scan in CI fails on a
+# fixable HIGH or CRITICAL issue; the base image can lag by weeks). The cost: a rebuild
+# picks up the day's updates, so two builds of one commit may differ in OS packages.
 # No package installer in the final image: the environment is complete, and pip would
 # only be something to patch.
-RUN rm -rf /usr/local/bin/pip* /usr/local/lib/python3.12/site-packages/pip* \
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/bin/pip* /usr/local/lib/python3.12/site-packages/pip* \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin app
