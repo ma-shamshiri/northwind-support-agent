@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
+
+import { API, createOperator } from "./target";
 
 /**
  * The main paths: start a session, send a message, see the reply stream in with tool
@@ -11,7 +12,6 @@ import { expect, test, type Page } from "@playwright/test";
  * SCREENSHOTS=1, also saves the README screenshots to docs/screenshots/.
  */
 
-const API = "http://127.0.0.1:8000";
 const SCREENSHOTS = process.env.SCREENSHOTS === "1";
 const SHOTS = path.join(__dirname, "..", "..", "docs", "screenshots");
 // The test's own operator, never a person's account. Its password is new on every
@@ -30,11 +30,7 @@ test.beforeAll(async ({ request }) => {
   // scripted demo mode.
   const config = await (await request.get(`${API}/v1/config`)).json();
   expect(config, "the API must run with AGENT_SCRIPTED_DEMO=true").toEqual({ scripted_demo: true });
-  execFileSync("uv", ["run", "northwind-api", "create-operator", "--replace-password"], {
-    cwd: path.join(__dirname, "..", ".."),
-    env: { ...process.env, OPERATOR_EMAIL: OPERATOR, OPERATOR_PASSWORD },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
+  createOperator(OPERATOR, OPERATOR_PASSWORD);
 });
 
 test("a customer gets a streamed reply with tool activity and a citation", async ({ page }) => {

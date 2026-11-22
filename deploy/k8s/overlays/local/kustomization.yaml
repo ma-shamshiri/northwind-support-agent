@@ -1,7 +1,19 @@
 # The local cluster (k3d, deploy/k8s/cluster.sh): images imported into the node, never
-# pulled from a registry.
+# pulled from a registry; the agent in scripted demo mode, so nothing calls OpenAI.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
   - ../../base
+
+configMapGenerator:
+  - name: northwind-api-config
+    behavior: merge
+    literals:
+      # Canned conversations on the scripted model, $0 (docs/development.md). The
+      # frontend shows the demo banner while it is on.
+      - AGENT_SCRIPTED_DEMO=true
+      - CORS_ALLOWED_ORIGINS=["http://app.northwind.localhost:8080"]
+      # The client address for rate limits comes from X-Forwarded-For, trusted only
+      # from k3s's pod network, where Traefik runs (uvicorn reads this variable).
+      - FORWARDED_ALLOW_IPS=10.42.0.0/16

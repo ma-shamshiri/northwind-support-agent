@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { API, APP, CLUSTER } from "./e2e/target";
+
 /**
  * The end-to-end test: a real browser against the local stack in scripted demo mode.
  *
@@ -11,10 +13,10 @@ import { defineConfig, devices } from "@playwright/test";
  * Browser: the installed Google Chrome by default, so nothing is downloaded. Set
  * PLAYWRIGHT_CHANNEL=chromium after `pnpm exec playwright install chromium` to use
  * Playwright's own build instead.
+ *
+ * With E2E_TARGET=cluster it runs against the local Kubernetes cluster instead, which
+ * must already be deployed (deploy/k8s/deploy.sh); no server is started.
  */
-
-const API = "http://127.0.0.1:8000";
-const APP = "http://localhost:3000";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -31,7 +33,8 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 860 } } },
   ],
-  webServer: [
+  // Started only for the local target; the cluster is deployed beforehand.
+  webServer: CLUSTER ? [] : [
     {
       command: "uv run uvicorn --factory northwind_backoffice.main:create_app --port 8001",
       cwd: "..",

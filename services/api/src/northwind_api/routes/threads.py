@@ -46,6 +46,7 @@ from northwind_api.turn_events import (
     follow_thread,
     valid_last_event_id,
 )
+from northwind_observability.metrics import count_open_stream
 
 State = Annotated[AppState, Depends(get_state)]
 # Sent by a client resuming an event stream: the ID of the last event it received.
@@ -264,7 +265,12 @@ def _event_stream(
             return await runner.take_over_if_expired(turn_id)
 
     return StreamingResponse(
-        follow(state.turn_events, state.session_factory, turn_id, last_event_id, timings, on_idle),
+        count_open_stream(
+            "turn",
+            follow(
+                state.turn_events, state.session_factory, turn_id, last_event_id, timings, on_idle
+            ),
+        ),
         status_code=status_code,
         media_type="text/event-stream",
         # No caching, and no buffering by proxies such as nginx: events must arrive
@@ -441,8 +447,11 @@ async def thread_events(
                 await runner.kick(thread_id)
 
     return StreamingResponse(
-        follow_thread(
-            state.turn_events, thread_id, valid_last_event_id(last_event_id), timings, on_idle
+        count_open_stream(
+            "thread",
+            follow_thread(
+                state.turn_events, thread_id, valid_last_event_id(last_event_id), timings, on_idle
+            ),
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

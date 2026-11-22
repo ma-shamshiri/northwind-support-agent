@@ -1,0 +1,149 @@
+# The API: sessions, threads, turns and their event streams (ADR 0005).
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+    northwind.io/stage: app
+spec:
+  # No replica count: the HorizontalPodAutoscaler owns it, and an applied count would
+  # reset it on every deploy.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # A new pod is ready before an old one stops, so a rollout never lowers capacity.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      # Graceful shutdown (ADR 0005), in order:
+      #   preStop sleep            5 s   the ingress stops sending new requests here
+      #   uvicorn open responses  10 s   stream clients then resume on another pod
+      #                                  with Last-Event-ID (Dockerfile CMD)
+      #   SHUTDOWN_GRACE_SECONDS  20 s   running turns finish; the rest stop and
+      #                                  release their leases for an immediate takeover
+      #   pools closed, telemetry flushed
+      # 35 s plus a margin: the kill after the grace period never meets a turn.
+      terminationGracePeriodSeconds: 45
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: northwind-api:local
+          envFrom:
+            - configMapRef:
+                name: northwind-api-config
+            - secretRef:
+                name: northwind-api
+          env:
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "20"
+          ports:
+            - name: http
+              containerPort: 8000
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Postgres and Redis. Three failures 5 s apart before the pod leaves the
+          # Service, so a Redis restart of a few seconds does not take every API pod
+          # out at once (game day 2 measures it).
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Measured: 160 MiB after a scripted turn (2026-11-22); revised from the load
+          # test. The CPU request is what the autoscaler's percentage is of.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+# At least one API pod stays up through voluntary disruptions (node drains), so a
+# conversation always has a pod to resume on.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+---
+# CPU, because it is the one metric metrics-server provides without an adapter. Event
+# streams mostly wait, so CPU tracks turns being run more than streams being held;
+# the load test shows how well. The cloud plan scales on open streams per pod instead
+# (api.streams.open, ADR 0010). At least two pods: a crashed pod's turns are taken
+# over by another one (ADR 0005).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

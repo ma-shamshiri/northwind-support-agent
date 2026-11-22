@@ -1,0 +1,32 @@
+# Two hosts, as in the cloud plan (frontend and API on separate domains, ADR 0001):
+# locally `*.northwind.localhost`, which browsers resolve to the loopback address,
+# on k3d's 127.0.0.1:8080. The cloud overlay replaces the hosts and adds TLS.
+# A standard Ingress, no controller-specific annotations: Traefik passes event streams
+# through without buffering.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: northwind
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: app.northwind.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http
+    - host: api.northwind.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  name: http

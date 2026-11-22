@@ -16,6 +16,11 @@ resources:
   - redis.yaml
   - migrate-job.yaml
   - setup-job.yaml
+  - backoffice.yaml
+  - api.yaml
+  - worker.yaml
+  - frontend.yaml
+  - ingress.yaml
 
 # Settings that are not secrets. A hash in each generated name means a changed value
 # rolls the pods that use it.

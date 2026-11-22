@@ -1,0 +1,102 @@
+# The simulated backoffice (ADR 0002). Reached only by the API and the worker (network
+# policies); it has no ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backoffice
+  labels:
+    app.kubernetes.io/name: backoffice
+spec:
+  selector:
+    app.kubernetes.io/name: backoffice
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backoffice
+  labels:
+    app.kubernetes.io/name: backoffice
+    northwind.io/stage: app
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backoffice
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backoffice
+    spec:
+      # preStop 5 s, uvicorn's 10 s for open requests, then the lifespan's clean-up.
+      terminationGracePeriodSeconds: 25
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backoffice
+          image: northwind-backoffice:local
+          envFrom:
+            - configMapRef:
+                name: northwind-backoffice-config
+            - secretRef:
+                name: northwind-backoffice
+          ports:
+            - name: http
+              containerPort: 8001
+          lifecycle:
+            # Time for the endpoint removal to reach every client before the server
+            # stops accepting connections.
+            preStop:
+              sleep:
+                seconds: 5
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Postgres (and Redis, with fault injection on). Three failures 5 s apart:
+          # a dependency's brief restart does not take every pod out of service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Measured: 77 MiB after a scripted turn (2026-11-22).
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

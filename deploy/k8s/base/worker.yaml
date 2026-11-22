@@ -1,0 +1,73 @@
+# The worker: outbox relay, stream consumers and periodic jobs (ADR 0008). No Service:
+# nothing calls it. Several may run (the relay takes rows with SKIP LOCKED); one is
+# enough for the demo.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app.kubernetes.io/name: worker
+    northwind.io/stage: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker
+    spec:
+      # On SIGTERM its loops stop at once and turns the sweeper started get
+      # SHUTDOWN_GRACE_SECONDS (20 s) before their leases are released; anything not
+      # acknowledged is delivered again after the claim time.
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: northwind-worker:local
+          envFrom:
+            - configMapRef:
+                name: northwind-api-config
+            - secretRef:
+                name: northwind-api
+          ports:
+            - name: health
+              containerPort: 8002
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          # 503 once a loop has been silent past its interval plus 5 minutes
+          # (northwind_worker.health); a down database is not a reason to restart.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Measured: 159 MiB after a scripted turn (2026-11-22).
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

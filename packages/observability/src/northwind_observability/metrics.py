@@ -10,7 +10,7 @@ Labels never carry IDs (turns, threads, accounts): each distinct label value is 
 time series, and IDs would make them unbounded.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable
 from typing import Literal
 
 from opentelemetry import metrics
@@ -39,6 +39,31 @@ degraded_events = _meter.create_counter(
 
 def record_degraded(mode: DegradedMode) -> None:
     degraded_events.add(1, {"mode": mode})
+
+
+# --- Open event streams (API) ---------------------------------------------------------
+
+# A stream holds a connection and a reader for as long as it is open, mostly waiting:
+# CPU says little about how loaded an API process is, and this says it directly. The
+# cloud plan scales the API on it (ADR 0010).
+StreamKind = Literal["turn", "thread"]
+
+open_streams = _meter.create_up_down_counter(
+    "api.streams.open",
+    unit="{stream}",
+    description="Server-Sent Event streams open now, by kind",
+)
+
+
+async def count_open_stream[T](kind: StreamKind, stream: AsyncIterator[T]) -> AsyncGenerator[T]:
+    """Yields what `stream` yields, counted as open from the first item to the end,
+    however it ends (finished, failed, or the client went away)."""
+    open_streams.add(1, {"kind": kind})
+    try:
+        async for item in stream:
+            yield item
+    finally:
+        open_streams.add(-1, {"kind": kind})
 
 
 # --- Agent turns (API) ---------------------------------------------------------------

@@ -1,0 +1,115 @@
+# The cloud plan (ADR 0010): DigitalOcean Kubernetes, Neon for Postgres, Vercel for the
+# frontend. Designed and validated in CI (kustomize build and kubeconform), never
+# applied: there is no cloud account in milestone F. Moving to the cloud means filling
+# in the values marked REPLACE and creating the Secrets with the cloud's own tooling,
+# not rewriting manifests.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# Images from the registry, pinned by the digest the release pipeline built.
+images:
+  - name: northwind-api
+    newName: ghcr.io/REPLACE-OWNER/northwind-api
+    newTag: REPLACE-RELEASE
+  - name: northwind-backoffice
+    newName: ghcr.io/REPLACE-OWNER/northwind-backoffice
+    newTag: REPLACE-RELEASE
+  - name: northwind-worker
+    newName: ghcr.io/REPLACE-OWNER/northwind-worker
+    newTag: REPLACE-RELEASE
+  - name: northwind-voice
+    newName: ghcr.io/REPLACE-OWNER/northwind-voice
+    newTag: REPLACE-RELEASE
+
+configMapGenerator:
+  - name: northwind-api-config
+    behavior: merge
+    literals:
+      - AGENT_SCRIPTED_DEMO=false
+      - CORS_ALLOWED_ORIGINS=["https://app.northwind.example"]
+      # The cluster's pod network, where the ingress controller runs.
+      - FORWARDED_ALLOW_IPS=10.244.0.0/16
+
+patches:
+  # Neon replaces the in-cluster Postgres: DATABASE_URL and BACKOFFICE_DATABASE_URL
+  # in the Secrets point at it.
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgres
+  - target:
+      kind: Service
+      name: postgres
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: postgres
+  # Vercel builds and hosts the frontend.
+  - target:
+      kind: Deployment
+      name: frontend
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: frontend
+  - target:
+      kind: Service
+      name: frontend
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: frontend
+  # Only the API behind the ingress, with TLS (a certificate issued into the Secret
+  # northwind-tls, for example by cert-manager).
+  - target:
+      kind: Ingress
+      name: northwind
+    patch: |
+      - op: replace
+        path: /spec/rules
+        value:
+          - host: api.northwind.example
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: api
+                      port:
+                        name: http
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts: [api.northwind.example]
+            secretName: northwind-tls
+  # Real embeddings for a real model (paid: about $0.006 for the knowledge base,
+  # milestone 4), run only with approval.
+  - target:
+      kind: Job
+      name: setup
+    patch: |
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value: ["northwind-knowledge", "ingest", "--provider", "openai"]
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: api
+    patch: |
+      - op: replace
+        path: /spec/maxReplicas
+        value: 6
