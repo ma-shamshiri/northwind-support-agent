@@ -40,6 +40,11 @@ from northwind_voice.providers import speech
 logger = logging.getLogger(__name__)
 
 GREETING = "Hello, this is Northwind Fiber support. How can I help?"
+# How long a stopping worker waits for calls in progress (LiveKit's default is an
+# hour). A rolling update waits this long for a call before ending it; the pod's
+# termination grace period is set just above it (deploy/k8s). Calls in the demo are
+# short, and a longer wait would hold every rollout.
+DRAIN_TIMEOUT_SECONDS = 120
 METRICS_PREFIX = "voice turn metrics"
 
 
@@ -146,6 +151,7 @@ def build_server(settings: VoiceSettings) -> AgentServer:
         api_key=key.get_secret_value() if key else None,
         api_secret=secret.get_secret_value() if secret else None,
         setup_fnc=_prewarm,
+        drain_timeout=DRAIN_TIMEOUT_SECONDS,
     )
     server.rtc_session(entry, agent_name=settings.voice_agent_name)
     return server

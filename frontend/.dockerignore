@@ -1,0 +1,13 @@
+# Build context of frontend/Dockerfile: an allowlist, so local builds, test output and
+# .env files never reach the image.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!next-env.d.ts
+!tsconfig.json
+!src/
+**/*.test.ts
+**/*.test.tsx
+**/.env*
