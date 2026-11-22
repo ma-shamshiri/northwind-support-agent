@@ -21,6 +21,9 @@ resources:
   - worker.yaml
   - frontend.yaml
   - ingress.yaml
+  - observability.yaml
+  # The observability configuration files as ConfigMaps.
+  - ../../observability
 
 # Settings that are not secrets. A hash in each generated name means a changed value
 # rolls the pods that use it.
@@ -28,9 +31,11 @@ configMapGenerator:
   - name: northwind-api-config
     literals:
       - BACKOFFICE_URL=http://backoffice:8001
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - LOG_FORMAT=json
       - LOG_LEVEL=INFO
   - name: northwind-backoffice-config
     literals:
       - BACKOFFICE_LOG_FORMAT=json
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - BACKOFFICE_LOG_LEVEL=INFO

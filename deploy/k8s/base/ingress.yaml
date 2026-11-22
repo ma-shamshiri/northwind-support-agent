@@ -30,3 +30,14 @@ spec:
                 name: api
                 port:
                   name: http
+    # Dashboards, anonymous and loopback-only like Compose's (observability.yaml).
+    - host: grafana.northwind.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana
+                port:
+                  name: http

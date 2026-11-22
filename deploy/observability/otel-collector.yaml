@@ -1,8 +1,9 @@
-# OpenTelemetry Collector for the local observability stack (compose.yaml, profile
-# "observability"). The services, running on the host, send OTLP/HTTP to
-# 127.0.0.1:4318; the collector forwards traces to Tempo and exposes metrics for
-# Prometheus to scrape. One collector in front of both backends means the services
-# never know where telemetry is stored: milestone F changes only this file.
+# OpenTelemetry Collector for the local observability stack: in Compose (profile
+# "observability"), where the services on the host send OTLP/HTTP to 127.0.0.1:4318,
+# and in the local cluster (deploy/k8s), where they send it to the otel-collector
+# Service. The collector forwards traces to Tempo and exposes metrics for Prometheus
+# to scrape. One collector in front of both backends means the services never know
+# where telemetry is stored.
 
 receivers:
   otlp:
@@ -12,10 +13,17 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  # Refuses new data (the SDKs retry) before the collector reaches its memory limit,
+  # instead of being killed by it: 256 MiB in the cluster (deploy/k8s), none in
+  # Compose. First in every pipeline.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
   batch: {}
 
 exporters:
-  otlp/tempo:
+  otlp_grpc/tempo:
     endpoint: tempo:4317
     tls:
       insecure: true
@@ -31,11 +39,11 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlp/tempo]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/tempo]
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, batch]
       exporters: [prometheus]
   telemetry:
     logs:
