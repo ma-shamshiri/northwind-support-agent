@@ -5,21 +5,19 @@
 [tool.uv]
 # Older uv versions may rewrite uv.lock differently; CI pins the same version.
 required-version = ">=0.13.7"
-# Supply-chain caution: regex (via tiktoken via langchain-openai) had three releases
-# on 2026-11-07..09; stay on the September release until newer ones have aged.
-# Revisited in milestones B and C (2026-11-09) and D (2026-11-12): nothing after 2026.11.9,
-# which is 3 days old; kept. Revisit in milestone F.
-# google-genai and google-auth (via langchain-google-genai, milestone D, 2026-11-12):
-# the newest releases are 1-6 days old (google-genai 3.0.0-3.2.0, google-auth 2.62.2);
-# stay on the last releases older than a week. Revisit in milestone F.
+# Supply-chain caution: every package below stays on its last release that is at least
+# a week old. Revisited in milestone F (2026-11-22), releases on or before 2026-11-15:
+# regex (via tiktoken via langchain-openai) 2026.11.15; google-genai 3.3.0 and
+# google-auth 2.62.2 (via langchain-google-genai); livekit-api 1.2.3 (2.0 is a major
+# version and days old).
 # livekit-protocol (milestone F, 2026-11-22): 1.1.32 (2026-11-14) is the release
 # livekit-agents 1.8.12 needs; 2.0.0 and 2.0.1 are days old and a major version.
 # 1.1.28 to 1.1.31 were withdrawn.
 constraint-dependencies = [
-    "regex<=2026.9.29",
-    "google-genai<3",
-    "google-auth<=2.62.1",
-    "livekit-api<=1.2.2",
+    "regex<=2026.11.15",
+    "google-genai<=3.3.0",
+    "google-auth<=2.62.2",
+    "livekit-api<=1.2.3",
     "livekit-protocol<=1.1.32",
     # Transitive dependencies of livekit-agents whose newest releases were under a week
     # old: the last releases older than a week (milestone E, 2026-11-16; LiveKit ones
@@ -27,10 +25,11 @@ constraint-dependencies = [
     # livekit-blingfire 1.2.1 came out on 2026-11-17).
     "livekit-local-inference<=0.3.1",
     "livekit-blingfire<=1.2.0",
-    "markdown-it-py<=4.2.0",
-    "numpy<=2.5.4",
-    "onnxruntime<=1.31.1",
-    "typer<=0.29.0",
+    # Revisited in milestone F (2026-11-22), same rule.
+    "markdown-it-py<=4.3.0",
+    "numpy<=2.5.5",
+    "onnxruntime<=1.32.0",
+    "typer<=0.29.1",
 ]
 
 [tool.uv.workspace]

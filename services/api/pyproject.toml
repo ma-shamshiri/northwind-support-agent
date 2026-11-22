@@ -8,8 +8,9 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "fastapi>=0.162.2",
     "httpx>=0.28.1",
-    # Fallback chat model (milestone D). Below 4.5.0, released 2026-11-11: newer
-    # releases wait until they are a week old.
+    # Fallback chat model (milestone D), disabled. Below 4.5: revisited in milestone F
+    # (2026-11-22), 4.5.0 needs langchain-core 1.8, the agent's own core library, which
+    # is not worth upgrading for a disabled fallback.
     "langchain-google-genai>=4.4.3,<4.5",
     "langchain-openai>=1.7.4",
     # LiveKit server API (milestone E): signs room tokens and dispatches the voice
