@@ -6,12 +6,13 @@ requires-python = "==3.12.*"
 dependencies = [
     "httpx>=0.28.1",
     # Exact: the framework's turn handling, interruption and transcript behaviour are
-    # what the voice rules rely on (ADR 0009). 1.8.8, not newer (author's decision,
-    # 2026-11-16): from 1.8.9 every release needs livekit-protocol 1.1.32 (2 days old;
-    # 1.1.28 to 1.1.31 were withdrawn), and 1.8.8 works with 1.1.27. Revisit in F.
-    "livekit-agents==1.8.8",
-    "livekit-plugins-openai==1.8.8",
-    "livekit-plugins-silero==1.8.8",
+    # what the voice rules rely on (ADR 0009). 1.8.8 in milestone E (author's decision,
+    # 2026-11-16), while livekit-protocol 1.1.32 was 2 days old. 1.8.12 in milestone F
+    # (2026-11-22): it and livekit-protocol 1.1.32 are at least a week old; 1.8.13
+    # (2026-11-18) is not yet.
+    "livekit-agents==1.8.12",
+    "livekit-plugins-openai==1.8.12",
+    "livekit-plugins-silero==1.8.12",
     "northwind-observability",
     "pydantic-settings>=2.16.2",
 ]
