@@ -9,9 +9,10 @@ goes through the agent, its rules and its limits like a typed one.
 """
 
 import asyncio
+import functools
 import json
 import logging
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Callable
 from typing import Any
 
 import httpx
@@ -27,6 +28,7 @@ from livekit.agents import (
     cli,
     llm,
 )
+from livekit.agents.cli import cli as livekit_cli
 from livekit.plugins import silero
 
 from northwind_observability.logs import configure_logging
@@ -149,9 +151,36 @@ def build_server(settings: VoiceSettings) -> AgentServer:
     return server
 
 
+def keep_only_our_log_handlers() -> None:
+    """Stops LiveKit's CLI from adding a second, unredacted root log handler.
+
+    `start` calls `setup_logging`, which adds its own JSON handler on stdout and sets
+    the root level. With ours already on the root logger, every line went out twice,
+    and LiveKit's copy is not redacted. The wrapper keeps the rest of its setup
+    (quieter third-party loggers, plugin log levels), then removes any root handler it
+    added and restores our level. Records forwarded from job processes are emitted
+    through the root handlers too, so they are covered. Relies on the exact LiveKit pin
+    (services/voice/pyproject.toml): the function is looked up where the CLI calls it.
+    """
+    namespace = vars(livekit_cli)  # the name is imported there, not exported
+    original: Callable[..., None] = namespace["setup_logging"]
+
+    @functools.wraps(original)
+    def setup_logging(*args: Any, **kwargs: Any) -> None:
+        root = logging.getLogger()
+        ours, level = list(root.handlers), root.level
+        original(*args, **kwargs)
+        for handler in [h for h in root.handlers if h not in ours]:
+            root.removeHandler(handler)
+        root.setLevel(level)
+
+    namespace["setup_logging"] = setup_logging
+
+
 def main() -> None:
     settings = VoiceSettings()
     configure_logging("northwind-voice", settings.log_level, settings.log_format)
+    keep_only_our_log_handlers()
     cli.run_app(build_server(settings))
 
 
