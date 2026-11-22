@@ -51,7 +51,36 @@ The customer's clock adds about 0.9 s to LiveKit's measure. Most likely this is 
 silence the voice activity detector waits for before it reports the end of speech,
 and the audio transport; it was not broken down further.
 
-## 2. What the runs before it found
+## 2. After the acknowledgement fix (2026-11-22, commit c3a92e9)
+
+`2026-11-22T141335Z_call_c3a92e9/`. The same call, same utterances, after 57377db: an
+acknowledgement is flushed to text-to-speech as soon as it is yielded.
+
+| Stage (p50) | 2026-11-17 (4f489d4) | 2026-11-22 (c3a92e9) | Budget |
+|---|---|---|---|
+| End of speech to end of turn | 1.20 s | 1.20 s | 0.6 s |
+| Final transcript | 1.20 s | 1.01 s | 0.8 s |
+| Agent first text | 2.61 s | 2.65 s | 4.2 s |
+| Agent first complete sentence | 4.75 s | 2.65 s | 4.6 s |
+| Text-to-speech first audio | 1.26 s | 1.01 s | 0.7 s |
+| **End of speech to first agent audio** | **7.57 s** (p95 8.65) | **5.31 s** (p95 6.38) | 6.7 s |
+| Same, on the customer's clock | 8.48 s | 6.07 s | |
+
+All 8 turns answered, every reply reported as heard, the read-back heard and the
+spoken yes booked the visit, the talked-over reply stored as interrupted. Model cost
+$0.0840 (10 replies).
+
+The first sentence now comes with the first text: it is the acknowledgement. The
+first agent audio, 5.31 s, is therefore usually "One moment, ..." rather than the
+answer. That is under the 6.7 s answer budget but over the 3.1 s any-audio target,
+and the time to the answer's own first audio is not measured separately (LiveKit's
+metrics report the first audio of the whole reply).
+
+What would bring "any audio" toward 3.1 s: the acknowledgement waits for the first
+model call to name a tool (about 2.3 s) and for the 1.2 s end of turn. The larger and
+cheaper of the two is the end of turn: streaming speech-to-text (section 4).
+
+## 3. What the runs before it found
 
 Each earlier attempt found a defect, fixed in its own commit before the recorded run.
 Their folders were not kept as evidence of latency.
@@ -73,10 +102,21 @@ Their folders were not kept as evidence of latency.
    lease and cancelled the work before `turn.completed` was published. The worker
    waited 86 s, and the read-back that had played was never recorded as heard, so the
    spoken yes was refused, as the rule requires (4f489d4).
-5. **Acknowledgements spoken late**: found in the recorded run's numbers; flushed since
-   57377db, not yet measured.
+5. **Acknowledgements spoken late**: found in the 2026-11-17 numbers; flushed since
+   57377db and measured in section 2.
 
-## 3. Cost
+## 4. Next: streaming speech-to-text
+
+The 1.2 s end of turn exists only because the transcript is not streamed: LiveKit
+must wait for the final transcript of the last sentence (about 1.1 s with
+`gpt-transcribe` on the transcription endpoint) before ending the turn. A streaming
+transcription gives interim text while the customer speaks and the final shortly
+after; the delay could then go back toward 0.5 s, about 0.6 s per turn. One attempt
+(`use_realtime=True`, 2026-11-17, at 0.5 s) still split a question, so a candidate
+needs a measured comparison of the split rate, the delay and the price. Recorded in
+the plan's known gaps.
+
+## 5. Cost
 
 Model: $0.0716 for the recorded call (10 replies), $0.2296 for all seven voice calls of
 2026-11-17 (sum of `cost_usd` of the voice replies). Speech is not recorded per call;
@@ -84,3 +124,6 @@ an estimate from the text and audio involved: the customer audio of all calls wa
 under 4 minutes of `gpt-transcribe`, and the agent spoke about 8,100 characters
 through `gpt-4o-mini-tts`; together roughly $0.15. The utterances cost about $0.002
 once. The provider's usage page has the exact speech figure.
+
+2026-11-22 call: model $0.0840; speech estimated on the same basis at about $0.05
+(the agent spoke about 2,400 characters, the customer about 32 s).
