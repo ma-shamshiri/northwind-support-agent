@@ -8,6 +8,7 @@ kind: Kustomization
 
 resources:
   - ../../base
+  - network-policies.yaml
 
 # Images from the registry, pinned by the digest the release pipeline built.
 images:

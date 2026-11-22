@@ -1,0 +1,40 @@
+# In the cloud plan Postgres is Neon, outside the cluster: the pods that use the
+# database may also reach public addresses on 5432 (Neon's hosts are not fixed, so a
+# policy cannot name them), and the setup Job reaches OpenAI for real embeddings.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: neon-egress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [api, worker, backoffice, migrate, setup]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: setup-embeddings-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: setup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - protocol: TCP
+          port: 443

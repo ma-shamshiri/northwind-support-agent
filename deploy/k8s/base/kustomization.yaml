@@ -22,6 +22,7 @@ resources:
   - frontend.yaml
   - ingress.yaml
   - observability.yaml
+  - network-policies.yaml
   # The observability configuration files as ConfigMaps.
   - ../../observability
 
