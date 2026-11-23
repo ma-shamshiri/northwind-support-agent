@@ -8,7 +8,9 @@ Local setup, checks and infrastructure. Commands run from the repository root.
 |---|---|---|
 | git | any recent | |
 | [uv](https://docs.astral.sh/uv/) | 0.13.7 or later | Enforced by `required-version` in `pyproject.toml`. uv installs Python 3.12 itself if missing. Update with `uv self update`. |
-| Docker with Compose v2 | any recent | Only for local Postgres and Redis. |
+| Docker with Compose v2 | any recent | Local Postgres and Redis, image builds, the k3d cluster. |
+| kubectl | 1.36 | Local Kubernetes only (milestone F). |
+| [k3d](https://k3d.io) | 5.9 | Local Kubernetes only; the k3s version is pinned in `deploy/k8s/cluster.sh`. |
 | Node.js | 24 (`frontend/.nvmrc`) | Frontend only. |
 | pnpm | 11.15.1 (`packageManager` in `frontend/package.json`) | Frontend only. |
 | Google Chrome | any recent | Only for the end-to-end test; Playwright's own Chromium works too. |
@@ -409,11 +411,40 @@ The host ports default to 5432 (Postgres) and 6379 (Redis). If either is already
 
 The `vector` extension is installed in the image but not created; a migration creates it (milestone 2).
 
-**Postgres compatibility.** Local development runs Postgres 18, but schema and queries must stay compatible with Postgres 17. Avoid PG18-only features such as the built-in `uuidv7()` until the hosting decision (decision 25 in the implementation plan, settled at M13) confirms the cloud version.
+**Postgres compatibility.** Local development runs Postgres 18, but schema and queries must stay compatible with Postgres 17. Avoid PG18-only features such as the built-in `uuidv7()`: the cloud plan's Neon version is confirmed only when an account exists (ADR 0010).
+
+## Local Kubernetes
+
+The whole system in a k3d cluster: [deployment.md](deployment.md) (setup) and [operations.md](operations.md) (runbook). Stop Compose first; the cluster has its own Postgres and Redis.
+
+| Task | Command |
+|---|---|
+| Create the cluster (once) | `deploy/k8s/cluster.sh up` |
+| Build and load the images | `deploy/k8s/cluster.sh images` |
+| Deploy | `deploy/k8s/deploy.sh` (or `deploy/k8s/deploy.sh local-loadtest`) |
+| Check the network policies | `deploy/k8s/check-network-policies.sh` |
+| Render an overlay | `kubectl kustomize deploy/k8s/overlays/<overlay>` |
+| End-to-end test against the cluster | in `frontend/`: `E2E_TARGET=cluster pnpm e2e` |
+| Delete the cluster | `deploy/k8s/cluster.sh down` |
+
+The tests of `deploy/k8s/create_secrets.py` run with the normal suite (`deploy/k8s/tests`).
+
+## Load test and game days
+
+Both need the cluster on the `local-loadtest` overlay and run in scripted demo mode ($0). Install the load-test tools once with `uv sync --group load`.
+
+| Task | Command |
+|---|---|
+| Load test | `evals/load/run.sh <name> [stages] [seconds per stage]` (default stages 5,10,20,40,80 customers, 180 s each; rules in `evals/load/criteria.md`); writes `results/load/<name>/` |
+| Report of a run | `uv run python evals/load/report.py results/load/<name>` |
+| Backoffice faults | `evals/gameday/faults.sh set <name> '<json>'`, `list`, `clear` (the admin token stays in the pod) |
+| Integrity check (every side effect exactly once) | `uv run python evals/gameday/check_integrity.py --since <ISO time> [--out <file>]` |
+| Game day 1, 2, 3 | `evals/gameday/pod-loss.sh <name> [sigkill\|delete]`, `evals/gameday/dependency-failure.sh <name>`, `evals/gameday/rolling-update.sh <name>` |
+| Dashboard screenshots of a window | in `frontend/`: `node scripts/grafana-screenshots.mjs <out dir> <from ISO> <to ISO>` |
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Job `checks`: `uv sync --locked`, all pre-commit hooks, pytest (unit and integration), a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits. Job `frontend`: `pnpm install --frozen-lockfile`, lint, type check, tests and the production build.
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Job `checks`: `uv sync --locked`, all pre-commit hooks, pytest (unit and integration), a gitleaks scan of the full Git history, and the commit-message check over the pushed or pull-request commits. Job `frontend`: `pnpm install --frozen-lockfile`, lint, type check, tests and the production build. Job `images` (milestone F): builds the five images, scans each with Trivy (fails on a HIGH or CRITICAL vulnerability with a fix available) and checks the Dockerfiles' configuration. Job `manifests`: builds the `local` and `cloud` overlays with kustomize, validates them with kubeconform (strict) and runs Trivy's Kubernetes configuration checks.
 
 Integration tests in CI use Postgres and Redis service containers with the same images and tags as `compose.yaml`. The CI Postgres uses trust authentication (no password): it exists only for the job and is reachable only from the runner, and this keeps any password out of the workflow file.
 

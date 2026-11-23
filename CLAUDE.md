@@ -49,13 +49,13 @@ packages/observability/ Telemetry setup, JSON logs and redaction, metrics       
 packages/knowledge/    Knowledge base loading, consistency check, retrieval        (exists: loader, check, chunking, ingestion, retrieval, evaluation)
 frontend/              Next.js + TypeScript: customer view, operator console       (exists: customer view, operator console)
 knowledge_base/        Knowledge base source documents                             (exists)
-evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules; SLO measurement; latency breakdown; voice measurement and utterances)
-results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval, SLO, milestone D live checks, latency, voice latency)
-deploy/                Observability stack config; Kubernetes and OpenTofu (F)     (exists: observability, LiveKit; planned: Kubernetes, OpenTofu)
-docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, ADR 0001-0009, screenshots)
+evals/                 Eval sets and harness                                       (exists: retrieval sets v1 and v2 draft; agent scenarios, safety cases, rubrics, decision rules; SLO measurement; latency breakdown; voice measurement and utterances; load test; game days)
+results/               Recorded evaluation runs, committed as evidence              (exists: retrieval, agent smoke, milestone B run, agent-eval, SLO, milestone D live checks, latency, voice latency, load, game days)
+deploy/                Observability stack config; Kubernetes                       (exists: observability, LiveKit, k8s: cluster, Kustomize base and overlays; OpenTofu not built, ADR 0010)
+docs/                  Plan, architecture, ADRs, runbooks                          (exists: plan, architecture, development, evaluation, deployment, operations, game days, ADR 0001-0010, screenshots)
 .githooks/             pre-commit (runs pre-commit framework), commit-msg hooks    (exists)
 scripts/               check-commit-messages.sh, used by CI                        (exists)
-.github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages    (exists)
+.github/workflows/     CI: pre-commit, tests, gitleaks history, commit messages, images, manifests (exists)
 compose.yaml           Local Postgres (pgvector) and Redis; profiles observability, voice (exists)
 pyproject.toml         uv workspace root and tool configuration                    (exists)
 .claude/settings.json  Shared Claude Code settings: attribution off, guardrails    (exists)
@@ -103,6 +103,11 @@ git config core.hooksPath .githooks
 | Latency breakdown of a run | `uv run python evals/latency/breakdown.py --run <folder of evals/slo/measure.py>` (reads traces from Grafana's Tempo proxy; no model calls) |
 | Voice latency measurement | `uv run python evals/voice/measure.py --worker-log <worker JSON log> --out results/voice-latency/<name>` (PAID, needs approval; API, worker, LiveKit, backoffice running) |
 | SLO measurement | `uv run python evals/slo/measure.py --out results/slo/<name>` against a running API (PAID with a real model, needs approval) |
+| Local Kubernetes cluster | `deploy/k8s/cluster.sh up\|images\|down`; deploy with `deploy/k8s/deploy.sh [local\|local-loadtest]` (needs `.env`, the `/etc/hosts` line in docs/deployment.md; stop Compose first) |
+| Network policy check | `deploy/k8s/check-network-policies.sh` |
+| End-to-end test against the cluster | in `frontend/`: `E2E_TARGET=cluster pnpm e2e` |
+| Load test (cluster, `local-loadtest`, $0) | `uv sync --group load`, then `evals/load/run.sh <name> [stages] [seconds]` |
+| Game days and integrity check | `evals/gameday/{pod-loss,dependency-failure,rolling-update}.sh <name>`; `uv run python evals/gameday/check_integrity.py --since <ISO>`; faults: `evals/gameday/faults.sh` |
 | Run tests | `uv run pytest` (integration tests need Compose and `.env`) |
 | Run unit tests only | `uv run pytest -m "not integration"` |
 | Lint and format | `uv run ruff check .` and `uv run ruff format --check .` |
