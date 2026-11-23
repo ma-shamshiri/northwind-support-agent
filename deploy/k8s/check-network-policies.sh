@@ -15,9 +15,10 @@ namespace=northwind
 image="busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 failures=0
 
+# start_probe IDENTITY [NAMESPACE]
 start_probe() {
-  local identity="$1" pod="netcheck-$1"
-  kubectl -n "$namespace" apply -f - >/dev/null <<EOF
+  local identity="$1" ns="${2:-$namespace}" pod="netcheck-$1"
+  kubectl -n "$ns" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
@@ -37,7 +38,8 @@ spec:
   containers:
     - name: probe
       image: $image
-      command: ["sleep", "600"]
+      # Listens on 8080 so that connections to the probe itself can be checked.
+      command: ["sh", "-c", "while true; do nc -l -p 8080 </dev/null; done & sleep 600"]
       readinessProbe:
         exec:
           command: ["false"]
@@ -50,13 +52,13 @@ spec:
         requests: {cpu: 10m, memory: 8Mi}
         limits: {memory: 32Mi}
 EOF
-  kubectl -n "$namespace" wait --for=jsonpath='{.status.phase}'=Running "pod/$pod" --timeout=60s >/dev/null
+  kubectl -n "$ns" wait --for=jsonpath='{.status.phase}'=Running "pod/$pod" --timeout=60s >/dev/null
 }
 
-# check IDENTITY allow|deny HOST PORT
+# check IDENTITY allow|deny HOST PORT [NAMESPACE of the probe]
 check() {
-  local identity="$1" expected="$2" host="$3" port="$4" actual
-  if kubectl -n "$namespace" exec "netcheck-$identity" -- nc -w 3 "$host" "$port" </dev/null >/dev/null 2>&1; then
+  local identity="$1" expected="$2" host="$3" port="$4" ns="${5:-$namespace}" actual
+  if kubectl -n "$ns" exec "netcheck-$identity" -- nc -w 3 "$host" "$port" </dev/null >/dev/null 2>&1; then
     actual=allow
   else
     actual=deny
@@ -71,6 +73,7 @@ check() {
 
 cleanup() {
   kubectl -n "$namespace" delete pod --selector northwind.io/probe=true --wait=false >/dev/null 2>&1 || true
+  kubectl -n default delete pod --selector northwind.io/probe=true --wait=false >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -78,6 +81,8 @@ identities=(api worker backoffice frontend grafana voice stranger)
 for identity in "${identities[@]}"; do
   start_probe "$identity"
 done
+# A pod in another namespace, where no policy applies, so its own egress is open.
+start_probe outsider default
 
 check api allow postgres 5432
 check api allow redis 6379
@@ -124,6 +129,15 @@ check stranger deny backoffice 8001
 check stranger deny api 8000
 check stranger deny otel-collector 4318
 check stranger deny livekit 7880
+# Only the default deny closes these: every path above is also closed by the source's
+# egress rules (allow-dns makes every pod in the namespace egress-isolated) or the
+# destination's ingress rules. A pod no ingress rule selects, here the stranger, is
+# reachable from other namespaces without it. Found by removing the default deny,
+# which the other checks did not notice. The outsider reaching the stranger's own
+# port proves the outsider's connections work at all.
+stranger_ip="$(kubectl -n "$namespace" get pod netcheck-stranger -o jsonpath='{.status.podIP}')"
+check outsider allow "$(kubectl -n default get pod netcheck-outsider -o jsonpath='{.status.podIP}')" 8080 default
+check outsider deny "$stranger_ip" 8080 default
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed" >&2
