@@ -36,6 +36,11 @@ def open_pool(database_url: str, *, max_size: int = 10) -> AsyncConnectionPool:
         min_size=1,
         max_size=max_size,
         open=False,
+        # Test each connection before handing it out (one round trip), as the
+        # SQLAlchemy engines do with pool_pre_ping: an idle connection closed by a
+        # Postgres restart would otherwise fail the next turn. The worker's pool can
+        # sit idle for hours between takeovers (docs/game-days/01-api-pod-loss.md).
+        check=AsyncConnectionPool.check_connection,
         kwargs={
             "autocommit": True,
             "row_factory": dict_row,
