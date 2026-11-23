@@ -1,0 +1,111 @@
+[2026-11-22 19:37:14,811] mohammad-Inspiron-15-3530/ERROR/locust.user.task: startswith first arg must be bytes or a tuple of bytes, not str
+Traceback (most recent call last):
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 363, in run
+    self.execute_next_task()
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 396, in execute_next_task
+    self.execute_task(self._task_queue.popleft())
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 513, in execute_task
+    task(self.user)
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 259, in troubleshoot
+    if self._turn(auth, thread, content) != "completed":
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 168, in _turn
+    for event_id, event, data in self._events(response):
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 123, in _events
+    elif line.startswith("id: "):
+         ^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: startswith first arg must be bytes or a tuple of bytes, not str
+
+[2026-11-22 19:40:15,973] mohammad-Inspiron-15-3530/ERROR/locust.user.task: startswith first arg must be bytes or a tuple of bytes, not str
+Traceback (most recent call last):
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 363, in run
+    self.execute_next_task()
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 396, in execute_next_task
+    self.execute_task(self._task_queue.popleft())
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 513, in execute_task
+    task(self.user)
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 259, in troubleshoot
+    if self._turn(auth, thread, content) != "completed":
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 168, in _turn
+    for event_id, event, data in self._events(response):
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 123, in _events
+    elif line.startswith("id: "):
+         ^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: startswith first arg must be bytes or a tuple of bytes, not str
+
+[2026-11-22 19:41:16,360] mohammad-Inspiron-15-3530/ERROR/locust.user.task: startswith first arg must be bytes or a tuple of bytes, not str
+Traceback (most recent call last):
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 363, in run
+    self.execute_next_task()
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 396, in execute_next_task
+    self.execute_task(self._task_queue.popleft())
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 513, in execute_task
+    task(self.user)
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 259, in troubleshoot
+    if self._turn(auth, thread, content) != "completed":
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 168, in _turn
+    for event_id, event, data in self._events(response):
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 123, in _events
+    elif line.startswith("id: "):
+         ^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: startswith first arg must be bytes or a tuple of bytes, not str
+
+[2026-11-22 19:41:16,362] mohammad-Inspiron-15-3530/ERROR/locust.user.task: startswith first arg must be bytes or a tuple of bytes, not str
+Traceback (most recent call last):
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 363, in run
+    self.execute_next_task()
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 396, in execute_next_task
+    self.execute_task(self._task_queue.popleft())
+  File "/home/mohammad/Programming/northwind-support-agent/.venv/lib/python3.12/site-packages/locust/user/task.py", line 513, in execute_task
+    task(self.user)
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 259, in troubleshoot
+    if self._turn(auth, thread, content) != "completed":
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 168, in _turn
+    for event_id, event, data in self._events(response):
+  File "/home/mohammad/Programming/northwind-support-agent/evals/load/locustfile.py", line 123, in _events
+    elif line.startswith("id: "):
+         ^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: startswith first arg must be bytes or a tuple of bytes, not str
+
+Type     Name                                                                          # reqs      # fails |    Avg     Min     Max    Med |   req/s  failures/s
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+POST     /v1/sessions/demo                                                                754     1(0.13%) |     67       1     224     59 |    1.26        0.00
+POST     /v1/threads                                                                      753     0(0.00%) |     13       5     261     11 |    1.25        0.00
+GET      /v1/threads/[id]/action-requests                                                 192     0(0.00%) |     21       7     187     19 |    0.32        0.00
+POST     /v1/threads/[id]/messages                                                       2228     3(0.13%) |     26       1     283     24 |    3.71        0.00
+GET      /v1/threads/[id]/turns/[id]/events (resume)                                       22    4(18.18%) |     29       4      45     33 |    0.04        0.01
+TURN     booking: executed                                                                192     0(0.00%) |     22       7     187     20 |    0.32        0.00
+TURN     turn: completed                                                                 2211     3(0.14%) |   3705       2   25050   3300 |    3.68        0.00
+TURN     turn: first reply text                                                          2219     0(0.00%) |   1020     259   23736    630 |    3.70        0.00
+TURN     turn: started                                                                   2225     0(0.00%) |     28       9     285     26 |    3.71        0.00
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+         Aggregated                                                                     10796    11(0.10%) |    986       1   25050     45 |   17.98        0.02
+
+Response time percentiles (approximated)
+Type     Name                                                                                  50%    66%    75%    80%    90%    95%    98%    99%  99.9% 99.99%   100% # reqs
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+POST     /v1/sessions/demo                                                                      59     66     73     80    100    130    160    180    220    220    220    754
+POST     /v1/threads                                                                            11     13     14     15     17     22     35     46    260    260    260    753
+GET      /v1/threads/[id]/action-requests                                                       19     21     23     24     33     38     49    170    190    190    190    192
+POST     /v1/threads/[id]/messages                                                              24     27     28     30     37     48     63     79    220    280    280   2228
+GET      /v1/threads/[id]/turns/[id]/events (resume)                                            33     35     40     40     42     43     45     45     45     45     45     22
+TURN     booking: executed                                                                      20     21     23     24     33     38     49    170    190    190    190    192
+TURN     turn: completed                                                                      3300   3900   4000   4100   5500   5900   6000   6100  23000  25000  25000   2211
+TURN     turn: first reply text                                                                630    680    730    780   1100   4600   4700   4700  22000  24000  24000   2219
+TURN     turn: started                                                                          26     29     31     33     41     51     69     88    250    290    290   2225
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+         Aggregated                                                                             45    580    750   2700   3700   4500   5600   5900  21000  24000  25000  10796
+
+Error report
+# occurrences      Error
+------------------|---------------------------------------------------------------------------------------------------------------------------------------------
+4                  GET /v1/threads/[id]/turns/[id]/events (resume): HTTPError('502 Server Error: Bad Gateway for url: /v1/threads/[id]/turns/[id]/events (resume)')
+3                  POST /v1/threads/[id]/messages: HTTPError('502 Server Error: Bad Gateway for url: /v1/threads/[id]/messages')
+3                  TURN turn: completed: RuntimeError('http_502')
+1                  POST /v1/sessions/demo: HTTPError('502 Server Error: Bad Gateway for url: /v1/sessions/demo')
+------------------|---------------------------------------------------------------------------------------------------------------------------------------------
+
+locust exited with 1

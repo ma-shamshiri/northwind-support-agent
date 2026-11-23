@@ -31,7 +31,13 @@ demo mode, so they cost nothing.
   expectations below are checked from the load test's turn log and the dashboards.
 - **Abort** (stop the fault, then the load, and record why) if the laptop's free memory
   falls below 1 GiB, a pod is killed for memory, or more than half of the turns fail
-  for two minutes.
+  for two minutes. Ctrl-C on the script is enough: since 2026-11-23 every game-day
+  script cleans up on any exit, including errors and interruptions
+  (`evals/gameday/lib.sh`): it stops the load, clears every fault, resumes the kill
+  switch if the script paused it, keeps the partial results and records each step in
+  the timeline. Tested by interrupting game day 2 with Ctrl-C during the backoffice
+  fault and with SIGTERM during the kill switch. Added after game day 1's crash round
+  left its fault set overnight.
 - **Evidence** in `results/gamedays/<name>/`: the load test's files, the integrity
   check's JSON, the commands with their times (`timeline.md`), and dashboard
   screenshots (`frontend/scripts/grafana-screenshots.mjs`).

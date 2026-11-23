@@ -1,0 +1,22 @@
+{
+  "started_at": 1795392441.557,
+  "stages": [
+    20
+  ],
+  "stage_seconds": 600.0,
+  "commit": "83ca5206b0d64a1bf8e56a151f841c3fa69cb80b",
+  "dirty": false,
+  "overlay": "local-loadtest",
+  "images": [
+    "api=northwind-api:local",
+    "backoffice=northwind-backoffice:local",
+    "frontend=northwind-frontend:local",
+    "grafana=grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205",
+    "livekit=livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20",
+    "otel-collector=otel/opentelemetry-collector-contrib:0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b",
+    "prometheus=prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2",
+    "tempo=grafana/tempo:3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044",
+    "voice=northwind-voice:local",
+    "worker=northwind-worker:local"
+  ]
+}

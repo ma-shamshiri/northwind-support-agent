@@ -1,0 +1,7 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+TURN,turn: completed,RuntimeError('failed'),4,2026-11-23T00:25:37Z,2026-11-23T00:25:42Z
+TURN,booking: executed,RuntimeError('unknown'),30,2026-11-23T00:22:44Z,2026-11-23T00:24:39Z
+TURN,turn: completed,RuntimeError('http_429'),5,2026-11-23T00:27:43Z,2026-11-23T00:28:52Z
+POST,/v1/threads/[id]/messages,HTTPError('503 Server Error: Service Unavailable for url: /v1/threads/[id]/messages'),862,2026-11-23T00:25:38Z,2026-11-23T00:28:41Z
+POST,/v1/threads/[id]/messages,HTTPError('429 Client Error: Too Many Requests for url: /v1/threads/[id]/messages'),5,2026-11-23T00:27:43Z,2026-11-23T00:28:52Z
+TURN,turn: completed,RuntimeError('retries_exhausted'),164,2026-11-23T00:27:44Z,2026-11-23T00:28:41Z

@@ -1,0 +1,18 @@
+{
+  "since": "2026-11-23T00:20:35Z",
+  "action_requests": {
+    "executed": 154
+  },
+  "side_effects_found": 154,
+  "executed_requests": 154,
+  "repeated_side_effects": {},
+  "missing_side_effects": {},
+  "executed_without_idempotency_record": [],
+  "turns": {
+    "completed": 2400,
+    "failed": 4
+  },
+  "turns_taken_over": 0,
+  "turns_still_running": 0,
+  "passed": true
+}

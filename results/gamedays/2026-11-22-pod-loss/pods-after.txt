@@ -1,0 +1,16 @@
+NAME                              READY   STATUS      RESTARTS   AGE     IP            NODE                     NOMINATED NODE   READINESS GATES
+api-665f49d76d-l82fp              1/1     Running     0          6m30s   10.42.0.131   k3d-northwind-server-0   <none>           <none>
+api-665f49d76d-pw54p              1/1     Running     0          14m     10.42.0.121   k3d-northwind-server-0   <none>           <none>
+api-665f49d76d-x8rkt              1/1     Running     0          12m     10.42.0.125   k3d-northwind-server-0   <none>           <none>
+backoffice-cbd999997-xbsbr        1/1     Running     0          14m     10.42.0.122   k3d-northwind-server-0   <none>           <none>
+frontend-64c9d9c46d-wjvxv         1/1     Running     0          70m     10.42.0.78    k3d-northwind-server-0   <none>           <none>
+grafana-7ddb7c746f-4stgt          1/1     Running     0          70m     10.42.0.79    k3d-northwind-server-0   <none>           <none>
+livekit-86db5fb95b-rjdd6          1/1     Running     0          70m     10.42.0.81    k3d-northwind-server-0   <none>           <none>
+migrate-mqlcm                     0/1     Completed   0          14m     10.42.0.119   k3d-northwind-server-0   <none>           <none>
+otel-collector-5dd4fd7cc8-74xk5   1/1     Running     0          70m     10.42.0.80    k3d-northwind-server-0   <none>           <none>
+postgres-0                        1/1     Running     0          14m     10.42.0.118   k3d-northwind-server-0   <none>           <none>
+prometheus-7c94db9997-2zpp8       1/1     Running     0          70m     10.42.0.84    k3d-northwind-server-0   <none>           <none>
+redis-0                           1/1     Running     0          14m     10.42.0.117   k3d-northwind-server-0   <none>           <none>
+setup-qbzfd                       0/1     Completed   0          14m     10.42.0.120   k3d-northwind-server-0   <none>           <none>
+tempo-77c5f4c98b-8fxxs            1/1     Running     0          13m     10.42.0.124   k3d-northwind-server-0   <none>           <none>
+worker-57d87c894f-n9fj2           1/1     Running     0          39m     10.42.0.114   k3d-northwind-server-0   <none>           <none>
