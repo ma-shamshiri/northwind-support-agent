@@ -1,5 +1,5 @@
 # The local cluster for the load test and the game days (evals/load/criteria.md): the
-# local overlay with two changes, recorded with every run.
+# local overlay with three changes, recorded with every run.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -17,6 +17,12 @@ configMapGenerator:
       # session (messages, tokens) and the kill switch stay as they are.
       - RATE_LIMIT_DEMO_SESSIONS_BURST=1000000
       - RATE_LIMIT_DEMO_SESSIONS_PER_HOUR=1000000
+  - name: northwind-backoffice-config
+    behavior: merge
+    literals:
+      # The game days inject faults (evals/gameday/faults.sh). Off in the local overlay,
+      # as everywhere else: the control routes answer 404 there.
+      - BACKOFFICE_FAULT_INJECTION_ENABLED=true
 
 patches:
   # The load is text only; the voice worker's 0.8 GiB is left to the laptop.
