@@ -3,7 +3,7 @@
     uv sync --group load
     LOAD_LOG=results/load/<run>/turns.jsonl uv run --group load locust \\
         -f evals/load/locustfile.py --headless --host http://api.northwind.localhost:8080 \\
-        --csv results/load/<run>/locust --csv-full-history
+        --csv results/load/<run>/locust
 
 Free: the API must run with AGENT_SCRIPTED_DEMO=true (checked before the first user
 starts). It measures our own system (streams, database, Redis, the backoffice), not a

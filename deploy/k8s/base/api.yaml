@@ -97,11 +97,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          # Measured: 160 MiB after a scripted turn (2026-11-22); revised from the load
-          # test. The CPU request is what the autoscaler's percentage is of.
+          # Load test 2026-11-22 (results/load): at most 234 MiB, and about one CPU per
+          # pod at saturation (one uvicorn process). The CPU request is what the
+          # autoscaler's percentage is of: 70% of 500m scales out before a pod saturates.
           resources:
             requests:
-              cpu: 250m
+              cpu: 500m
               memory: 256Mi
             limits:
               memory: 512Mi

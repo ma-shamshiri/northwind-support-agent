@@ -68,9 +68,10 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
+          # Load test 2026-11-22 (results/load): at most 176m and 32 MiB.
           resources:
             requests:
-              cpu: 50m
+              cpu: 100m
               memory: 32Mi
             limits:
               memory: 256Mi

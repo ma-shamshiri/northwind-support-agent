@@ -45,6 +45,7 @@ json.dump(
     },
     open(path, "w"), indent=2,
 )
+open(path, "a").write("\n")
 EOF
 
 # The recorder runs a little past the test, to see the autoscaler scale back.
@@ -52,7 +53,7 @@ uv run python evals/load/record.py --out "$out/cluster.jsonl" --seconds "$((tota
 recorder=$!
 LOAD_LOG="$out/turns.jsonl" LOAD_STAGES="$stages" LOAD_STAGE_SECONDS="$stage_seconds" \
   uv run --group load locust -f evals/load/locustfile.py --headless --host "$api" \
-  --csv "$out/locust" --csv-full-history --only-summary --loglevel WARNING \
+  --csv "$out/locust" --only-summary --loglevel WARNING \
   >"$out/locust.log" 2>&1 || echo "locust exited with $?" >>"$out/locust.log"
 wait "$recorder" || true
 uv run python evals/load/report.py "$out"

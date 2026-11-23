@@ -155,12 +155,13 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          # Load test 2026-11-22 (results/load): at most 370 MiB.
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 384Mi
             limits:
-              memory: 512Mi
+              memory: 768Mi
           volumeMounts:
             - name: config
               mountPath: /etc/tempo

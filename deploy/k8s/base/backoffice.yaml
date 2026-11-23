@@ -87,10 +87,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          # Measured: 77 MiB after a scripted turn (2026-11-22).
+          # Load test 2026-11-22 (results/load): at most 376m and 91 MiB.
           resources:
             requests:
-              cpu: 100m
+              cpu: 200m
               memory: 128Mi
             limits:
               memory: 256Mi

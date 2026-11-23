@@ -59,9 +59,9 @@ repos:
         args: [--allow-multiple-documents]
       - id: check-toml
       - id: check-added-large-files
-        # Evaluation transcripts are committed as evidence on purpose (about 1-2 MB
-        # per run); everything else keeps the 500 KB limit.
-        exclude: ^results/agent-eval/.*/conversations\.jsonl$
+        # Evaluation transcripts and load-test turn logs are committed as evidence on
+        # purpose (about 1-2 MB per run); everything else keeps the 500 KB limit.
+        exclude: ^results/(agent-eval/.*/conversations|(load|gamedays)/.*/turns)\.jsonl$
       - id: detect-private-key
 
   - repo: https://github.com/gitleaks/gitleaks
