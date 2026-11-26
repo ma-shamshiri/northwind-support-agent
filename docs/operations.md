@@ -47,7 +47,8 @@ Game day 3 ran this under load without a lost or repeated booking.
 `kubectl -n northwind rollout undo deployment/<name>` returns to the previous pod
 template, including its image; `rollout history` lists them. Every image is tagged with
 the commit it was built from (since 2026-11-26), so an undo returns to the previous
-commit's code (game day 3 checks it by image digest). To go back further, or to roll
+commit's code (game day 3, 2026-11-26: every pod back on the previous image, by
+digest, under load, with no failed turn). To go back further, or to roll
 back everything at once, deploy an earlier commit's images:
 `IMAGE_TAG=<commit> deploy/k8s/deploy.sh` (they must still be in the node; otherwise
 check out that commit and run `cluster.sh images`). After an undo, `kubectl`

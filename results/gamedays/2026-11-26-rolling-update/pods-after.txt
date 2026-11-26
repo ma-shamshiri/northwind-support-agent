@@ -1,0 +1,16 @@
+NAME                              READY   STATUS      RESTARTS   AGE     IP           NODE                     NOMINATED NODE   READINESS GATES
+api-556d8fd9cf-5t8dc              1/1     Running     0          7m39s   10.42.0.39   k3d-northwind-server-0   <none>           <none>
+api-556d8fd9cf-7k7bm              1/1     Running     0          7m48s   10.42.0.36   k3d-northwind-server-0   <none>           <none>
+api-556d8fd9cf-gp9qw              1/1     Running     0          7m43s   10.42.0.38   k3d-northwind-server-0   <none>           <none>
+backoffice-78b8958496-l76nr       1/1     Running     0          12m     10.42.0.27   k3d-northwind-server-0   <none>           <none>
+frontend-d8d4f4db5-fk76p          1/1     Running     0          12m     10.42.0.28   k3d-northwind-server-0   <none>           <none>
+grafana-7ddb7c746f-4hq6c          1/1     Running     0          33m     10.42.0.21   k3d-northwind-server-0   <none>           <none>
+livekit-86db5fb95b-hhbcb          1/1     Running     0          33m     10.42.0.13   k3d-northwind-server-0   <none>           <none>
+migrate-t6gml                     0/1     Completed   0          13m     10.42.0.24   k3d-northwind-server-0   <none>           <none>
+otel-collector-5dd4fd7cc8-wbzzq   1/1     Running     0          33m     10.42.0.15   k3d-northwind-server-0   <none>           <none>
+postgres-0                        1/1     Running     0          33m     10.42.0.16   k3d-northwind-server-0   <none>           <none>
+prometheus-7c94db9997-tkjtp       1/1     Running     0          33m     10.42.0.19   k3d-northwind-server-0   <none>           <none>
+redis-0                           1/1     Running     0          33m     10.42.0.17   k3d-northwind-server-0   <none>           <none>
+setup-465vg                       0/1     Completed   0          12m     10.42.0.25   k3d-northwind-server-0   <none>           <none>
+tempo-77c5f4c98b-6j6gl            1/1     Running     0          33m     10.42.0.12   k3d-northwind-server-0   <none>           <none>
+worker-5dfb4697fc-pnzpg           1/1     Running     0          7m48s   10.42.0.37   k3d-northwind-server-0   <none>           <none>

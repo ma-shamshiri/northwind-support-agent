@@ -110,8 +110,8 @@ minimum.
 5. **Rollback restores code only with immutable tags.** The first game day 3, with
    every image tagged `local`, showed `kubectl rollout undo` restoring the pod template
    but not the code. Since 2026-11-26 local images are tagged with their commit
-   (`cluster.sh images`, `deploy.sh`), and game day 3 was repeated to check the undo
-   by image digest. The cloud overlay uses one tag per release in the same
+   (`cluster.sh images`, `deploy.sh`), and game day 3's rerun (2026-11-26) showed the
+   undo returning every pod to the previous image, by digest. The cloud overlay uses one tag per release in the same
    way; images are never re-pushed under an existing tag.
 6. **Secrets.** Locally `create_secrets.py` creates them from `.env`. In the cloud they
    are created once with `kubectl` from a password manager, or with the provider's
