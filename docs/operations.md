@@ -42,6 +42,12 @@ gives open responses 10 s, running turns get 20 s more and then release their le
 so another pod takes them over at once (grace period 45 s, `maxUnavailable: 0`).
 Game day 3 ran this under load without a lost or repeated booking.
 
+Temporary changes for a test (for example `kubectl -n northwind set env
+deployment/api AGENT_SCRIPTED_DEMO=false` for a real-model check) survive `deploy.sh`:
+`kubectl apply` keeps fields it did not set. Remove them by name
+(`kubectl -n northwind set env deployment/api AGENT_SCRIPTED_DEMO-`) and check with
+`kubectl -n northwind get deploy api -o jsonpath='{.spec.template.spec.containers[0].env}'`.
+
 ## Roll back
 
 `kubectl -n northwind rollout undo deployment/<name>` returns to the previous pod
