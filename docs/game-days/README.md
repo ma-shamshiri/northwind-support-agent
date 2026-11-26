@@ -112,18 +112,29 @@ breaks no turn (ADR 0005, `deploy/k8s/base/api.yaml`). Each old pod leaves the S
 first (preStop, 5 s), finishes open responses for up to 10 s, gives running turns 20 s,
 and releases the leases of any it stopped, so another pod takes them over at once. A
 new pod is ready before an old one stops (`maxUnavailable: 0`). `kubectl rollout undo`
-returns to the previous version the same way.
+returns to the previous version the same way, and to the previous **image**.
 
 **Steps.**
-1. Start the load (20 customers, 8 minutes). Steady state for 1 minute.
-2. `kubectl rollout restart deployment/api deployment/worker`; wait for
-   `rollout status`. Two minutes later, `kubectl rollout undo deployment/api` (the
-   rollback procedure of `docs/operations.md`); wait for it.
-3. Let the load finish, wait 60 s, run the integrity check.
+1. The cluster runs the images of one commit (`deploy/k8s/deploy.sh local-loadtest`);
+   the images of a later commit are imported too (`deploy/k8s/cluster.sh images` at
+   that commit). Start the load (20 customers, 8 minutes). Steady state for 1 minute.
+2. `kubectl set image` of the API and the worker to the later commit's tag; wait for
+   `rollout status`. Two minutes later, `kubectl rollout undo` of both (the rollback
+   procedure of `docs/operations.md`); wait for it.
+3. Record every API and worker pod's image tag and digest before, after the update and
+   after the undo (`images.txt`).
+4. Let the load finish, wait 60 s, run the integrity check.
+
+`evals/gameday/rolling-update.sh <name> <new tag>` does all of it.
 
 **Expected.**
 - No turn fails or stays incomplete. Resumed streams and taken-over turns are allowed
   (the turn completes), refused messages that the client resent are allowed (503
   `shutting_down`).
 - The integrity check passes.
-- `kubectl rollout history` shows the restart and the undo.
+- After the undo every pod runs the first commit's image, by digest.
+- `kubectl rollout history` shows the update and the undo.
+
+**First run (2026-11-23).** With every image tagged `local`, the update was a
+`rollout restart` and the undo restored the pod template but not older code. Images
+are tagged by commit since 2026-11-26, and the run was repeated as above.

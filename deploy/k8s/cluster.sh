@@ -2,7 +2,8 @@
 # The local Kubernetes cluster (k3d: k3s in Docker, decision 46).
 #
 #   deploy/k8s/cluster.sh up       create the cluster (once)
-#   deploy/k8s/cluster.sh images   build the five images and import them into it
+#   deploy/k8s/cluster.sh images   build the five images, tagged with the current commit,
+#                                  and import them into it (deploy.sh deploys that tag)
 #   deploy/k8s/cluster.sh down     delete the cluster and everything in it
 #
 # Everything is bound to 127.0.0.1: the ingress on 8080, LiveKit's media on 7881/tcp
@@ -52,16 +53,30 @@ up() {
 }
 
 images() {
-  local tag=local
   cd "$repo_root"
+  # A tag names exactly one commit, so a rollback (`kubectl rollout undo`) returns to
+  # that commit's code: with one mutable tag it returned to the old pod template but
+  # kept the new code (docs/game-days/03-rolling-update.md). Uncommitted changes would
+  # make the tag lie, so the tree must be clean.
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "Commit or stash your changes first: images are tagged with the commit." >&2
+    exit 1
+  fi
+  local tag
+  tag="$(git rev-parse --short=12 HEAD)"
   for name in api backoffice worker voice; do
-    docker build --file "services/$name/Dockerfile" --tag "northwind-$name:$tag" .
+    docker build --file "services/$name/Dockerfile" --build-arg "REVISION=$tag" \
+      --tag "northwind-$name:$tag" .
   done
-  docker build --build-arg "NEXT_PUBLIC_API_URL=$FRONTEND_API_URL" \
+  docker build --build-arg "NEXT_PUBLIC_API_URL=$FRONTEND_API_URL" --build-arg "REVISION=$tag" \
     --tag "northwind-frontend:$tag" frontend
   k3d image import --cluster "$CLUSTER" \
     "northwind-api:$tag" "northwind-backoffice:$tag" "northwind-worker:$tag" \
     "northwind-voice:$tag" "northwind-frontend:$tag"
+  # deploy.sh deploys the last tag built here unless IMAGE_TAG says otherwise.
+  echo "$tag" >"$repo_root/deploy/k8s/.image-tag"
+  echo "Images tagged $tag. Older tags stay in the node until its image clean-up or"
+  echo "  docker exec k3d-$CLUSTER-server-0 crictl rmi --prune   (removes images no pod uses)"
 }
 
 down() {

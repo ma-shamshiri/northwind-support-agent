@@ -249,7 +249,7 @@ jobs:
           DOCKERFILE: ${{ matrix.dockerfile }}
           CONTEXT: ${{ matrix.context }}
         run: |
-          docker build --file "$DOCKERFILE" --tag "$IMAGE" \
+          docker build --file "$DOCKERFILE" --tag "$IMAGE" --build-arg "REVISION=$GITHUB_SHA" \
             --build-arg NEXT_PUBLIC_API_URL=http://api.northwind.localhost:8080 "$CONTEXT"
           docker image ls "$IMAGE"
 

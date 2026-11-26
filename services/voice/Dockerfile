@@ -58,4 +58,9 @@ USER 10001:10001
 # The Silero voice-activity model ships inside its package, so nothing is downloaded
 # at start. Job processes: one idle per CPU of the container's limit.
 EXPOSE 8081
+# The commit the image was built from (deploy/k8s/cluster.sh images passes it), so
+# `docker inspect` tells which code a pod runs. Last, so it never invalidates the
+# cached layers above.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision=$REVISION
 CMD ["northwind-voice", "start"]

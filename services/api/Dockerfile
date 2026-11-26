@@ -61,6 +61,11 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
 EXPOSE 8000
+# The commit the image was built from (deploy/k8s/cluster.sh images passes it), so
+# `docker inspect` tells which code a pod runs. Last, so it never invalidates the
+# cached layers above.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision=$REVISION
 # Graceful shutdown (ADR 0005): uvicorn waits up to 10 s for open responses (stream
 # clients resume elsewhere with Last-Event-ID), then the app waits
 # SHUTDOWN_GRACE_SECONDS for running turns. Kubernetes adds --proxy-headers and

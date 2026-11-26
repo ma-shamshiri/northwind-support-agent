@@ -35,5 +35,10 @@ EXPOSE 3000
 # The base image's nonroot user, by number: Kubernetes can verify runAsNonRoot only for
 # a numeric user.
 USER 65532:65532
+# The commit the image was built from (deploy/k8s/cluster.sh images passes it), so
+# `docker inspect` tells which code a pod runs. Last, so it never invalidates the
+# cached layers above.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision=$REVISION
 # The image's entrypoint is node.
 CMD ["server.js"]

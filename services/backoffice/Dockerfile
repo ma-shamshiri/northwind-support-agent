@@ -59,4 +59,9 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
 EXPOSE 8001
+# The commit the image was built from (deploy/k8s/cluster.sh images passes it), so
+# `docker inspect` tells which code a pod runs. Last, so it never invalidates the
+# cached layers above.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision=$REVISION
 CMD ["uvicorn", "--factory", "northwind_backoffice.main:create_app", "--host", "0.0.0.0", "--port", "8001", "--timeout-graceful-shutdown", "10"]

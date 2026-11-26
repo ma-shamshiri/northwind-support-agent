@@ -4,6 +4,10 @@
 #
 #   deploy/k8s/deploy.sh [overlay]      (default: local; local-loadtest for the load
 #                                        test; run from anywhere)
+#   IMAGE_TAG=<commit> deploy/k8s/deploy.sh [overlay]
+#
+# Local overlays deploy the images of one commit: IMAGE_TAG, or the last tag built by
+# `cluster.sh images` (deploy/k8s/.image-tag). The tag must be in the cluster's node.
 #
 # The applications never migrate a schema themselves, so the migrate Job finishes
 # before any of them is applied. Safe to repeat: unchanged objects stay as they are,
@@ -22,8 +26,38 @@ fi
 
 # The rendered manifests hold no secret values (Secrets are not in Kustomize).
 rendered="$(mktemp)"
-trap 'rm -f "$rendered"' EXIT
-kubectl kustomize "$dir" >"$rendered"
+wrapper=""
+trap 'rm -f "$rendered"; [ -z "$wrapper" ] || rm -rf "$wrapper"' EXIT
+if [[ "$overlay" == local* ]]; then
+  tag="${IMAGE_TAG:-$(cat "$repo_root/deploy/k8s/.image-tag" 2>/dev/null || true)}"
+  if [ -z "$tag" ]; then
+    echo "No image tag: run deploy/k8s/cluster.sh images, or set IMAGE_TAG." >&2
+    exit 2
+  fi
+  for name in api backoffice worker voice frontend; do
+    if ! docker exec k3d-northwind-server-0 crictl inspecti "docker.io/library/northwind-$name:$tag" >/dev/null 2>&1; then
+      echo "northwind-$name:$tag is not in the cluster: deploy/k8s/cluster.sh images at that commit." >&2
+      exit 2
+    fi
+  done
+  echo "== Images: tag $tag"
+  # A Kustomization around the overlay that only sets the tag: the overlays stay free
+  # of a value that changes with every build. Inside deploy/k8s, because Kustomize
+  # loads resources by relative path.
+  wrapper="$(mktemp -d "$repo_root/deploy/k8s/.render-XXXXXX")"
+  {
+    echo "apiVersion: kustomize.config.k8s.io/v1beta1"
+    echo "kind: Kustomization"
+    echo "resources: [../overlays/$overlay]"
+    echo "images:"
+    for name in api backoffice worker voice frontend; do
+      echo "  - {name: northwind-$name, newTag: \"$tag\"}"
+    done
+  } >"$wrapper/kustomization.yaml"
+  kubectl kustomize "$wrapper" >"$rendered"
+else
+  kubectl kustomize "$dir" >"$rendered"
+fi
 
 wait_for_job() {
   local job="$1" succeeded failed

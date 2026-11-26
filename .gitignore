@@ -47,3 +47,8 @@ crash.log
 # Kubernetes credentials (k3s/kind/DOKS kubeconfig downloads)
 kubeconfig*
 *.kubeconfig
+
+# The image tag of the last local build (deploy/k8s/cluster.sh images).
+deploy/k8s/.image-tag
+# Temporary Kustomize wrappers made by deploy/k8s/deploy.sh.
+deploy/k8s/.render-*/

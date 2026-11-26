@@ -57,4 +57,9 @@ ENV PATH=/app/.venv/bin:$PATH \
 USER 10001:10001
 # Liveness only (northwind_worker.health): the worker serves no other traffic.
 EXPOSE 8002
+# The commit the image was built from (deploy/k8s/cluster.sh images passes it), so
+# `docker inspect` tells which code a pod runs. Last, so it never invalidates the
+# cached layers above.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision=$REVISION
 CMD ["northwind-worker", "run", "--health-port", "8002"]
