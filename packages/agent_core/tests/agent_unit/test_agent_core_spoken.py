@@ -98,3 +98,31 @@ def test_clear_yes(said: str) -> None:
 )
 def test_not_a_clear_yes(said: str) -> None:
     assert not is_clear_yes(said)
+
+
+READ_BACK = "I can book that. " + spoken.read_back(["A technician visit on Saturday, November 28"])
+
+
+@pytest.mark.parametrize(
+    ("heard", "interrupted", "expected"),
+    [
+        (READ_BACK, False, True),  # played to the end
+        (READ_BACK, True, True),  # all played, the yes came over its last sound
+        (READ_BACK.removesuffix(", or no to cancel."), True, True),  # yes once asked
+        (READ_BACK.removesuffix(" to confirm, or no to cancel."), True, False),
+        (READ_BACK.removesuffix(" Please say yes to confirm, or no to cancel."), True, False),
+        ("I can book that. To confirm: A technician visit", True, False),
+        (READ_BACK.removesuffix(", or no to cancel."), False, False),  # not all, not cut
+        (None, None, False),  # never reported: not heard
+        (READ_BACK, None, False),
+    ],
+)
+def test_a_read_back_counts_as_heard_once_the_question_was_asked(
+    heard: str | None, interrupted: bool | None, expected: bool
+) -> None:
+    assert spoken.read_back_heard(READ_BACK, heard, interrupted=interrupted) is expected
+
+
+def test_a_reply_without_the_question_is_never_heard_when_interrupted() -> None:
+    reply = "There is no outage in your area."
+    assert not spoken.read_back_heard(reply, reply, interrupted=True)

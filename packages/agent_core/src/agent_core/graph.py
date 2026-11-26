@@ -507,9 +507,15 @@ def _with_read_back(reply: dict[str, Any], events: list[dict[str, str]]) -> dict
     """On a call, a proposal is read back by code, in words, and ends with the question:
     the customer hears exactly what they would agree to, whatever the model wrote."""
     summaries = [e["summary"] for e in events if e["status"] == "proposed" and e.get("summary")]
-    if not summaries:
-        return reply
-    return {**reply, "reply": f"{reply['reply'].rstrip()} {spoken.read_back(summaries)}"}
+    if summaries:
+        return {**reply, "reply": f"{reply['reply'].rstrip()} {spoken.read_back(summaries)}"}
+    # A yes refused because the read-back was not heard: the same request again, said
+    # plainly, never the refusal's internals (cluster call, 2026-11-26).
+    again = [e["read_again"] for e in events if e.get("read_again")]
+    if again:
+        told = f"{spoken.AGAIN} {spoken.read_back(again[-1:])}"
+        return {**reply, "reply": f"{reply['reply'].rstrip()} {told}"}
+    return reply
 
 
 def _prefetch_calls(state: AgentState, overview: list[ActionView]) -> AIMessage | None:
@@ -700,10 +706,10 @@ async def _decide(
         view = await ctx.actions.decline(request_id)
     status = _DECISION_STATUS.get(view.status, "unavailable")
     data = {"request_id": str(view.request_id), "status": view.status, "message": view.message}
-    return ToolResult(name, status, data), {
-        "request_id": str(view.request_id),
-        "status": view.status,
-    }
+    event = {"request_id": str(view.request_id), "status": view.status}
+    if view.read_again:
+        event["read_again"] = view.summary
+    return ToolResult(name, status, data), event
 
 
 def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[str, Any]:
@@ -711,7 +717,9 @@ def _settle_kind(reply: dict[str, Any], events: list[dict[str, str]]) -> dict[st
     from what the model claims: no "approval pending" without a request waiting for a
     colleague, no "action result" without an action that ran."""
     statuses = {event["status"] for event in events}
-    proposed = [event for event in events if event["status"] == "proposed"]
+    # A request read again after an unheard read-back is asked about again, like a
+    # new proposal: the reply is its read-back.
+    proposed = [e for e in events if e["status"] == "proposed" or e.get("read_again")]
     kind = reply["kind"]
     linked: str | None = None
     if proposed:

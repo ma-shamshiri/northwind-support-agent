@@ -82,6 +82,9 @@ class ActionView:
     # What happened, in words that are true by construction: the model relays it.
     message: str
     expires: str | None = None
+    # A spoken yes refused because the customer had not heard the read-back: code reads
+    # the request (`summary`) again at the end of the reply, and asks again.
+    read_again: bool = False
 
 
 class ActionRequests(Protocol):

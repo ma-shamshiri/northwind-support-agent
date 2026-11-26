@@ -105,9 +105,16 @@ unchanged). A spoken `confirm_action` succeeds only if all of these hold:
    "um") are allowed. Any hedge or condition ("maybe", "I think", "not sure", "but",
    "if", "wait") or other content fails. The check fails closed, and the model is told
    to ask for a clear yes.
-3. **The read-back was heard in full.** The proposing turn's spoken record covers the
-   whole read-back. A read-back interrupted before its end does not count, and must be
-   read again.
+3. **The read-back was heard.** The request's latest read-back was played to the end,
+   or talked over only after "Please say yes to confirm": every detail and the question
+   itself were heard, and the customer may answer over "..., or no to cancel". A
+   read-back cut off earlier, or never reported as played, does not count; code then
+   reads the same request again ("I want to make sure you heard everything, so here it
+   is again.") and the next yes answers that read-back. Amended 2026-11-26: the first
+   call in the cluster had every yes refused, because the customer answered over the
+   end of the question and the gate judged only the first read-back, which nothing
+   ever replaced (`agent_core.spoken.read_back_heard`, tests in
+   `test_api_voice_confirmations.py`, mutation-checked).
 
 The read-back is written by code, not the model: for a voice turn that proposes an
 action, `finalize` appends the action summary in words (amounts, dates and times

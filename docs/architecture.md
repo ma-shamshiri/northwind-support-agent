@@ -491,7 +491,7 @@ Graceful shutdown: uvicorn stops accepting connections and waits for open respon
 **Confirmations by voice** (decision 44). A spoken `confirm_action` needs, besides a later turn and the first step:
 
 - a clear yes: the transcript matches a strict allowlist (`agent_core/voice_consent.py`), failing closed on any hedge, condition or extra content;
-- a read-back heard in full: the proposing reply's spoken record covers the read-back that code appended (`agent_core/spoken.py`: amounts, dates and times in words, then "Please say yes to confirm, or no to cancel.").
+- a read-back heard: the request's latest read-back (`agent_core/spoken.py`: the customer's summary, without the model's operator note, with amounts, dates and times in words, then "Please say yes to confirm, or no to cancel.") was played to the end, or talked over only after "Please say yes to confirm" (`read_back_heard`). After a yes refused for an unheard read-back, `finalize` reads the same request again ("I want to make sure you heard everything, so here it is again."), stored as a new `confirmation_request` linked to it, which the next yes answers (amended 2026-11-26 after the first cluster call).
 
 Otherwise the model is told to ask for a clear yes, or to read the summary again.
 

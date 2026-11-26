@@ -34,7 +34,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from agent_core import voice_consent
+from agent_core import spoken, voice_consent
 from agent_core.actions import ActionRunner, ActionUnavailableError
 from agent_core.backoffice import BackofficeError
 from agent_core.context import ActionView, AgentContext
@@ -84,8 +84,10 @@ _REFUSALS: dict[Refusal, str] = {
         " to confirm, or no to cancel."
     ),
     "read_back_not_heard": (
-        "Not confirmed: the customer did not hear the whole summary of this request."
-        " Say what it will do again; the system reads the details and asks for a yes."
+        "Not confirmed yet: the customer talked over the summary of this request. Reply"
+        ' with only a short acknowledgement, such as "Of course.": the summary is read'
+        " to them again after your reply, with the question. Do not explain why, and do"
+        " not propose the request again."
     ),
 }
 
@@ -178,24 +180,30 @@ async def _spoken_refusal(
         return None
     if not voice_consent.is_clear_yes(said.content):
         return "not_clear_yes"
+    # The latest read-back of this request: after one that was not heard, code reads
+    # the request again (graph `_with_read_back`), and the yes answers that one. The
+    # first one only, as before 2026-11-26, made a request whose read-back was talked
+    # over impossible to confirm (cluster call).
     read_back = await db.scalar(
         select(Message)
-        .where(Message.action_request_id == request.id, Message.role == MessageRole.ASSISTANT)
-        .order_by(Message.created_at, Message.id)
+        .where(
+            Message.action_request_id == request.id,
+            Message.role == MessageRole.ASSISTANT,
+            Message.kind == "confirmation_request",
+        )
+        .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(1)
     )
     # No stored read-back yet means the proposing turn has not finished, so nothing
     # was said: refused. A proposal shown in text was read on screen.
-    if read_back is None or (read_back.channel == "voice" and not _heard_in_full(read_back)):
+    if read_back is None or (
+        read_back.channel == "voice"
+        and not spoken.read_back_heard(
+            read_back.content, read_back.spoken_content, interrupted=read_back.interrupted
+        )
+    ):
         return "read_back_not_heard"
     return None
-
-
-def _heard_in_full(message: Message) -> bool:
-    """Played to the end without being talked over. Unreported counts as not heard."""
-    if message.interrupted is not False or message.spoken_content is None:
-        return False
-    return " ".join(message.spoken_content.split()) == " ".join(message.content.split())
 
 
 @dataclass(frozen=True)
@@ -389,10 +397,10 @@ class ActionService:
                 await db.commit()
                 return Confirmation(request, "proposal_not_finished")
             if confirming_turn_id is not None:
-                spoken = await _spoken_refusal(db, request, confirming_turn_id)
-                if spoken is not None:
+                refusal = await _spoken_refusal(db, request, confirming_turn_id)
+                if refusal is not None:
                     await db.commit()
-                    return Confirmation(request, spoken)
+                    return Confirmation(request, refusal)
             await db.execute(
                 text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(request.account_id)}
             )
@@ -592,6 +600,11 @@ class TurnActions:
             message = _REFUSALS[confirmation.refused]
             if confirmation.request is not None and confirmation.refused == "not_waiting":
                 message = f"{message} {outcome_text(confirmation.request)}"
+            if confirmation.request is not None and confirmation.refused == "read_back_not_heard":
+                request = confirmation.request
+                return ActionView(
+                    request.id, request.action, request.summary, "refused", message, read_again=True
+                )
             return ActionView(request_id, "unknown", "", "refused", message)
         assert confirmation.request is not None  # noqa: S101 - set when not refused
         request = await self._service.advance(confirmation.request.id, ctx)

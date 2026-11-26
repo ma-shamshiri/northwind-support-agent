@@ -120,7 +120,32 @@ def say(text: str) -> str:
     return text.replace("\u2013", " to ")  # en dash in ranges
 
 
+QUESTION = "Please say yes to confirm, or no to cancel."
+# How much of the question a customer must have heard before their yes counts. People
+# answer as soon as they are asked, over "..., or no to cancel": the cluster call of
+# 2026-11-26 had every yes refused for that. Everything before this point, every detail
+# of the request, must have been heard (decision 44).
+ASKED = "Please say yes to confirm"
+# Said before a request is read again because its read-back was not heard.
+AGAIN = "I want to make sure you heard everything, so here it is again."
+
+
 def read_back(summaries: list[str]) -> str:
     """What the agent says after proposing: the summary in words, then the question."""
     told = " ".join(f"To confirm: {say(summary).rstrip('.')}." for summary in summaries)
-    return f"{told} Please say yes to confirm, or no to cancel."
+    return f"{told} {QUESTION}"
+
+
+def read_back_heard(content: str, spoken: str | None, *, interrupted: bool | None) -> bool:
+    """Whether the customer heard a read-back well enough for a spoken yes: played to
+    the end, or talked over only after "Please say yes to confirm". `spoken` is what
+    LiveKit reports as played (it stops where the customer cut in); unreported (None)
+    counts as not heard."""
+    if spoken is None or interrupted is None:
+        return False
+    content, spoken = " ".join(content.split()), " ".join(spoken.split())
+    if not interrupted:
+        return spoken == content
+    if not content.endswith(QUESTION):
+        return False
+    return spoken.startswith(content[: -len(QUESTION)] + ASKED)

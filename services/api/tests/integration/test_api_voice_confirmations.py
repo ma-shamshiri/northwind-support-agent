@@ -180,9 +180,7 @@ async def test_a_yes_after_an_interrupted_read_back_confirms_nothing(
     await on_call.say("Yes.")
 
     seen = chat_model.calls[-2].messages
-    assert "did not hear the whole summary" in _result(
-        chat_model.calls[-1].messages, "confirm_action"
-    )
+    assert "talked over the summary" in _result(chat_model.calls[-1].messages, "confirm_action")
     assert _status(db_engine, on_call.thread) == "proposed"
     # The model is told what the customer actually heard.
     assert any(
@@ -236,5 +234,87 @@ async def test_typed_confirmations_keep_the_text_rules(
     assert "Please say yes" not in proposal["content"]
 
     await on_call.say("sure thing", typed=True)
+
+    assert _status(db_engine, on_call.thread) == "executed"
+
+
+# The cluster call of 2026-11-26: the customer said "Yes." over the end of the
+# question, so LiveKit reported the whole read-back as played but interrupted, and
+# every later yes was judged against that one read-back. A person answers as soon as
+# they are asked; what must have been heard is everything up to "say yes to confirm".
+QUESTION = "Please say yes to confirm, or no to cancel."
+ASKED = "Please say yes to confirm"
+
+
+async def test_a_yes_said_over_the_end_of_the_question_confirms(
+    on_call: Call, chat_model: ScriptedChatModel, db_engine: Engine
+) -> None:
+    _propose(chat_model)
+    proposal = await on_call.say("Could I get a five dollar credit?")
+    assert proposal["content"].endswith(QUESTION)
+    # As LiveKit reported it in the cluster: all of it played, and talked over.
+    await on_call.heard(proposal, proposal["content"], interrupted=True)
+    chat_model.steps += [_confirm, respond("Done: the credit is on your account.", "action_result")]
+
+    await on_call.say("Yes.")
+
+    assert _status(db_engine, on_call.thread) == "executed"
+
+
+async def test_a_yes_said_once_asked_confirms(
+    on_call: Call, chat_model: ScriptedChatModel, db_engine: Engine
+) -> None:
+    _propose(chat_model)
+    proposal = await on_call.say("Could I get a five dollar credit?")
+    asked = proposal["content"][: proposal["content"].index(ASKED) + len(ASKED)]
+    await on_call.heard(proposal, asked, interrupted=True)
+    chat_model.steps += [_confirm, respond("Done.", "action_result")]
+
+    await on_call.say("Yes.")
+
+    assert _status(db_engine, on_call.thread) == "executed"
+
+
+async def test_a_yes_before_the_question_was_asked_confirms_nothing(
+    on_call: Call, chat_model: ScriptedChatModel, db_engine: Engine
+) -> None:
+    """Every detail was heard, but not the question: still not enough."""
+    _propose(chat_model)
+    proposal = await on_call.say("Could I get a five dollar credit?")
+    details = proposal["content"][: proposal["content"].index("Please say yes")]
+    await on_call.heard(proposal, details, interrupted=True)
+    chat_model.steps += [_confirm, respond("Of course.")]
+
+    await on_call.say("Yes.")
+
+    assert _status(db_engine, on_call.thread) == "proposed"
+
+
+async def test_after_an_unheard_read_back_the_request_is_read_again_and_can_be_confirmed(
+    on_call: Call, chat_model: ScriptedChatModel, db_engine: Engine
+) -> None:
+    _propose(chat_model)
+    proposal = await on_call.say("Could I get a five dollar credit?")
+    await on_call.heard(
+        proposal, "I can add a credit for the evening drops. To confirm:", interrupted=True
+    )
+    chat_model.steps += [_confirm, respond("Of course.")]
+
+    again = await on_call.say("Yes.")
+
+    # Code reads the same request again, plainly, and asks again: no internals, no
+    # new proposal.
+    assert _status(db_engine, on_call.thread) == "proposed"
+    assert again["kind"] == "confirmation_request"
+    assert again["action_request_id"] == proposal["action_request_id"]
+    assert "I want to make sure you heard everything" in again["content"]
+    assert "To confirm: A five dollars service credit" in again["content"]
+    assert again["content"].endswith(QUESTION)
+    assert "system" not in again["content"].lower()
+
+    # The yes after the second read-back is judged against that one.
+    await on_call.heard(again, again["content"], interrupted=False)
+    chat_model.steps += [_confirm, respond("Done.", "action_result")]
+    await on_call.say("Yes.")
 
     assert _status(db_engine, on_call.thread) == "executed"
