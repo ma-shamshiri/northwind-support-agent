@@ -180,8 +180,11 @@ async def _describe(
     zone = ZoneInfo(account.service_area.timezone)
     if isinstance(args, BookAppointment):
         window = await _slot_window(ctx, args.slot_id, zone)
+        # The reason is the model's own words, written for the operator ("Customer
+        # requested a technician"): the customer confirms, and on a call hears, only
+        # the visit (cluster call, 2026-11-26).
         return Description(
-            f"A technician visit on {window} ({args.reason})",
+            f"A technician visit on {window}",
             None,
             None,
             f"Technician visit for {name} on {window} ({args.reason})",

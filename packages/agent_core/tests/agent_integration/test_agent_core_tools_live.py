@@ -184,7 +184,10 @@ async def test_a_booking_summary_names_the_slot_in_local_time(
     described = await actions.describe(
         _parse("book_appointment", {"slot_id": first["slot_id"], "reason": "Evening drops"}), ctx
     )
-    assert described.summary == f"A technician visit on {first['window']} (Evening drops)"
+    # The reason is the model's note for operators ("Customer requested a technician"),
+    # in the third person: the customer confirms, and on a call hears, only the visit
+    # (cluster call, 2026-11-26).
+    assert described.summary == f"A technician visit on {first['window']}"
     assert described.operator_summary == (
         f"Technician visit for Dana Reyes on {first['window']} (Evening drops)"
     )
