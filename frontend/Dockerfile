@@ -23,7 +23,10 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
 RUN test -n "$NEXT_PUBLIC_API_URL" && pnpm build
 
 # Distroless: Node.js and nothing else (no shell, no package manager), as user nonroot.
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:6abfcb367ebc291572c774c1592a986be2ab26a2486f73093401327495a5962a
+# Digest of 2026-11-26: libzstd1 1.5.7+dfsg-1+deb13u1 (CVE-2026-124851), Node.js 24.22.3
+# unchanged. A security fix in the base image is taken at once, not after the one-week
+# rule; Node.js does not link the system libzstd, but the scan gate applies to the image.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121
 WORKDIR /app
 COPY --from=build --chown=nonroot:nonroot /src/.next/standalone ./
 COPY --from=build --chown=nonroot:nonroot /src/.next/static .next/static
