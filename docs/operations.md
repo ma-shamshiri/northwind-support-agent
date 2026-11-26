@@ -24,9 +24,9 @@ against the context `k3d-northwind`, namespace `northwind`
 
 | Task | Command |
 |---|---|
-| Build the images and load them into the cluster | `deploy/k8s/cluster.sh images` |
-| Deploy, or apply a change | `deploy/k8s/deploy.sh` (overlay `local`; `local-loadtest` for load tests) |
-| Roll the new images out | `kubectl -n northwind rollout restart deployment/<name>` |
+| Build the images and load them into the cluster | `deploy/k8s/cluster.sh images` (needs a clean working tree; tags every image with the commit) |
+| Deploy, or roll out new images | `deploy/k8s/deploy.sh` (overlay `local`; `local-loadtest` for load tests): deploys the last tag built, or `IMAGE_TAG=<commit>` |
+| Which commit runs | `kubectl -n northwind get deploy -o wide` (the image tag is the commit) |
 | Watch a rollout | `kubectl -n northwind rollout status deployment/<name>` |
 | Everything healthy? | `kubectl -n northwind get pods` (all `Running` and ready; `migrate` and `setup` `Completed`) |
 | Network policies still right | `deploy/k8s/check-network-policies.sh` (38 checks, allowed and denied paths, including from another namespace) |
@@ -45,10 +45,12 @@ Game day 3 ran this under load without a lost or repeated booking.
 ## Roll back
 
 `kubectl -n northwind rollout undo deployment/<name>` returns to the previous pod
-template; `rollout history` lists them. **Locally the images are all tagged `local`**,
-so an undo restores the template (settings, resources) but not older code: to roll
-back code, check out the earlier commit, `cluster.sh images`, then `rollout restart`.
-In the cloud plan each release has its own tag and an undo is a full rollback. After an undo, `kubectl`
+template, including its image; `rollout history` lists them. Every image is tagged with
+the commit it was built from (since 2026-11-26), so an undo returns to the previous
+commit's code (game day 3 checks it by image digest). To go back further, or to roll
+back everything at once, deploy an earlier commit's images:
+`IMAGE_TAG=<commit> deploy/k8s/deploy.sh` (they must still be in the node; otherwise
+check out that commit and run `cluster.sh images`). After an undo, `kubectl`
 warns that the `last-applied-configuration` annotation was not updated: bring the
 repository in line with what runs (revert the change), then deploy normally, so the
 next `deploy.sh` does not merge against stale configuration (game day 3). A

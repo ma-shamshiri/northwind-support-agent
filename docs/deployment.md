@@ -28,7 +28,7 @@ free its memory; the cluster does not use it.
 
 ```
 deploy/k8s/cluster.sh up        # the k3d cluster, ports on 127.0.0.1 only
-deploy/k8s/cluster.sh images    # build the five images, load them into the node
+deploy/k8s/cluster.sh images    # build the five images, tagged with the commit, into the node
 deploy/k8s/deploy.sh            # Secrets from .env, data layer, migrations, apps
 kubectl -n northwind get pods   # all Running and ready; migrate and setup Completed
 ```

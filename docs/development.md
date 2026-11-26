@@ -420,7 +420,8 @@ The whole system in a k3d cluster: [deployment.md](deployment.md) (setup) and [o
 | Task | Command |
 |---|---|
 | Create the cluster (once) | `deploy/k8s/cluster.sh up` |
-| Build and load the images | `deploy/k8s/cluster.sh images` |
+| Build and load the images | `deploy/k8s/cluster.sh images` (clean working tree; tag = commit) |
+| Deploy another commit's images | `IMAGE_TAG=<commit> deploy/k8s/deploy.sh [overlay]` |
 | Deploy | `deploy/k8s/deploy.sh` (or `deploy/k8s/deploy.sh local-loadtest`) |
 | Check the network policies | `deploy/k8s/check-network-policies.sh` |
 | Render an overlay | `kubectl kustomize deploy/k8s/overlays/<overlay>` |

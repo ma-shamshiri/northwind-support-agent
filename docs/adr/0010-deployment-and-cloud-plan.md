@@ -107,10 +107,12 @@ minimum.
 4. **One database role.** The application connects as the database owner, so it can
    run DDL. In the cloud the migration Job uses an owner role and the applications a
    role with data rights only. Not done locally, where one role keeps setup simple.
-5. **Rollback restores code only with immutable tags.** Locally the images are tagged
-   `local`, so `kubectl rollout undo` restores the pod template but not the code
-   (game day 3). The cloud overlay uses one tag per release, so an undo is a real
-   rollback; images are never re-pushed under an existing tag.
+5. **Rollback restores code only with immutable tags.** The first game day 3, with
+   every image tagged `local`, showed `kubectl rollout undo` restoring the pod template
+   but not the code. Since 2026-11-26 local images are tagged with their commit
+   (`cluster.sh images`, `deploy.sh`), and game day 3 was repeated to check the undo
+   by image digest. The cloud overlay uses one tag per release in the same
+   way; images are never re-pushed under an existing tag.
 6. **Secrets.** Locally `create_secrets.py` creates them from `.env`. In the cloud they
    are created once with `kubectl` from a password manager, or with the provider's
    secret store; never committed, never in images (scanned in CI).
