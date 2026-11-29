@@ -176,6 +176,8 @@ async def test_other_canned_conversations_use_the_sandbox_data(
     events = await _ask(demo_client, scenario, message)
     [reply] = events[-1][1]["replies"]
     assert expected in reply["content"].lower()
+    # A record that ends its own sentence must not end the canned one twice.
+    assert ".." not in reply["content"]
 
 
 async def test_with_the_backoffice_down_the_demo_says_so_and_records_the_case(

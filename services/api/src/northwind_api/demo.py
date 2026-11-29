@@ -90,9 +90,11 @@ def _outage_reply(results: list[ToolMessage]) -> AIMessage:
     outages = data.get("outages") or []
     if outages:
         first = outages[0]
+        # The recorded summary usually ends its own sentence.
+        summary = str(first.get("summary", "service is interrupted")).rstrip(".")
         text = (
             f"There is a known outage in your area ({data.get('service_area', 'your area')}):"
-            f" {first.get('summary', 'service is interrupted')}. It started"
+            f" {summary}. It started"
             f" {first.get('started', 'recently')}, and our team is working on it.\n\nYou"
             " don't need to restart your equipment. Once service is restored, an outage"
             " credit can be applied to your account if the outage lasted long enough."
