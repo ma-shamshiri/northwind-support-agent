@@ -194,6 +194,8 @@ test("a credit is confirmed, approved in the console and applied in the chat", {
     .getByLabel("Note for the customer (optional)")
     .fill("Repeated trouble confirmed on the account.");
   await checkScreen(operator, "request detail");
+  // The screenshot shows the top: the summary, the evidence and the decision.
+  await operator.evaluate(() => window.scrollTo(0, 0));
   await shot(operator, "console-request");
   await operator.getByRole("button", { name: "Approve" }).click();
   await expect(operator.getByRole("status")).toContainText("Approved");

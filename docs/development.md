@@ -332,7 +332,7 @@ cp .env.example .env.local        # NEXT_PUBLIC_API_URL, the API's base URL
 pnpm dev                           # http://localhost:3000, with the API running
 pnpm lint
 pnpm typecheck                     # next typegen && tsc --noEmit
-pnpm test                          # Vitest: SSE parser, reconnects, chat state, components, console
+pnpm test                          # Vitest: SSE parser, reconnects, chat state, components, voice, console
 pnpm build
 pnpm e2e                           # Playwright, see below
 ```
@@ -343,9 +343,13 @@ The API must allow the frontend's origin: `CORS_ALLOWED_ORIGINS=["http://localho
 
 ### End-to-end test
 
-`pnpm e2e` drives the installed Google Chrome through two paths against the local stack in scripted demo mode: landing page, session and a streamed reply with tool activity and a citation; and a $25 credit proposed, confirmed with the button, approved in the operator console in a second browser context, and shown as done in the chat without a reload. It creates or resets its own operator, `e2e-operator@northwind.test`, with a new random password on each run (`create-operator --replace-password`, reading `DATABASE_URL` from `.env`); it never uses your operator account. Playwright starts the backoffice, the API (with `AGENT_SCRIPTED_DEMO=true`) and the production frontend, or reuses ones already running, and refuses to run if the API is not in demo mode. It needs Compose, both databases migrated, `setup-checkpoints` and an ingested knowledge base. `SCREENSHOTS=1 pnpm e2e` also writes the screenshots in `docs/screenshots/`. Without Chrome: `pnpm exec playwright install chromium` (a download of about 150 MB) and `PLAYWRIGHT_CHANNEL=chromium`.
+`pnpm e2e` drives the installed Google Chrome against the local stack in scripted demo mode, on two projects: `desktop` and `mobile` (390x844, touch). The flows: landing page to a streamed reply with tool activity, a citation and a readable excerpt; a $25 credit confirmed, approved in the operator console in a second browser and shown as done without a reload, then operator sign-out; a technician visit booked with readable times; a reload in the middle of a reply; a refused microphone, an ended session and a missing page; and, on the desktop, the credit flow and a rejection with the keyboard alone. `e2e/checks.ts` fails a main screen on a serious or critical axe violation, on horizontal scrolling and, on the touch project, on a control smaller than 44 by 44 pixels. Voice itself is not covered: it needs LiveKit and paid speech.
 
-It runs locally only, not in CI: CI would need a browser download, knowledge ingestion and three servers per run, a few minutes and a new source of flaky failures. CI covers the same contract with the backend streaming tests and the frontend's fixture tests. Revisit in milestone F, when container images exist.
+It creates or resets its own operator, `e2e-operator@northwind.test`, with a new random password on each run (`create-operator --replace-password`, reading `DATABASE_URL` from `.env`); it never uses your operator account. Playwright starts the backoffice, the API (with `AGENT_SCRIPTED_DEMO=true` and `RATE_LIMITS_ENABLED=false`, because the tests start more demo sessions than one visitor may) and the production frontend, or reuses ones already running, and refuses to run if the API is not in demo mode. An API you started yourself keeps its own limits, so set `RATE_LIMITS_ENABLED=false` on it too. It needs Compose, both databases migrated, `setup-checkpoints` and an ingested knowledge base. `SCREENSHOTS=1 pnpm e2e` also writes the README screenshots in `docs/screenshots/` (desktop project). Without Chrome: `pnpm exec playwright install chromium` (a download of about 150 MB) and `PLAYWRIGHT_CHANNEL=chromium`.
+
+Against the local cluster (`E2E_TARGET=cluster`) only the two tests tagged `@cluster` run, on the desktop, because the cluster keeps its rate limits.
+
+It runs locally only, not in CI: CI would need a browser download, knowledge ingestion and three servers per run, a few minutes and a new source of flaky failures. CI covers the same contract with the backend streaming tests and the frontend's fixture tests.
 
 ## Workspace layout
 

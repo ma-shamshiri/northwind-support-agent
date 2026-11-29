@@ -13,6 +13,10 @@ evidence.
 
 ![The customer chat: a streamed reply with its sources from the help center](docs/screenshots/chat-with-sources.png)
 
+| A proposal the customer answers | The operator's view of it |
+|---|---|
+| ![A $25 credit proposed in the chat, with Confirm and No, thanks](docs/screenshots/confirmation.png) | ![The request in the operator console: why it is held, the evidence and the decision](docs/screenshots/console-request.png) |
+
 ## Status
 
 Milestones M0-M5 and A-F are complete. The system runs in a local Kubernetes cluster
