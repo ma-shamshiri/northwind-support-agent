@@ -33,6 +33,19 @@ function messageFor(error: unknown): string {
 export function useChat(session: StoredSession, onExpired: () => void) {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const running = useRef<AbortController | null>(null);
+  // Ends the current wait between reconnect attempts.
+  const wake = useRef<() => void>(() => undefined);
+  const wait = useCallback(
+    (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        wake.current = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      }),
+    [],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -68,7 +81,7 @@ export function useChat(session: StoredSession, onExpired: () => void) {
             onEvent: (event) => dispatch({ type: "event", event }),
             onConnection: (connection) => dispatch({ type: "connection", connection }),
           },
-          { signal: controller.signal },
+          { signal: controller.signal, sleep: wait },
         );
         if (last.type === "turn.completed") {
           savePending(null);
@@ -83,14 +96,20 @@ export function useChat(session: StoredSession, onExpired: () => void) {
           onExpired();
           return;
         }
-        if (error instanceof ApiError && error.status < 500 && error.code !== "turn_in_progress") {
-          // Rejected for good (for example too long): retrying cannot help.
+        const rejected =
+          error instanceof ApiError &&
+          error.status < 500 &&
+          error.status !== 429 &&
+          error.code !== "turn_in_progress";
+        if (rejected) {
+          // Rejected for good (for example too long): retrying cannot help. A rate
+          // limit (429) passes, so that message is kept for a retry with the same ID.
           savePending(null);
         }
         dispatch({ type: "failed", message: messageFor(error) });
       }
     },
-    [session.token, onExpired, refresh],
+    [session.token, onExpired, refresh, wait],
   );
 
   // Once per session: the transcript, then a message still waiting for its reply.
@@ -122,6 +141,14 @@ export function useChat(session: StoredSession, onExpired: () => void) {
   }, [session, follow, onExpired]);
 
   useEffect(() => () => running.current?.abort(), []);
+
+  // The browser knows first when the network is back.
+  useEffect(() => {
+    const online = () => wake.current();
+    window.addEventListener("online", online);
+    return () => window.removeEventListener("online", online);
+  }, []);
+  const reconnectNow = useCallback(() => wake.current(), []);
 
   // Live updates while the conversation is open.
   useEffect(() => {
@@ -188,6 +215,7 @@ export function useChat(session: StoredSession, onExpired: () => void) {
     state,
     send,
     retry,
+    reconnectNow,
     canRetry,
     answer,
     dismiss: () => dispatch({ type: "dismiss" }),

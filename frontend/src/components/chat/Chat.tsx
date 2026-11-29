@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type KeyboardEvent,
+  type Ref,
   useCallback,
   useEffect,
   useMemo,
@@ -13,17 +14,22 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { Alert } from "@/components/ui/Feedback";
+import { Icon } from "@/components/ui/Icon";
 import { TopBar } from "@/components/ui/Layout";
 import { endSession, type Message } from "@/lib/api";
 import { answerable, busy, type Draft, visibleOutgoing } from "@/lib/chatState";
 import { clearAll, parseSession, sessionSnapshot, type StoredSession } from "@/lib/session";
 
 import styles from "./Chat.module.css";
-import { ActionCard, AssistantMessage, CustomerMessage, Sources } from "./MessageView";
+import reply from "./Message.module.css";
+import { ActionCard, AssistantMessage, Avatar, CustomerMessage, Sources } from "./MessageView";
 import { useChat } from "./useChat";
 import { VoicePanel } from "./VoicePanel";
 
 const MAX_LENGTH = 8000;
+// How close to the bottom still counts as reading the newest message.
+const NEAR_BOTTOM_PX = 96;
 
 const SUGGESTIONS = [
   "My internet keeps dropping in the evening",
@@ -43,14 +49,62 @@ export function Chat() {
 
   useEffect(() => {
     if (session === null) {
-      router.replace("/");
+      // A stored session that no longer counts has expired; say so on arrival.
+      router.replace(raw ? "/?expired=1" : "/");
     }
-  }, [session, router]);
+  }, [session, raw, router]);
 
   if (!session) {
     return null;
   }
   return <Conversation session={session} />;
+}
+
+/** Keeps the newest text in view, unless the reader has scrolled up to something older. */
+function useFollow(changes: unknown[]) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [away, setAway] = useState(false);
+
+  const jump = useCallback(() => {
+    following.current = true;
+    setAway(false);
+    end.current?.scrollIntoView({ block: "end" });
+  }, []);
+
+  const onScroll = useCallback(() => {
+    const box = scroller.current;
+    if (box) {
+      following.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_BOTTOM_PX;
+      setAway(!following.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (following.current) {
+      end.current?.scrollIntoView({ block: "end" });
+    }
+    // The caller says what makes the transcript grow.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, changes);
+
+  // The dock grows when a call starts, which shrinks the transcript above it.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (following.current) {
+        end.current?.scrollIntoView({ block: "end" });
+      }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
+  return { scroller, end, away, jump, onScroll };
 }
 
 function Conversation({ session }: { session: StoredSession }) {
@@ -59,10 +113,14 @@ function Conversation({ session }: { session: StoredSession }) {
     clearAll();
     router.replace("/?expired=1");
   }, [router]);
-  const { state, send, retry, canRetry, answer, dismiss } = useChat(session, expired);
+  const { state, send, retry, reconnectNow, canRetry, answer, dismiss } = useChat(
+    session,
+    expired,
+  );
   const outgoing = visibleOutgoing(state);
   const answering = busy(state);
   const open = answerable(state);
+  const reconnecting = state.connection === "reconnecting";
   // Each request's card sits on the newest message about it.
   const cardOn = useMemo(() => {
     const last = new Map<string, string>();
@@ -89,12 +147,29 @@ function Conversation({ session }: { session: StoredSession }) {
       />
     );
   }
-  const end = useRef<HTMLDivElement>(null);
 
-  // Keep the newest text in view while the reply streams in.
+  const { scroller, end, away, jump, onScroll } = useFollow([
+    state.messages.length,
+    state.draft?.text,
+    outgoing,
+    state.requests,
+    state.error,
+  ]);
+
+  // Arriving from another page leaves focus nowhere. With a keyboard, start in the
+  // message box; on a touch screen that would open the keyboard over the greeting, so
+  // start at the top of the page instead.
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [state.messages.length, state.draft?.text, outgoing, state.requests]);
+    const touch = window.matchMedia?.("(pointer: coarse)").matches;
+    (touch ? title.current : composer.current)?.focus();
+  }, []);
+
+  function submit(content: string) {
+    jump();
+    send(content);
+  }
 
   async function leave() {
     clearAll();
@@ -104,7 +179,7 @@ function Conversation({ session }: { session: StoredSession }) {
 
   return (
     <div className={styles.page}>
-      {/* The banner sticks with the header: the mode must stay visible while the
+      {/* The banner stays with the header: the mode must stay visible while the
           conversation scrolls (milestone A finding 4). */}
       <div className={styles.top}>
         <TopBar subtitle="Support" demo>
@@ -115,99 +190,154 @@ function Conversation({ session }: { session: StoredSession }) {
       </div>
 
       <main className={styles.main}>
-        <ol className={styles.transcript} role="log" aria-live="polite" aria-label="Conversation">
-          <AssistantMessage
-            content="Hi, I'm Northwind Fiber's support assistant. I can look into connection problems, outages, your bill and credits. How can I help?"
-            kind={null}
-            citations={[]}
-          />
-          {state.messages.map((message) =>
-            message.role === "user" ? (
-              <CustomerMessage key={message.id} content={message.content} />
-            ) : (
-              <AssistantMessage
-                key={message.id}
-                content={message.content}
-                kind={message.kind}
-                citations={message.citations ?? []}
-                action={cardFor(message)}
-              />
-            ),
-          )}
-          {outgoing ? <CustomerMessage content={outgoing.content} /> : null}
-        </ol>
+        <h1 className="visually-hidden" tabIndex={-1} ref={title}>
+          Support chat
+        </h1>
+        <div className={styles.scroll} ref={scroller} onScroll={onScroll}>
+          <div className={styles.thread}>
+            <div role="log" aria-live="polite" aria-label="Conversation">
+              <ol className={styles.transcript}>
+                <AssistantMessage
+                  content="Hi, I'm Northwind Fiber's support assistant. I can look into connection problems, outages, your bill and credits. How can I help?"
+                  kind={null}
+                  citations={[]}
+                />
+                {state.messages.map((message) =>
+                  message.role === "user" ? (
+                    <CustomerMessage
+                      key={message.id}
+                      content={message.content}
+                      sentAt={message.created_at}
+                    />
+                  ) : (
+                    <AssistantMessage
+                      key={message.id}
+                      content={message.content}
+                      kind={message.kind}
+                      citations={message.citations ?? []}
+                      sentAt={message.created_at}
+                      action={cardFor(message)}
+                    />
+                  ),
+                )}
+                {outgoing ? (
+                  <CustomerMessage
+                    content={outgoing.content}
+                    unanswered={state.error !== null && !answering}
+                  />
+                ) : null}
+              </ol>
+            </div>
 
-        {/* The reply being written: outside the live log, so screen readers hear the
-            finished reply once rather than every fragment. */}
-        {answering ? <DraftReply draft={state.draft} /> : null}
+            {/* The reply being written: outside the live log, so screen readers hear the
+                finished reply once rather than every fragment. */}
+            {answering ? <DraftReply draft={state.draft} reconnecting={reconnecting} /> : null}
 
-        <div className={styles.status} role="status">
-          {state.connection === "reconnecting" ? (
-            <p className={styles.reconnecting}>Connection lost. Reconnecting…</p>
-          ) : null}
+            {state.error ? (
+              <Alert
+                tone="danger"
+                role="alert"
+                actions={
+                  <>
+                    {canRetry ? (
+                      <Button size="sm" onClick={retry}>
+                        Try again
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="secondary" onClick={dismiss}>
+                      Dismiss
+                    </Button>
+                  </>
+                }
+              >
+                {state.error}
+              </Alert>
+            ) : null}
+
+            {state.messages.length === 0 && !outgoing && !answering ? (
+              <div className={styles.suggestions} role="group" aria-label="Suggestions">
+                {SUGGESTIONS.map((text) => (
+                  <button key={text} type="button" onClick={() => submit(text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div ref={end} />
+          </div>
         </div>
 
-        {state.error ? (
-          <div className={styles.error} role="alert">
-            <p>{state.error}</p>
-            <div className={styles.errorActions}>
-              {canRetry ? (
-                <button type="button" onClick={retry}>
-                  Try again
-                </button>
+        <div className={styles.dock}>
+          {away ? (
+            <button type="button" className={styles.jump} onClick={jump}>
+              <Icon name="arrowDown" />
+              Jump to latest
+            </button>
+          ) : null}
+          <div className={styles.thread}>
+            <div role="status">
+              {reconnecting ? (
+                <div className={styles.reconnecting}>
+                  <span>Connection lost. Reconnecting…</span>
+                  <Button size="sm" variant="secondary" onClick={reconnectNow}>
+                    Retry now
+                  </Button>
+                </div>
               ) : null}
-              <button type="button" onClick={dismiss}>
-                Dismiss
-              </button>
             </div>
+            <VoicePanel session={session} />
+            <Composer ref={composer} disabled={answering} onSend={submit} />
           </div>
-        ) : null}
-
-        {state.messages.length === 0 && !outgoing && !answering ? (
-          <div className={styles.suggestions} aria-label="Suggestions">
-            {SUGGESTIONS.map((text) => (
-              <button key={text} type="button" onClick={() => send(text)}>
-                {text}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <div ref={end} className={styles.end} />
+        </div>
       </main>
-
-      <VoicePanel session={session} />
-      <Composer disabled={answering} onSend={send} />
     </div>
   );
 }
 
-function DraftReply({ draft }: { draft: Draft | null }) {
+function DraftReply({ draft, reconnecting }: { draft: Draft | null; reconnecting: boolean }) {
   const text = draft?.text ?? "";
+  // With the connection lost nothing is being written that we know of; the status
+  // above the message box says what is happening.
+  if (reconnecting && !text) {
+    return null;
+  }
   return (
-    <div className={styles.row} aria-busy="true">
-      <span className={styles.avatar} aria-hidden="true">
-        NF
-      </span>
-      <div className={`${styles.bubble} ${styles.assistant}`}>
-        {draft?.activity || !text ? (
-          <p className={styles.activity}>
-            <span className={styles.pulse} aria-hidden="true" />
-            {draft?.activity ?? "Writing a reply"}…
-          </p>
-        ) : null}
-        {text ? (
-          <p className={styles.streaming}>
-            {text}
-            <span className={styles.caret} aria-hidden="true" />
-          </p>
-        ) : null}
-        {draft ? <Sources citations={draft.citations} /> : null}
+    <div className={reply.row} aria-busy="true">
+      <Avatar />
+      <div className={reply.column}>
+        <div className={`${reply.bubble} ${reply.assistant}`}>
+          {!reconnecting && (draft?.activity || !text) ? (
+            <p className={reply.activity}>
+              <span className={reply.dots} aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              {draft?.activity ?? "Writing a reply"}…
+            </p>
+          ) : null}
+          {text ? (
+            <p>
+              {text}
+              <span className={reply.caret} aria-hidden="true" />
+            </p>
+          ) : null}
+          {draft ? <Sources citations={draft.citations} /> : null}
+        </div>
       </div>
     </div>
   );
 }
 
-function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
+function Composer({
+  ref,
+  disabled,
+  onSend,
+}: {
+  ref: Ref<HTMLTextAreaElement>;
+  disabled: boolean;
+  onSend: (text: string) => void;
+}) {
   const [text, setText] = useState("");
 
   function submit(event?: FormEvent) {
@@ -234,6 +364,7 @@ function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: stri
         Your message
       </label>
       <textarea
+        ref={ref}
         id="message"
         className={styles.input}
         value={text}
@@ -244,9 +375,10 @@ function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: stri
         rows={1}
         autoComplete="off"
       />
-      <button className={styles.send} type="submit" disabled={disabled || !text.trim()}>
+      <Button type="submit" disabled={disabled || !text.trim()} className={styles.send}>
+        <Icon name="send" />
         Send
-      </button>
+      </Button>
     </form>
   );
 }

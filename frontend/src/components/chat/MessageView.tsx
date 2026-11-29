@@ -1,8 +1,12 @@
 import { type ReactNode, useState } from "react";
 
+import { Icon } from "@/components/ui/Icon";
+
 import type { ActionRequest, ActionStatus, Citation, ReplyKind } from "@/lib/api";
 
-import styles from "./Chat.module.css";
+import cards from "./Chat.module.css";
+import { Excerpt } from "./Excerpt";
+import styles from "./Message.module.css";
 
 // Only what is true: a review card means a request is waiting for a colleague, and
 // a handoff only records the case (milestone A finding 1).
@@ -44,10 +48,10 @@ export function ActionCard({
 }) {
   const [sending, setSending] = useState<"confirm" | "decline" | null>(null);
   const tone = SETTLED.has(request.status)
-    ? styles.cardDone
+    ? cards.cardDone
     : ENDED.has(request.status)
-      ? styles.cardEnded
-      : styles.cardWaiting;
+      ? cards.cardEnded
+      : cards.cardWaiting;
 
   async function press(choice: "confirm" | "decline") {
     setSending(choice);
@@ -59,21 +63,21 @@ export function ActionCard({
   }
 
   return (
-    <section className={`${styles.card} ${tone}`} aria-label="Requested action">
-      <p className={styles.cardSummary}>{request.summary}</p>
-      <p className={styles.cardStatus}>
-        <span className={styles.cardDot} aria-hidden="true" />
+    <section className={`${cards.card} ${tone}`} aria-label="Requested action">
+      <p className={cards.cardSummary}>{request.summary}</p>
+      <p className={cards.cardStatus}>
+        <span className={cards.cardDot} aria-hidden="true" />
         {STATUS_LABELS[request.status]}
         {request.status === "proposed" ? ` · until ${clock(request.expires_at)}` : null}
       </p>
       {request.status === "rejected" && request.decision_note ? (
-        <p className={styles.cardNote}>Note from our team: {request.decision_note}</p>
+        <p className={cards.cardNote}>Note from our team: {request.decision_note}</p>
       ) : null}
       {answerable && request.status === "proposed" ? (
-        <div className={styles.cardActions}>
+        <div className={cards.cardActions}>
           <button
             type="button"
-            className={styles.confirm}
+            className={cards.confirm}
             disabled={disabled || sending !== null}
             onClick={() => void press("confirm")}
           >
@@ -81,7 +85,7 @@ export function ActionCard({
           </button>
           <button
             type="button"
-            className={styles.decline}
+            className={cards.decline}
             disabled={disabled || sending !== null}
             onClick={() => void press("decline")}
           >
@@ -100,6 +104,7 @@ export function Sources({ citations }: { citations: Citation[] }) {
   return (
     <details className={styles.sources}>
       <summary>
+        <Icon name="book" />
         {citations.length === 1 ? "1 source" : `${citations.length} sources`} from the help
         center
       </summary>
@@ -109,16 +114,16 @@ export function Sources({ citations }: { citations: Citation[] }) {
             {c.excerpt ? (
               <details className={styles.source}>
                 <summary>
-                  <span className={styles.sourceTitle}>{c.title}</span>
                   <span className={styles.sourceSection}>{c.section}</span>
+                  <span className={styles.sourceTitle}>{c.title}</span>
                 </summary>
-                <blockquote className={styles.excerpt}>{c.excerpt}</blockquote>
+                <Excerpt text={c.excerpt} section={c.section} />
               </details>
             ) : (
-              <>
-                <span className={styles.sourceTitle}>{c.title}</span>
+              <div className={styles.sourceBare}>
                 <span className={styles.sourceSection}>{c.section}</span>
-              </>
+                <span className={styles.sourceTitle}>{c.title}</span>
+              </div>
             )}
           </li>
         ))}
@@ -134,13 +139,54 @@ function Paragraphs({ text }: { text: string }) {
     .map((paragraph, i) => <p key={i}>{paragraph}</p>);
 }
 
-export function CustomerMessage({ content }: { content: string }) {
+/** "9:41 AM" today, "Nov 28, 9:41 AM" otherwise, in the reader's own format. */
+function when(iso: string): string {
+  const date = new Date(iso);
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString(undefined, {
+    ...(today ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function Time({ at }: { at: string | undefined }) {
+  return at ? (
+    <time className={styles.time} dateTime={at}>
+      {when(at)}
+    </time>
+  ) : null;
+}
+
+export function Avatar() {
+  return (
+    <span className={styles.avatar} aria-hidden="true">
+      NF
+    </span>
+  );
+}
+
+export function CustomerMessage({
+  content,
+  sentAt,
+  unanswered = false,
+}: {
+  content: string;
+  sentAt?: string | undefined;
+  /** The message's turn failed: it must not look delivered and answered. */
+  unanswered?: boolean | undefined;
+}) {
   return (
     <li className={`${styles.row} ${styles.customerRow}`}>
-      <div className={`${styles.bubble} ${styles.customer}`}>
+      <div className={`${styles.bubble} ${styles.customer} ${unanswered ? styles.unanswered : ""}`}>
         <span className="visually-hidden">You: </span>
         <Paragraphs text={content} />
       </div>
+      {unanswered ? (
+        <span className={styles.notAnswered}>Not answered</span>
+      ) : (
+        <Time at={sentAt} />
+      )}
     </li>
   );
 }
@@ -150,42 +196,36 @@ export function AssistantMessage({
   kind,
   citations,
   action,
+  sentAt,
 }: {
   content: string;
   kind: ReplyKind | null;
   citations: Citation[];
   action?: ReactNode;
+  sentAt?: string | undefined;
 }) {
   const review = kind ? REVIEW[kind] : undefined;
   return (
     <li className={styles.row}>
-      <span className={styles.avatar} aria-hidden="true">
-        NF
-      </span>
-      <div
-        className={`${styles.bubble} ${styles.assistant} ${review ? styles.review : ""} ${
-          kind === "apology" ? styles.apology : ""
-        }`}
-      >
-        <span className="visually-hidden">Assistant: </span>
-        {review ? (
-          <p className={styles.reviewLabel}>
-            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-              <circle cx="10" cy="7" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-              <path
-                d="M3.5 17c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-            </svg>
-            {review}
-          </p>
-        ) : null}
-        <Paragraphs text={content} />
-        {action}
-        <Sources citations={citations} />
+      <Avatar />
+      <div className={styles.column}>
+        <div
+          className={`${styles.bubble} ${styles.assistant} ${review ? styles.review : ""} ${
+            kind === "apology" ? styles.apology : ""
+          }`}
+        >
+          <span className="visually-hidden">Assistant: </span>
+          {review ? (
+            <p className={styles.reviewLabel}>
+              <Icon name="person" />
+              {review}
+            </p>
+          ) : null}
+          <Paragraphs text={content} />
+          {action}
+          <Sources citations={citations} />
+        </div>
+        <Time at={sentAt} />
       </div>
     </li>
   );

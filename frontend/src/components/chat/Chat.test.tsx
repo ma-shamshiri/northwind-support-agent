@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadPending, saveSession, savePending } from "@/lib/session";
@@ -99,5 +99,41 @@ describe("Chat after a reload mid-turn", () => {
     expect(loadPending(THREAD)).toBeNull();
     // The token went in the header, not in the URL.
     expect(requests.every((r) => !r.url.includes("token"))).toBe(true);
+  });
+});
+
+describe("Chat when a message is rate limited", () => {
+  it("keeps the message and sends it again with the same ID", async () => {
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/v1/config")) {
+          return Response.json({ scripted_demo: false });
+        }
+        if (init?.method === "POST") {
+          sent.push((JSON.parse(String(init.body)) as { client_message_id: string }).client_message_id);
+          return Response.json(
+            { error: { code: "rate_limited", message: "Too many requests." } },
+            { status: 429 },
+          );
+        }
+        if (url.includes("/messages?") || url.endsWith("/action-requests")) {
+          return Response.json({ items: [] });
+        }
+        return Response.json({ error: { code: "not_found", message: "x" } }, { status: 404 });
+      }),
+    );
+    render(<Chat />);
+    // Let the first load finish, so it does not pick up the message sent below.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    fireEvent.change(screen.getByLabelText("Your message"), { target: { value: "One more thing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(new Set(sent).size).toBe(1);
+    expect(loadPending(THREAD)?.content).toBe("One more thing");
+    // It does not look delivered and answered.
+    await waitFor(() => expect(screen.getByText("Not answered")).toBeTruthy());
   });
 });

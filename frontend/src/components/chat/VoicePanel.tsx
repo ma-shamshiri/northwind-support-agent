@@ -3,6 +3,8 @@
 import { type Participant, Room, RoomEvent, type RemoteTrack, Track } from "livekit-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import { startVoiceCall } from "@/lib/api";
 import type { StoredSession } from "@/lib/session";
 import {
@@ -120,17 +122,18 @@ export function VoicePanel({ session }: { session: StoredSession }) {
             </li>
           ))}
         </ol>
-        <button className={styles.leave} type="button" onClick={end}>
+        <Button variant="secondary" size="sm" onClick={end}>
           End call
-        </button>
+        </Button>
       </section>
     );
   }
   return (
     <section className={styles.voice} aria-label="Voice call">
-      <button className={styles.send} type="button" onClick={() => void start()}>
+      <Button variant="secondary" size="sm" onClick={() => void start()}>
+        <Icon name="mic" />
         Talk to us
-      </button>
+      </Button>
       {phase === "ended" && <p className={styles.voiceStatus}>The call has ended.</p>}
       {problem && (
         <p className={styles.voiceProblem} role="alert">
