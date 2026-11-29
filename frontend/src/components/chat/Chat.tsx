@@ -21,9 +21,10 @@ import { endSession, type Message } from "@/lib/api";
 import { answerable, busy, type Draft, visibleOutgoing } from "@/lib/chatState";
 import { clearAll, parseSession, sessionSnapshot, type StoredSession } from "@/lib/session";
 
+import { ActionCard } from "./ActionCard";
 import styles from "./Chat.module.css";
 import reply from "./Message.module.css";
-import { ActionCard, AssistantMessage, Avatar, CustomerMessage, Sources } from "./MessageView";
+import { AssistantMessage, Avatar, CustomerMessage, Sources } from "./MessageView";
 import { useChat } from "./useChat";
 import { VoicePanel } from "./VoicePanel";
 
@@ -121,6 +122,7 @@ function Conversation({ session }: { session: StoredSession }) {
   const answering = busy(state);
   const open = answerable(state);
   const reconnecting = state.connection === "reconnecting";
+  const composer = useRef<HTMLTextAreaElement>(null);
   // Each request's card sits on the newest message about it.
   const cardOn = useMemo(() => {
     const last = new Map<string, string>();
@@ -143,7 +145,17 @@ function Conversation({ session }: { session: StoredSession }) {
         request={request}
         answerable={open === id}
         disabled={answering}
-        onAnswer={(choice) => answer(id, choice)}
+        onAnswer={async (choice) => {
+          await answer(id, choice);
+          // The pressed button is gone and the card may have moved to a newer message;
+          // without this, a keyboard or screen reader user would lose their place.
+          setTimeout(() => {
+            const cards = document.querySelectorAll<HTMLElement>("[data-request]");
+            [...cards]
+              .find((card) => card.dataset.request === id)
+              ?.focus({ preventScroll: true });
+          });
+        }}
       />
     );
   }
@@ -156,10 +168,17 @@ function Conversation({ session }: { session: StoredSession }) {
     state.error,
   ]);
 
+  // A reply that sent a request for review, once that request has moved on.
+  function reviewOver(message: Message): boolean {
+    const request = message.action_request_id
+      ? state.requests[message.action_request_id]
+      : undefined;
+    return request !== undefined && request.status !== "pending_approval";
+  }
+
   // Arriving from another page leaves focus nowhere. With a keyboard, start in the
   // message box; on a touch screen that would open the keyboard over the greeting, so
   // start at the top of the page instead.
-  const composer = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const touch = window.matchMedia?.("(pointer: coarse)").matches;
@@ -217,6 +236,7 @@ function Conversation({ session }: { session: StoredSession }) {
                       citations={message.citations ?? []}
                       sentAt={message.created_at}
                       action={cardFor(message)}
+                      reviewOver={reviewOver(message)}
                     />
                   ),
                 )}

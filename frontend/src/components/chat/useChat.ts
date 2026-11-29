@@ -163,6 +163,22 @@ export function useChat(session: StoredSession, onExpired: () => void) {
     return () => controller.abort();
   }, [session.token, session.threadId, refresh, onExpired]);
 
+  // A waiting request runs out on the server without announcing it, so ask again just
+  // after its deadline. Only a deadline still ahead is scheduled: with a browser clock
+  // that runs early, the next answer from the server is then the last word.
+  useEffect(() => {
+    const now = Date.now();
+    const deadlines = Object.values(state.requests)
+      .filter((r) => r.status === "proposed" || r.status === "pending_approval")
+      .map((r) => Date.parse(r.expires_at) - now)
+      .filter((ms) => ms > 0);
+    if (deadlines.length === 0) {
+      return;
+    }
+    const timer = setTimeout(() => void refresh(), Math.min(...deadlines) + 1500);
+    return () => clearTimeout(timer);
+  }, [state.requests, refresh]);
+
   /** The Confirm or Decline button of a proposal. */
   const answer = useCallback(
     async (requestId: string, choice: "confirm" | "decline") => {

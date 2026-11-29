@@ -103,7 +103,7 @@ test("a credit is confirmed, approved in the console and applied in the chat", a
   await input.fill("Can I get a credit for all this trouble?");
   await input.press("Enter");
   const log = page.getByRole("log", { name: "Conversation" });
-  const card = log.getByRole("region", { name: "Requested action" });
+  const card = log.getByRole("group", { name: "Requested action" });
   await expect(card).toContainText("A $25.00 service credit for your", {
     timeout: 20_000,
   });

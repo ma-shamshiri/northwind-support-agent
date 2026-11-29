@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { STATUS_LABELS } from "@/components/chat/MessageView";
+import { STATUS_LABELS } from "@/components/actionStatus";
 import type { Message } from "@/lib/api";
 import { heardParts } from "@/lib/voice";
 import {

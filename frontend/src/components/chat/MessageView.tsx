@@ -1,10 +1,8 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui/Icon";
+import type { Citation, ReplyKind } from "@/lib/api";
 
-import type { ActionRequest, ActionStatus, Citation, ReplyKind } from "@/lib/api";
-
-import cards from "./Chat.module.css";
 import { Excerpt } from "./Excerpt";
 import styles from "./Message.module.css";
 
@@ -14,88 +12,8 @@ const REVIEW: Partial<Record<ReplyKind, string>> = {
   approval_pending: "Waiting for a colleague's review",
   handoff: "Recorded for a colleague",
 };
-
-/** A request's status in plain words. */
-export const STATUS_LABELS: Record<ActionStatus, string> = {
-  proposed: "Waiting for your answer",
-  confirmed: "Confirmed, in progress",
-  pending_approval: "Waiting for a colleague's review",
-  approved: "Approved, in progress",
-  executed: "Done",
-  failed: "Could not be done",
-  rejected: "Not approved",
-  cancelled: "Withdrawn",
-  expired: "Expired",
-};
-
-const SETTLED: ReadonlySet<ActionStatus> = new Set(["executed"]);
-const ENDED: ReadonlySet<ActionStatus> = new Set(["failed", "rejected", "cancelled", "expired"]);
-
-function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-export function ActionCard({
-  request,
-  answerable,
-  disabled,
-  onAnswer,
-}: {
-  request: ActionRequest;
-  answerable: boolean;
-  disabled: boolean;
-  onAnswer: (choice: "confirm" | "decline") => Promise<void>;
-}) {
-  const [sending, setSending] = useState<"confirm" | "decline" | null>(null);
-  const tone = SETTLED.has(request.status)
-    ? cards.cardDone
-    : ENDED.has(request.status)
-      ? cards.cardEnded
-      : cards.cardWaiting;
-
-  async function press(choice: "confirm" | "decline") {
-    setSending(choice);
-    try {
-      await onAnswer(choice);
-    } finally {
-      setSending(null);
-    }
-  }
-
-  return (
-    <section className={`${cards.card} ${tone}`} aria-label="Requested action">
-      <p className={cards.cardSummary}>{request.summary}</p>
-      <p className={cards.cardStatus}>
-        <span className={cards.cardDot} aria-hidden="true" />
-        {STATUS_LABELS[request.status]}
-        {request.status === "proposed" ? ` · until ${clock(request.expires_at)}` : null}
-      </p>
-      {request.status === "rejected" && request.decision_note ? (
-        <p className={cards.cardNote}>Note from our team: {request.decision_note}</p>
-      ) : null}
-      {answerable && request.status === "proposed" ? (
-        <div className={cards.cardActions}>
-          <button
-            type="button"
-            className={cards.confirm}
-            disabled={disabled || sending !== null}
-            onClick={() => void press("confirm")}
-          >
-            {sending === "confirm" ? "Confirming…" : "Confirm"}
-          </button>
-          <button
-            type="button"
-            className={cards.decline}
-            disabled={disabled || sending !== null}
-            onClick={() => void press("decline")}
-          >
-            {sending === "decline" ? "Withdrawing…" : "No, thanks"}
-          </button>
-        </div>
-      ) : null}
-    </section>
-  );
-}
+// Once the request is decided or over, the earlier reply must not still say it waits.
+const REVIEWED = "Was sent for a colleague's review";
 
 export function Sources({ citations }: { citations: Citation[] }) {
   if (citations.length === 0) {
@@ -197,26 +115,30 @@ export function AssistantMessage({
   citations,
   action,
   sentAt,
+  reviewOver = false,
 }: {
   content: string;
   kind: ReplyKind | null;
   citations: Citation[];
   action?: ReactNode;
   sentAt?: string | undefined;
+  /** For a reply about a request that is no longer waiting for a colleague. */
+  reviewOver?: boolean | undefined;
 }) {
-  const review = kind ? REVIEW[kind] : undefined;
+  const over = reviewOver && kind === "approval_pending";
+  const review = over ? REVIEWED : kind ? REVIEW[kind] : undefined;
   return (
     <li className={styles.row}>
       <Avatar />
       <div className={styles.column}>
         <div
-          className={`${styles.bubble} ${styles.assistant} ${review ? styles.review : ""} ${
+          className={`${styles.bubble} ${styles.assistant} ${review && !over ? styles.review : ""} ${
             kind === "apology" ? styles.apology : ""
           }`}
         >
           <span className="visually-hidden">Assistant: </span>
           {review ? (
-            <p className={styles.reviewLabel}>
+            <p className={over ? styles.reviewedLabel : styles.reviewLabel}>
               <Icon name="person" />
               {review}
             </p>

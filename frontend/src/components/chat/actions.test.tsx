@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionRequest } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
 import { Chat } from "./Chat";
-import { ActionCard, AssistantMessage } from "./MessageView";
+import { ActionCard } from "./ActionCard";
+import { AssistantMessage } from "./MessageView";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -77,6 +78,25 @@ describe("ActionCard", () => {
     );
     expect(screen.getByText("Not approved")).toBeTruthy();
     expect(screen.getByText("Note from our team: Already credited last week.")).toBeTruthy();
+  });
+});
+
+describe("A reply that sent a request for review", () => {
+  it.each([
+    [false, "Waiting for a colleague's review"],
+    [true, "Was sent for a colleague's review"],
+  ])("says what is still true (decided: %s)", (reviewOver, label) => {
+    render(
+      <ul>
+        <AssistantMessage
+          content="Confirmed."
+          kind="approval_pending"
+          citations={[]}
+          reviewOver={reviewOver}
+        />
+      </ul>,
+    );
+    expect(screen.getByText(label)).toBeTruthy();
   });
 });
 
@@ -158,6 +178,10 @@ describe("Chat with a proposal", () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.getByText("Waiting for a colleague's review")).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    // The button that had focus is gone; focus stays with the request.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("group", { name: "Requested action" })),
+    );
   });
 
   it("keeps the demo banner in the sticky top bar with the header", async () => {
@@ -167,5 +191,58 @@ describe("Chat with a proposal", () => {
     // Inside the header, so it stays wherever the header stays.
     expect(header.contains(banner)).toBe(true);
     expect(header.parentElement?.className).toMatch(/top/);
+  });
+});
+
+describe("Chat with a proposal that runs out", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("asks the server again at the deadline and drops the buttons", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    Element.prototype.scrollIntoView = vi.fn();
+    sessionStorage.clear();
+    saveSession({
+      token: "token",
+      threadId: "th-1",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const deadline = Date.now() + 60_000;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/config")) {
+          return Response.json({ scripted_demo: false });
+        }
+        if (url.endsWith("/action-requests")) {
+          const status = Date.now() > deadline ? "expired" : "proposed";
+          return Response.json({
+            items: [request({ status, expires_at: new Date(deadline).toISOString() })],
+          });
+        }
+        if (url.includes("/messages?")) {
+          return Response.json({
+            items: [
+              {
+                id: "m-2",
+                thread_id: "th-1",
+                role: "assistant",
+                content: "Shall I go ahead?",
+                client_message_id: null,
+                created_at: "2026-11-09T16:00:01Z",
+                kind: "confirmation_request",
+                citations: null,
+                action_request_id: "ar-1",
+              },
+            ],
+          });
+        }
+        return Response.json({ error: { code: "not_found", message: "x" } }, { status: 404 });
+      }),
+    );
+    render(<Chat />);
+    await screen.findByRole("button", { name: "Confirm" });
+    await act(() => vi.advanceTimersByTimeAsync(62_000));
+    await waitFor(() => expect(screen.getByText("Expired")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   });
 });
