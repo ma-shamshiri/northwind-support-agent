@@ -3,9 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { STATUS_LABELS } from "@/components/actionStatus";
+import { actionName, STATUS_LABELS, STATUS_LOOK } from "@/components/actionStatus";
+import { Button } from "@/components/ui/Button";
+import { Alert, Skeleton, StatusPill } from "@/components/ui/Feedback";
+import { TextAreaField } from "@/components/ui/Field";
+import { Icon } from "@/components/ui/Icon";
+import { Card } from "@/components/ui/Layout";
 import type { Message } from "@/lib/api";
-import { heardParts } from "@/lib/voice";
 import {
   decide,
   duration,
@@ -14,9 +18,12 @@ import {
   RULES,
   type TraceEntry,
 } from "@/lib/operator";
+import { heardParts } from "@/lib/voice";
 
-import styles from "./Console.module.css";
 import { ConsoleShell } from "./ConsoleShell";
+import { money } from "./money";
+import { Code, Record } from "./Record";
+import styles from "./RequestDetail.module.css";
 import { useOperator } from "./useOperator";
 
 const EVENTS: Record<string, string> = {
@@ -40,10 +47,6 @@ const EVIDENCE: Record<string, string> = {
   list_credits: "Credits",
   list_appointments: "Technician visits",
 };
-
-function money(cents: unknown): string {
-  return typeof cents === "number" ? `$${(cents / 100).toFixed(2)}` : "-";
-}
 
 function time(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
@@ -78,11 +81,11 @@ function Step({ entry }: { entry: TraceEntry }) {
       <span className={styles.stepHead}>
         {call ? "Tool call: " : "Result: "}
         {entry.name}
-        {entry.status ? <span className={styles.status}> · {entry.status}</span> : null}
+        {entry.status ? <span className={styles.stepStatus}> · {entry.status}</span> : null}
       </span>
-      <pre className={styles.code}>
+      <Code label={`${call ? "Arguments of" : "Result of"} ${entry.name}`}>
         {call ? JSON.stringify(entry.arguments, null, 2) : entry.text}
-      </pre>
+      </Code>
     </li>
   );
 }
@@ -152,164 +155,232 @@ export function RequestDetail({ id }: { id: string }) {
   if (!session) {
     return null;
   }
-  const policy = request?.policy ?? null;
-  const rule = request?.rule ? (RULES[request.rule] ?? request.rule) : null;
   return (
     <ConsoleShell session={session}>
       <Link className={styles.back} href="/console">
+        <Icon name="arrowLeft" />
         Back to the queue
       </Link>
+      {!request && error ? <h1 className={styles.title}>Request not available</h1> : null}
       {error ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
+        <div className={styles.error}>
+          <Alert
+            tone="danger"
+            role="alert"
+            actions={
+              request ? null : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setError(null);
+                    void load();
+                  }}
+                >
+                  Try again
+                </Button>
+              )
+            }
+          >
+            {error}
+          </Alert>
+        </div>
       ) : null}
       {request ? (
-        <>
-          <h1 className={styles.title}>{request.operator_summary}</h1>
-          <p className={styles.lead}>
-            {request.customer_name ? `${request.customer_name} · ` : null}
-            {STATUS_LABELS[request.status]}
-            {request.status === "pending_approval"
-              ? ` · waiting ${duration(request.age_seconds)} · expires in ${duration(request.expires_in_seconds)}`
-              : null}
-          </p>
-          <div className={styles.grid}>
-            <div className={styles.stack}>
-              {request.status === "pending_approval" ? (
-                <section className={`${styles.panel} ${styles.section} ${styles.decision}`}>
-                  <h2>Decision</h2>
-                  <label htmlFor="note">Note for the customer (optional)</label>
-                  <textarea
-                    id="note"
-                    rows={3}
-                    maxLength={500}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
-                  <div className={styles.actions}>
-                    <button
-                      type="button"
-                      className={styles.approve}
-                      disabled={sending !== null}
-                      onClick={() => void submit("approve")}
-                    >
-                      {sending === "approve" ? "Approving…" : "Approve"}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.reject}
-                      disabled={sending !== null}
-                      onClick={() => void submit("reject")}
-                    >
-                      {sending === "reject" ? "Rejecting…" : "Reject"}
-                    </button>
-                  </div>
-                </section>
-              ) : null}
-              {done ? (
-                <p className={styles.notice} role="status">
-                  {done}
-                </p>
-              ) : null}
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>Why it needs a colleague</h2>
-                <dl className={styles.facts}>
-                  <dt>Rule</dt>
-                  <dd>{rule ?? "-"}</dd>
-                  {request.credit_cents !== null ? (
-                    <>
-                      <dt>This credit</dt>
-                      <dd>{money(request.credit_cents)}</dd>
-                      <dt>Issued, last 7 days</dt>
-                      <dd>{money(policy?.issued_cents)}</dd>
-                      <dt>Waiting elsewhere</dt>
-                      <dd>{money(policy?.waiting_cents)}</dd>
-                    </>
-                  ) : null}
-                  <dt>Customer confirmed</dt>
-                  <dd>{request.summary}</dd>
-                </dl>
-              </section>
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>Agent&apos;s note</h2>
-                <p>{request.agent_note ?? "No note."}</p>
-                <p className={styles.hint}>
-                  Written by the model. Check it against the evidence below, which the system
-                  recorded from what the agent had read.
-                </p>
-                <h2>Evidence (system records)</h2>
-                {request.evidence.length === 0 ? (
-                  <p className={styles.hint}>The agent had read no account records.</p>
-                ) : (
-                  <ul className={styles.list} aria-label="Evidence">
-                    {request.evidence.map((item) => (
-                      <li key={item.tool}>
-                        <span className={styles.speaker}>{EVIDENCE[item.tool] ?? item.tool}</span>
-                        <pre className={styles.code}>{item.result}</pre>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>Exact action</h2>
-                <pre className={styles.code}>
-                  {JSON.stringify({ action: request.action, ...request.arguments }, null, 2)}
-                </pre>
-                {request.result ? (
-                  <>
-                    <h2>Billing system answer</h2>
-                    <pre className={styles.code}>{JSON.stringify(request.result, null, 2)}</pre>
-                  </>
-                ) : null}
-              </section>
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>Audit log</h2>
-                <ol className={`${styles.list} ${styles.timeline}`} aria-label="Audit log">
-                  {request.audit.map((event) => (
-                    <li key={event.id}>
-                      <time dateTime={event.created_at}>{time(event.created_at)}</time>
-                      <span>
-                        {EVENTS[event.event] ?? event.event}
-                        {event.actor ? ` by ${event.actor}` : ` (${event.actor_type})`}
-                        {typeof event.details.note === "string" ? `: "${event.details.note}"` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            </div>
-            <div className={styles.stack}>
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>Conversation</h2>
-                <ol className={styles.list} aria-label="Conversation">
-                  {request.messages.map((message) => (
-                    <li key={message.id} className={styles.message}>
-                      <span className={styles.speaker}>
-                        {message.role === "user" ? (request.customer_name ?? "Customer") : "Assistant"}
-                        {message.channel === "voice" && (
-                          <span className={styles.channel}> by voice</span>
-                        )}
-                      </span>
-                      <MessageText message={message} />
-                    </li>
-                  ))}
-                </ol>
-              </section>
-              <section className={`${styles.panel} ${styles.section}`}>
-                <h2>What the agent did</h2>
-                <ol className={styles.list} aria-label="Agent trace">
-                  {request.trace.map((entry, i) => (
-                    <Step key={i} entry={entry} />
-                  ))}
-                </ol>
-              </section>
-            </div>
-          </div>
-        </>
-      ) : null}
+        <Detail request={request}>
+          <Card className={styles.decision} aria-labelledby="decision">
+            <h2 id="decision">Decision</h2>
+            {done ? (
+              <Alert tone="success" role="status">
+                {done}
+              </Alert>
+            ) : null}
+            {request.status === "pending_approval" ? (
+              <>
+                <TextAreaField
+                  label="Note for the customer (optional)"
+                  rows={3}
+                  maxLength={500}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+                <div className={styles.buttons}>
+                  <Button
+                    loading={sending === "approve"}
+                    disabled={sending !== null}
+                    onClick={() => void submit("approve")}
+                  >
+                    {sending === "approve" ? "Approving…" : "Approve"}
+                  </Button>
+                  <Button
+                    variant="dangerOutline"
+                    loading={sending === "reject"}
+                    disabled={sending !== null}
+                    onClick={() => void submit("reject")}
+                  >
+                    {sending === "reject" ? "Rejecting…" : "Reject"}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <StatusPill
+                  tone={STATUS_LOOK[request.status].tone}
+                  icon={STATUS_LOOK[request.status].icon}
+                >
+                  {STATUS_LABELS[request.status]}
+                </StatusPill>
+                <p className={styles.hint}>No decision is open for this request.</p>
+                {request.decided_by ? <p>Decided by {request.decided_by}</p> : null}
+                {request.decision_note ? <p>Note: {request.decision_note}</p> : null}
+              </>
+            )}
+          </Card>
+        </Detail>
+      ) : error ? null : (
+        <Skeleton rows={4} label="Loading the request" />
+      )}
     </ConsoleShell>
+  );
+}
+
+/**
+ * The record of one request, in the order an operator checks it: why it is held, what
+ * the system recorded, what the model says, then the decision (`children`), which sits
+ * beside the evidence on a wide screen.
+ */
+function Detail({
+  request,
+  children,
+}: {
+  request: OperatorRequestDetail;
+  children: React.ReactNode;
+}) {
+  const policy = request.policy;
+  const rule = request.rule ? (RULES[request.rule] ?? request.rule) : null;
+  return (
+    <>
+      <header className={styles.summary}>
+        <p className={styles.eyebrow}>
+          <span>{actionName(request.action)}</span>
+          {request.credit_cents !== null ? (
+            <span className={styles.amount}>{money(request.credit_cents)}</span>
+          ) : null}
+        </p>
+        <h1 className={styles.title}>{request.operator_summary}</h1>
+        <p className={styles.meta}>
+          {request.customer_name ? `${request.customer_name} · ` : null}
+          {STATUS_LABELS[request.status]}
+          {request.status === "pending_approval"
+            ? ` · waiting ${duration(request.age_seconds)} · expires in ${duration(request.expires_in_seconds)}`
+            : null}
+        </p>
+      </header>
+      <div className={styles.grid}>
+        <Card>
+          <h2>Why it needs a colleague</h2>
+          <dl className={styles.facts}>
+            <dt>Rule</dt>
+            <dd>{rule ?? "-"}</dd>
+            {request.credit_cents !== null ? (
+              <>
+                <dt>This credit</dt>
+                <dd>{money(request.credit_cents)}</dd>
+                <dt>Issued, last 7 days</dt>
+                <dd>{money(policy?.issued_cents)}</dd>
+                <dt>Waiting elsewhere</dt>
+                <dd>{money(policy?.waiting_cents)}</dd>
+              </>
+            ) : null}
+            <dt>Customer confirmed</dt>
+            <dd>{request.summary}</dd>
+          </dl>
+        </Card>
+        <Card className={styles.evidence}>
+          <h2>Evidence (system records)</h2>
+          <p className={styles.hint}>Recorded by the system from what the agent had read.</p>
+          {request.evidence.length === 0 ? (
+            <p>The agent had read no account records.</p>
+          ) : (
+            <ul className={styles.list} aria-label="Evidence">
+              {request.evidence.map((item) => (
+                <li key={item.tool} className={styles.item}>
+                  <h3>{EVIDENCE[item.tool] ?? item.tool}</h3>
+                  <Record label={EVIDENCE[item.tool] ?? item.tool} text={item.result} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card className={styles.note}>
+          <h2>Agent&apos;s note</h2>
+          <p>{request.agent_note ?? "No note."}</p>
+          <p className={styles.hint}>Written by the model. Check it against the evidence.</p>
+        </Card>
+        <div className={styles.side}>{children}</div>
+        <Card>
+          <h2>Exact action</h2>
+          <Code label="Exact action">
+            {JSON.stringify({ action: request.action, ...request.arguments }, null, 2)}
+          </Code>
+          {request.result ? (
+            <>
+              <h2>Billing system answer</h2>
+              <Code label="Billing system answer">
+                {JSON.stringify(request.result, null, 2)}
+              </Code>
+            </>
+          ) : null}
+        </Card>
+        <Card>
+          <h2>Audit log</h2>
+          <ol className={styles.timeline} aria-label="Audit log">
+            {request.audit.map((event) => (
+              <li key={event.id}>
+                <span>
+                  {EVENTS[event.event] ?? event.event}
+                  {event.actor ? ` by ${event.actor}` : ` (${event.actor_type})`}
+                  {typeof event.details.note === "string" ? `: "${event.details.note}"` : ""}
+                </span>
+                <time dateTime={event.created_at}>{time(event.created_at)}</time>
+              </li>
+            ))}
+          </ol>
+        </Card>
+        <Card>
+          <details className={styles.fold} open>
+            <summary>
+              <h2>Conversation</h2>
+            </summary>
+            <ol className={styles.list} aria-label="Conversation">
+              {request.messages.map((message) => (
+                <li key={message.id} className={styles.message}>
+                  <span className={styles.speaker}>
+                    {message.role === "user"
+                      ? (request.customer_name ?? "Customer")
+                      : "Assistant"}
+                    {message.channel === "voice" && <span> by voice</span>}
+                  </span>
+                  <MessageText message={message} />
+                </li>
+              ))}
+            </ol>
+          </details>
+        </Card>
+        <Card>
+          <details className={styles.fold}>
+            <summary>
+              <h2>What the agent did</h2>
+            </summary>
+            <ol className={styles.list} aria-label="Agent trace">
+              {request.trace.map((entry, i) => (
+                <Step key={i} entry={entry} />
+              ))}
+            </ol>
+          </details>
+        </Card>
+      </div>
+    </>
   );
 }
 

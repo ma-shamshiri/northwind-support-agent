@@ -138,6 +138,7 @@ test("a credit is confirmed, approved in the console and applied in the chat", a
   );
   await expect(operator.getByRole("list", { name: "Evidence" })).toBeVisible();
   await expect(operator.getByText('"amount_cents": 2500').first()).toBeVisible();
+  await operator.getByRole("heading", { name: "What the agent did" }).click();
   await expect(operator.getByRole("list", { name: "Agent trace" })).toContainText("issue_credit");
   await expect(operator.getByRole("list", { name: "Audit log" })).toContainText(
     "Confirmed by the customer",

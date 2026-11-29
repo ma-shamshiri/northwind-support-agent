@@ -213,6 +213,10 @@ describe("RequestDetail", () => {
     const evidence = screen.getByRole("list", { name: "Evidence" });
     expect(evidence.textContent).toContain("Devices and connection history");
     expect(evidence.textContent).toContain('{"disconnects": 41}');
+    // Also as fields an operator can read at a glance; the record itself is unchanged.
+    const record = within(evidence).getByRole("group", { name: "Devices and connection history" });
+    expect(record.querySelector("dt")?.textContent).toBe("Disconnects");
+    expect(record.querySelector("dd")?.textContent).toBe("41");
     expect(screen.getByText("Credit above $10.00")).toBeTruthy();
     expect(screen.getByText(/"reason_code": "service_issue"/)).toBeTruthy();
     expect(screen.getByText(/Tool call:/).textContent).toContain("issue_credit");
