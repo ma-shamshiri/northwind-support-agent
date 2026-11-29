@@ -180,7 +180,16 @@ function Conversation({ session }: { session: StoredSession }) {
   // message box; on a touch screen that would open the keyboard over the greeting, so
   // start at the top of the page instead.
   const title = useRef<HTMLHeadingElement>(null);
+  // "Start and talk" on the landing page; the voice panel takes focus then.
+  const invited = useSyncExternalStore(
+    noSubscription,
+    () => new URLSearchParams(window.location.search).has("talk"),
+    () => false,
+  );
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("talk")) {
+      return;
+    }
     const touch = window.matchMedia?.("(pointer: coarse)").matches;
     (touch ? title.current : composer.current)?.focus();
   }, []);
@@ -305,7 +314,7 @@ function Conversation({ session }: { session: StoredSession }) {
                 </div>
               ) : null}
             </div>
-            <VoicePanel session={session} />
+            <VoicePanel session={session} invite={invited} />
             <Composer ref={composer} disabled={answering} onSend={submit} />
           </div>
         </div>

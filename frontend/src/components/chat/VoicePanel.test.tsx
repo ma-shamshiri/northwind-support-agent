@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const room = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ vi.mock("livekit-client", () => ({
 const startVoiceCall = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ startVoiceCall }));
 
-import { VoicePanel } from "./VoicePanel";
+import { NO_ASSISTANT_MS, VoicePanel } from "./VoicePanel";
 
 const session = { token: "t", threadId: "thread-1" } as never;
 
@@ -82,5 +82,44 @@ describe("VoicePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Talk to us" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("The call could not start");
+  });
+
+  it("says when the assistant has not joined, and stops saying it once the call ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    microphone("ok");
+    render(<VoicePanel session={session} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Talk to us" }));
+    await waitFor(() => expect(room.localParticipant.setMicrophoneEnabled).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(NO_ASSISTANT_MS));
+    expect(screen.getByRole("alert").textContent).toContain("hasn't joined yet");
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("does not come alive when ended while still starting", async () => {
+    microphone("ok");
+    let answer: (call: object) => void = () => undefined;
+    startVoiceCall.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    render(<VoicePanel session={session} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Talk to us" }));
+    await waitFor(() => expect(startVoiceCall).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "End call" }));
+    await act(async () => answer({ room: "r", url: "ws://lk", token: "join", expires_at: "" }));
+
+    expect(room.connect).not.toHaveBeenCalled();
+    expect(screen.getByText("The call has ended.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "End call" })).toBeNull();
+  });
+
+  it("only points at the button when invited to talk", () => {
+    microphone("ok");
+    render(<VoicePanel session={session} invite />);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Talk to us" }));
+    expect(startVoiceCall).not.toHaveBeenCalled();
+    expect(screen.getByText("Your microphone stays off until you press it.")).toBeTruthy();
   });
 });

@@ -1,0 +1,147 @@
+.idle {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.note {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.call {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  animation: enter var(--motion-base) var(--ease);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.state {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+/* Three bars: still while waiting, moving while someone speaks. */
+.indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: var(--target);
+  height: var(--target);
+  color: var(--primary);
+  background: var(--surface);
+  border-radius: var(--radius-pill);
+}
+
+.indicator i {
+  width: 4px;
+  height: 8px;
+  background: currentColor;
+  border-radius: var(--radius-pill);
+}
+
+.listening i {
+  height: 10px;
+}
+
+.thinking i {
+  animation: think 1.2s ease-in-out infinite;
+}
+
+.speaking i,
+.customer i {
+  animation: talk 0.9s ease-in-out infinite;
+}
+
+.speaking {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+
+.customer {
+  color: var(--primary-soft-text);
+  background: var(--primary-soft);
+}
+
+.indicator i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.indicator i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes talk {
+  50% {
+    height: 20px;
+  }
+}
+
+@keyframes think {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.transcript {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  max-height: min(12rem, 26dvh);
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.transcript:empty {
+  display: none;
+}
+
+.line {
+  justify-self: start;
+  max-width: 90%;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.mine {
+  justify-self: end;
+  background: var(--primary-soft);
+}
+
+/* Still being heard: marked by its border, so the text keeps its contrast. */
+.interim {
+  font-style: italic;
+  border: 1px dashed var(--line-control);
+}
+
+.speaker {
+  display: block;
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: var(--weight-bold);
+}

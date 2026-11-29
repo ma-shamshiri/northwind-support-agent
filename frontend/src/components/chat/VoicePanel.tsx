@@ -4,6 +4,7 @@ import { type Participant, Room, RoomEvent, type RemoteTrack, Track } from "live
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { Alert, Spinner } from "@/components/ui/Feedback";
 import { Icon } from "@/components/ui/Icon";
 import { startVoiceCall } from "@/lib/api";
 import type { StoredSession } from "@/lib/session";
@@ -17,34 +18,112 @@ import {
   whoIsSpeaking,
 } from "@/lib/voice";
 
-import styles from "./Chat.module.css";
+import styles from "./VoicePanel.module.css";
 
 type Phase = "idle" | "starting" | "live" | "ended";
+
+// After this long without the assistant, say that it is missing rather than keep
+// showing "Connecting" as if it were about to arrive.
+export const NO_ASSISTANT_MS = 15_000;
+
+const TITLES: Record<MicProblem, string> = {
+  denied: "The microphone is blocked",
+  no_device: "No microphone",
+  unavailable: "No call",
+};
+
+/** Which picture goes with the status words; the words carry the meaning. */
+function look(agent: AgentState, customerSpeaking: boolean): string {
+  if (agent === "speaking") {
+    return "speaking";
+  }
+  if (customerSpeaking) {
+    return "customer";
+  }
+  return agent === "listening" || agent === "thinking" ? agent : "connecting";
+}
 
 /**
  * "Talk to us": a voice call on this conversation's thread (milestone E, ADR 0009).
  * The call's turns are stored in the thread like typed ones, so the chat shows them
  * when the thread changes; this panel shows the live transcript and who is speaking.
  */
-export function VoicePanel({ session }: { session: StoredSession }) {
+export function VoicePanel({
+  session,
+  invite = false,
+}: {
+  session: StoredSession;
+  /** Arrived with "Start and talk": point at the button. The microphone stays off. */
+  invite?: boolean;
+}) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [problem, setProblem] = useState<MicProblem | null>(null);
   const [agent, setAgent] = useState<AgentState>("initializing");
   const [customerSpeaking, setCustomerSpeaking] = useState(false);
   const [lines, setLines] = useState<TranscriptLine[]>([]);
+  const [missing, setMissing] = useState(false);
   const room = useRef<Room | null>(null);
+  // Counts calls: a call that was ended while still starting must not come alive.
+  const attempt = useRef(0);
+  const talk = useRef<HTMLButtonElement>(null);
+  const endButton = useRef<HTMLButtonElement>(null);
+  const transcript = useRef<HTMLOListElement>(null);
 
   const end = useCallback(() => {
+    attempt.current += 1;
     void room.current?.disconnect();
     room.current = null;
     setPhase("ended");
   }, []);
 
-  useEffect(() => () => void room.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      void room.current?.disconnect();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (invite) {
+      talk.current?.focus();
+    }
+  }, [invite]);
+
+  // Focus follows the control that replaced the one just pressed.
+  const previous = useRef<Phase>("idle");
+  useEffect(() => {
+    if (phase === "starting") {
+      endButton.current?.focus();
+    } else if (phase === "ended" && previous.current !== "ended") {
+      talk.current?.focus();
+    }
+    previous.current = phase;
+  }, [phase]);
+
+  const waiting = phase === "live" && agent === "initializing";
+  useEffect(() => {
+    if (!waiting) {
+      return;
+    }
+    const timer = setTimeout(() => setMissing(true), NO_ASSISTANT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  useEffect(() => {
+    const list = transcript.current;
+    if (list) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }, [lines]);
 
   async function start() {
+    const mine = ++attempt.current;
     setProblem(null);
     setLines([]);
+    setMissing(false);
+    setAgent("initializing");
+    setCustomerSpeaking(false);
     setPhase("starting");
     try {
       // The microphone first: if the customer refuses it, no call is started (and no
@@ -52,26 +131,43 @@ export function VoicePanel({ session }: { session: StoredSession }) {
       const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
       probe.getTracks().forEach((track) => track.stop());
     } catch (error) {
-      setProblem(micProblem(error));
-      setPhase("idle");
+      if (mine === attempt.current) {
+        setProblem(micProblem(error));
+        setPhase("idle");
+      }
+      return;
+    }
+    if (mine !== attempt.current) {
       return;
     }
     const next = new Room();
     try {
       const call = await startVoiceCall(session.token, session.threadId);
-      listen(next);
+      if (mine !== attempt.current) {
+        return;
+      }
+      listen(next, mine);
       await next.connect(call.url, call.token);
-      await next.localParticipant.setMicrophoneEnabled(true);
+      if (mine !== attempt.current) {
+        void next.disconnect();
+        return;
+      }
       room.current = next;
-      setPhase("live");
+      await next.localParticipant.setMicrophoneEnabled(true);
+      if (mine === attempt.current) {
+        setPhase("live");
+      }
     } catch {
       void next.disconnect();
-      setProblem("unavailable");
-      setPhase("idle");
+      if (mine === attempt.current) {
+        room.current = null;
+        setProblem("unavailable");
+        setPhase("idle");
+      }
     }
   }
 
-  function listen(next: Room) {
+  function listen(next: Room, mine: number) {
     next.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
       if (track.kind === Track.Kind.Audio) {
         document.body.appendChild(track.attach());
@@ -86,7 +182,11 @@ export function VoicePanel({ session }: { session: StoredSession }) {
         setAgent(state);
       }
     });
-    next.on(RoomEvent.Disconnected, () => setPhase("ended"));
+    next.on(RoomEvent.Disconnected, () => {
+      if (mine === attempt.current) {
+        setPhase("ended");
+      }
+    });
     next.registerTextStreamHandler("lk.transcription", async (reader, from) => {
       let text: string;
       try {
@@ -107,39 +207,83 @@ export function VoicePanel({ session }: { session: StoredSession }) {
   }
 
   if (phase === "live" || phase === "starting") {
+    const picture = phase === "starting" ? "connecting" : look(agent, customerSpeaking);
     return (
-      <section className={styles.voice} aria-label="Voice call">
-        <p className={styles.voiceStatus} role="status" aria-live="polite">
-          {phase === "starting" ? "Starting the call…" : whoIsSpeaking(agent, customerSpeaking)}
-        </p>
-        <ol className={styles.voiceTranscript} aria-label="Live transcript">
+      <section className={styles.call} aria-label="Voice call">
+        <div className={styles.head}>
+          <span className={`${styles.indicator} ${styles[picture]}`} aria-hidden="true">
+            {picture === "connecting" ? (
+              <Spinner />
+            ) : (
+              <>
+                <i />
+                <i />
+                <i />
+              </>
+            )}
+          </span>
+          <p className={styles.state} role="status" aria-live="polite">
+            {phase === "starting" ? "Starting the call…" : whoIsSpeaking(agent, customerSpeaking)}
+          </p>
+          <Button ref={endButton} variant="danger" onClick={end}>
+            <Icon name="phoneEnd" />
+            End call
+          </Button>
+        </div>
+        {missing && waiting ? (
+          <Alert tone="warning" role="alert" title="The assistant hasn't joined yet">
+            You can keep waiting, or end the call and type your question instead.
+          </Alert>
+        ) : null}
+        {/* Focusable so that it can be scrolled from the keyboard. */}
+        <ol
+          ref={transcript}
+          className={styles.transcript}
+          aria-label="Live transcript"
+          tabIndex={0}
+        >
           {lines.map((line) => (
-            <li key={line.id} className={line.final ? undefined : styles.voiceInterim}>
-              <span className={styles.voiceSpeaker}>
+            <li
+              key={line.id}
+              className={`${styles.line} ${line.speaker === "customer" ? styles.mine : ""} ${
+                line.final ? "" : styles.interim
+              }`}
+            >
+              <span className={styles.speaker}>
                 {line.speaker === "customer" ? "You" : "Assistant"}
               </span>{" "}
               {line.text}
             </li>
           ))}
         </ol>
-        <Button variant="secondary" size="sm" onClick={end}>
-          End call
-        </Button>
       </section>
     );
   }
   return (
-    <section className={styles.voice} aria-label="Voice call">
-      <Button variant="secondary" size="sm" onClick={() => void start()}>
-        <Icon name="mic" />
-        Talk to us
-      </Button>
-      {phase === "ended" && <p className={styles.voiceStatus}>The call has ended.</p>}
-      {problem && (
-        <p className={styles.voiceProblem} role="alert">
+    <section className={styles.idle} aria-label="Voice call">
+      {problem ? (
+        <Alert tone="danger" role="alert" title={TITLES[problem]}>
           {MIC_MESSAGES[problem]}
-        </p>
-      )}
+        </Alert>
+      ) : null}
+      <div className={styles.row}>
+        <Button
+          ref={talk}
+          variant={invite && phase === "idle" ? "primary" : "secondary"}
+          size="sm"
+          onClick={() => void start()}
+        >
+          <Icon name="mic" />
+          Talk to us
+        </Button>
+        {phase === "ended" ? (
+          <p className={styles.note} role="status">
+            The call has ended.
+          </p>
+        ) : invite && !problem ? (
+          <p className={styles.note}>Your microphone stays off until you press it.</p>
+        ) : null}
+      </div>
     </section>
   );
 }
