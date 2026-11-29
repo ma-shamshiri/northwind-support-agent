@@ -1,31 +1,33 @@
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .mark {
-  width: 32px;
-  height: 32px;
+  width: 2rem;
+  height: 2rem;
   flex: none;
-  color: var(--brand);
+  color: var(--primary);
 }
 
 .name {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  column-gap: var(--space-2);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.015em;
 }
 
 .subtitle {
-  font-weight: 450;
-  color: var(--ink-soft);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
 }
 
 .subtitle::before {
   content: "·";
-  margin-right: 8px;
-  color: var(--ink-faint);
+  margin-right: var(--space-2);
+  color: var(--text-subtle);
 }

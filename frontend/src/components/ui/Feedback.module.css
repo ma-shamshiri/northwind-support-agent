@@ -1,0 +1,115 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  border-radius: var(--radius-pill);
+}
+
+.info {
+  color: var(--primary-soft-text);
+  background: var(--primary-soft);
+}
+
+.success {
+  color: var(--success-text);
+  background: var(--success-bg);
+}
+
+.warning {
+  color: var(--warning-text);
+  background: var(--warning-bg);
+}
+
+.danger {
+  color: var(--danger-text);
+  background: var(--danger-bg);
+}
+
+.neutral {
+  color: var(--neutral-text);
+  background: var(--neutral-bg);
+}
+
+.alert {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  animation: enter var(--motion-base) var(--ease);
+}
+
+.alertIcon {
+  margin-top: 0.2em;
+}
+
+.alertBody {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.alertTitle {
+  font-weight: var(--weight-semibold);
+}
+
+.alertActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.spinner {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.skeleton {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bone {
+  height: 4.5rem;
+  background: var(--sunken);
+  border-radius: var(--radius-md);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.empty {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  padding: var(--space-7) var(--space-5);
+  color: var(--text-muted);
+  text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-lg);
+}
+
+.emptyTitle {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}

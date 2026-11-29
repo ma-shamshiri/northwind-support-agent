@@ -1,0 +1,96 @@
+.field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.field label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.control {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+}
+
+textarea.control {
+  resize: vertical;
+}
+
+.control:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.control:disabled {
+  background: var(--sunken);
+}
+
+.hint {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease),
+    background-color var(--motion-fast) var(--ease);
+}
+
+.radio:hover {
+  border-color: var(--line-control);
+}
+
+.radio:has(input:checked) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.radio:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.radio:has(input:disabled) {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.radio input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.radio input:focus-visible {
+  outline: none;
+}
+
+.radioText {
+  display: grid;
+}
+
+.radioLabel {
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+}
+
+.radioDetail {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}

@@ -1,35 +1,109 @@
-/* Design tokens. One light theme: a calm support tool, readable in daylight. */
+/*
+ * Design tokens ("Signal", decision 49). One light theme. Components use these and
+ * nothing else; the contrast of every text and control pair meets WCAG AA.
+ */
 :root {
-  --ink: #15242e;
-  --ink-soft: #4b5b66;
-  --ink-faint: #74838d;
-  --paper: #f4f2ec;
+  /* Surfaces */
+  --bg: #f6f8f8;
   --surface: #ffffff;
-  --line: #e0dbd0;
-  --line-strong: #c9c2b3;
-  --brand: #0b5d57;
-  --brand-strong: #084842;
-  --brand-soft: #e2eeeb;
-  --on-brand: #ffffff;
-  --review-surface: #fff5e2;
-  --review-line: #d9922c;
-  --review-ink: #5e3a00;
-  --danger: #a8241a;
-  --danger-surface: #fdecea;
-  --focus: #1d6fd1;
-  --radius: 14px;
-  --radius-small: 8px;
-  --shadow: 0 1px 2px rgb(21 36 46 / 6%), 0 4px 16px rgb(21 36 46 / 6%);
-  --font:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+  --sunken: #edf1f2;
+
+  /* Text: 16.3, 7.2 and at least 5.0 to 1 on the surfaces above. */
+  --text: #0f1c24;
+  --text-muted: #45565f;
+  --text-subtle: #586973;
+
+  /* Lines: dividers are decoration; a control's border needs 3 to 1. */
+  --line: #dbe3e6;
+  --line-control: #7c8d96;
+
+  /* Brand */
+  --primary: #0a6b63;
+  --primary-hover: #075049;
+  --primary-soft: #def0ec;
+  --primary-soft-text: #075049;
+  --on-primary: #ffffff;
+
+  /* Status. Amber means one thing: a person is needed. */
+  --warning-text: #6b4100;
+  --warning-bg: #fff4dc;
+  --warning-solid: #a86a00;
+  --success-text: #14603a;
+  --success-bg: #e3f4e9;
+  --success-solid: #1d7a4a;
+  --danger-text: #9b1c14;
+  --danger-bg: #fdeceb;
+  --danger-solid: #b3261e;
+  --neutral-text: #3c4c55;
+  --neutral-bg: #edf1f2;
+  --focus: #1660d0;
+
+  /* Type */
+  --font-sans:
+    var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial,
     sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.5rem;
+  --leading-tight: 1.2;
+  --leading-body: 1.55;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Space */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --shadow-rest: 0 1px 2px rgb(15 28 36 / 6%), 0 1px 3px rgb(15 28 36 / 5%);
+  --shadow-raised: 0 4px 12px rgb(15 28 36 / 8%), 0 12px 32px rgb(15 28 36 / 8%);
+
+  /* Motion: short, and only to show what changed. */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* A control a finger can hit. */
+  --target: 2.75rem;
+
+  /* Old names, until every screen uses the tokens above. */
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+  --ink-faint: var(--text-subtle);
+  --paper: var(--bg);
+  --line-strong: var(--line-control);
+  --brand: var(--primary);
+  --brand-strong: var(--primary-hover);
+  --brand-soft: var(--primary-soft);
+  --on-brand: var(--on-primary);
+  --review-surface: var(--warning-bg);
+  --review-line: var(--warning-solid);
+  --review-ink: var(--warning-text);
+  --danger: var(--danger-text);
+  --danger-surface: var(--danger-bg);
+  --radius: var(--radius-lg);
+  --radius-small: var(--radius-md);
+  --shadow: var(--shadow-rest);
 
   color-scheme: light;
-  font-family: var(--font);
-  font-size: 16px;
-  line-height: 1.55;
-  color: var(--ink);
-  background: var(--paper);
+  font-size: 100%;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -42,7 +116,11 @@
 body {
   margin: 0;
   min-height: 100dvh;
-  background: var(--paper);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  color: var(--text);
+  background: var(--bg);
 }
 
 h1,
@@ -50,6 +128,13 @@ h2,
 h3,
 p {
   margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  line-height: var(--leading-tight);
+  letter-spacing: -0.015em;
 }
 
 button,
@@ -61,6 +146,10 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+a {
+  color: var(--primary);
 }
 
 /* Visible focus for keyboard users only. */
@@ -81,6 +170,14 @@ button {
   border: 0;
 }
 
+/* The one entrance animation: something new appeared. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -88,5 +185,6 @@ button {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
