@@ -4,7 +4,6 @@
 
 .bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
@@ -22,8 +21,13 @@
   border-radius: var(--radius-sm);
 }
 
+.bar > :first-child {
+  min-width: 0;
+}
+
 .actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);

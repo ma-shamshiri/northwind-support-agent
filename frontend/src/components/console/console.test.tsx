@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadOperator, type OperatorRequestDetail, saveOperator } from "@/lib/operator";
@@ -8,8 +8,11 @@ import { Queue } from "./Queue";
 import { RequestDetail } from "./RequestDetail";
 
 const replace = vi.fn();
+// One object, like Next's router: a new one per render would restart every effect that
+// depends on it.
+const router = { push: vi.fn(), replace };
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace }),
+  useRouter: () => router,
 }));
 
 const queued = {
@@ -126,12 +129,51 @@ describe("Queue", () => {
     expect(screen.getByText("Credit above $10.00")).toBeTruthy();
     expect(screen.getByText("Waiting 5 min")).toBeTruthy();
     expect(screen.getByText("Expires in 23 h 55 min")).toBeTruthy();
-    expect(screen.getByRole("link").getAttribute("href")).toBe("/console/requests/ar-1");
+    expect(screen.getByText("Service credit")).toBeTruthy();
+    expect(screen.getByText("$25.00")).toBeTruthy();
+    const queue = screen.getByRole("list", { name: "Approval queue" });
+    expect(within(queue).getByRole("link").getAttribute("href")).toBe("/console/requests/ar-1");
   });
 
   it("sends someone without an operator session to the login page", async () => {
     render(<Queue />);
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/console/login"));
+  });
+
+  it("explains an unreachable service in words, and can try again", async () => {
+    signedIn();
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // A new response each time: a body can be read only once.
+      .mockImplementation(async () => Response.json({ items: [] }));
+    vi.stubGlobal("fetch", fetch);
+    render(<Queue />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("can't be reached");
+    expect(alert.textContent).not.toContain("Failed to fetch");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Nothing is waiting for a decision.")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says an ended session is why the sign-in page is shown", async () => {
+    signedIn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ error: { code: "unauthorized", message: "No." } }, { status: 401 }),
+      ),
+    );
+    render(<Queue />);
+    await waitFor(() => expect(loadOperator()).toBeNull());
+    await waitFor(() => expect(replace).toHaveBeenLastCalledWith("/console/login?ended=1"));
+    cleanup();
+
+    window.history.replaceState(null, "", "/console/login?ended=1");
+    render(<LoginForm />);
+    expect(screen.getByRole("status").textContent).toContain("Your operator session has ended");
+    window.history.replaceState(null, "", "/");
   });
 
   it("sends a customer token back to the login page", async () => {

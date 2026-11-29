@@ -3,10 +3,11 @@
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { Brand } from "@/components/Brand";
+import { Button } from "@/components/ui/Button";
+import { TopBar } from "@/components/ui/Layout";
 import { logout, type OperatorSession, saveOperator } from "@/lib/operator";
 
-import styles from "./Console.module.css";
+import styles from "./ConsoleShell.module.css";
 
 export function ConsoleShell({
   session,
@@ -26,19 +27,20 @@ export function ConsoleShell({
   }
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <Brand subtitle="Operator console" />
-        {session ? (
-          <div className={styles.who}>
-            <span>{session.email}</span>
-            <button className={styles.button} type="button" onClick={() => void signOut()}>
-              Sign out
-            </button>
-          </div>
-        ) : null}
-      </header>
+    <>
+      <div className={styles.top}>
+        <TopBar subtitle="Operator console" home={session ? "/console" : "/"}>
+          {session ? (
+            <>
+              <span className={styles.who}>{session.email}</span>
+              <Button variant="secondary" size="sm" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </>
+          ) : null}
+        </TopBar>
+      </div>
       <main className={styles.main}>{children}</main>
-    </div>
+    </>
   );
 }

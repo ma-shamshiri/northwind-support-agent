@@ -1,12 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useState, useSyncExternalStore } from "react";
 
+import { Button } from "@/components/ui/Button";
+import { Alert } from "@/components/ui/Feedback";
+import { TextField } from "@/components/ui/Field";
+import { Card } from "@/components/ui/Layout";
 import { login, saveOperator } from "@/lib/operator";
 
-import styles from "./Console.module.css";
 import { ConsoleShell } from "./ConsoleShell";
+import styles from "./LoginForm.module.css";
+import { problem } from "./problem";
+
+// The address changes only with a navigation, which renders the page anew.
+const noSubscription = () => () => undefined;
 
 export function LoginForm() {
   const router = useRouter();
@@ -14,6 +22,11 @@ export function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const ended = useSyncExternalStore(
+    noSubscription,
+    () => new URLSearchParams(window.location.search).has("ended"),
+    () => false,
+  );
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -23,7 +36,7 @@ export function LoginForm() {
       saveOperator(await login(email.trim(), password));
       router.replace("/console");
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Sign-in failed.");
+      setError(problem(failure));
     } finally {
       setSending(false);
     }
@@ -31,38 +44,44 @@ export function LoginForm() {
 
   return (
     <ConsoleShell session={null}>
-      <form className={styles.form} onSubmit={(e) => void submit(e)}>
+      <Card className={styles.card}>
         <h1 className={styles.title}>Operator sign-in</h1>
         <p className={styles.lead}>Review and decide requests that need a colleague.</p>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
+        {ended && !error ? (
+          <Alert tone="info" title="Your operator session has ended" role="status">
+            Sign in again to continue.
+          </Alert>
         ) : null}
-        <label>
-          Email
-          <input
+        <form className={styles.form} onSubmit={(e) => void submit(e)}>
+          {error ? (
+            <Alert tone="danger" role="alert">
+              {error}
+            </Alert>
+          ) : null}
+          <TextField
+            label="Email"
             type="email"
             autoComplete="username"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-        </label>
-        <label>
-          Password
-          <input
+          <TextField
+            label="Password"
             type="password"
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
-        </label>
-        <button className={styles.submit} type="submit" disabled={sending}>
-          {sending ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
+          <Button type="submit" block loading={sending}>
+            {sending ? "Signing in…" : "Sign in"}
+          </Button>
+        </form>
+        <p className={styles.note}>
+          Operator accounts are created by an administrator from the command line.
+        </p>
+      </Card>
     </ConsoleShell>
   );
 }

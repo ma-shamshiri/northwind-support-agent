@@ -1,0 +1,169 @@
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--text-xl);
+}
+
+.count {
+  min-width: 1.75rem;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border-radius: var(--radius-pill);
+}
+
+.lead {
+  margin: var(--space-1) 0 var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.error {
+  margin-bottom: var(--space-4);
+}
+
+.queue {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-rest);
+}
+
+.queue li + li {
+  border-top: 1px solid var(--line);
+}
+
+.queue li:first-child .item {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.queue li:last-child .item {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.queue li:only-child .item {
+  border-radius: var(--radius-lg);
+}
+
+/* One link per request, laid out as a row of columns. */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4) var(--space-5);
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.item:hover {
+  background: var(--sunken);
+}
+
+.item:focus-visible {
+  outline-offset: -3px;
+}
+
+.who,
+.action,
+.times {
+  display: grid;
+  min-width: 0;
+}
+
+.customer {
+  font-weight: var(--weight-semibold);
+}
+
+.summary {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.action {
+  font-size: var(--text-sm);
+}
+
+.amount {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.rule {
+  font-size: var(--text-sm);
+  color: var(--warning-text);
+}
+
+.times {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.soon {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--weight-semibold);
+  color: var(--danger-text);
+}
+
+.go {
+  color: var(--text-subtle);
+}
+
+@media (max-width: 860px) {
+  .item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-4);
+  }
+
+  /* The name shares its line with the amount; the summary gets the full width. */
+  .who {
+    display: contents;
+  }
+
+  .customer {
+    grid-area: 1 / 1;
+  }
+
+  .summary {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .action {
+    grid-area: 1 / 2;
+    justify-items: end;
+    align-self: start;
+    text-align: right;
+  }
+
+  .rule {
+    grid-column: 1 / -1;
+  }
+
+  .times {
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    column-gap: var(--space-4);
+  }
+
+  .go {
+    display: none;
+  }
+}
