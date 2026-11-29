@@ -122,6 +122,11 @@ Statuses: Proposed (recommended, not yet confirmed), Confirmed, Open (no recomme
 | 46 | Local Kubernetes | k3d; kind | k3d: lighter on a laptop with 5.7 GiB free, and ships metrics-server, Traefik and NetworkPolicy enforcement; kind is closer to upstream but needs those installed (author's choice, 2026-11-22) | Confirmed | F |
 | 47 | Manifests | Kustomize; Helm | Kustomize, a base plus `local` and `cloud` overlays; no third-party chart is needed (author's choice, 2026-11-22) | Confirmed | F |
 | 48 | Load-test tool | Locust; k6 | Locust: reads SSE per event and resumes with `Last-Event-ID`; k6 would need the xk6-sse extension and a custom build (author's choice, 2026-11-22) | Confirmed | F |
+| 49 | Visual direction of the redesign | Signal (cool neutral, deep teal, Inter); Paper (today's warm beige, corrected, system font); Dusk (dark) | Signal: a clear change that keeps the brand mark and reads well over long policy text and records; Paper would not read as a redesign, Dusk is worse for reading. Light theme only (author's choice, 2026-11-29) | Confirmed | G |
+| 50 | Font and components | Inter self-hosted; system stack. Own components; a UI framework | Inter variable (SIL OFL 1.1), the file committed and served by `next/font/local`; own small components in CSS Modules, no UI framework or icon library. No dialog, tooltip or toast: nothing needs them, and a confirm dialog on a decision would change behaviour (author's choice, 2026-11-29) | Confirmed | G |
+| 51 | Accessibility check | `@axe-core/playwright`; injecting `axe-core` by hand | `@axe-core/playwright`, a development dependency used only by the end-to-end test (author's choice, 2026-11-29) | Confirmed | G |
+| 52 | Behaviour fixed during the redesign | Restyle only; also fix what the audit found broken | Fix: a 429 keeps the message for a retry with the same `client_message_id`; the "waiting for a colleague" header of an earlier reply becomes past tense once the request is decided; an overdue proposal is re-read when it expires; the chat no longer pulls a reader who scrolled up back down. No API change (author's choice, 2026-11-29) | Confirmed | G |
+| 53 | Numbers on the landing page | Show results with links; show none | None while the repository is private, because the evidence links would not open for a visitor (author's choice, 2026-11-29) | Confirmed | G |
 
 **Decisions 4 and 5, trade-offs**
 
@@ -279,6 +284,15 @@ On 2026-11-09, after M5, the remaining milestones M6-M15 were regrouped into six
 - Laptop and sizing (measured 2026-11-22): 12 logical CPUs (i7-1355U), 15 GiB RAM with 5.7 GiB available while the usual desktop applications and Compose run, 29 GB free disk. The cluster's working set is kept at or below 4 GiB at the load-test peak, leaving at least 1.5 GiB free, under a hard memory cap on the k3d node. Provisional requests: about 2.9 GiB without voice and 3.6 GiB with it, replaced by measured values. Voice runs in the cluster only if it fits that budget, otherwise it stays in Compose with the reason recorded.
 - Planned checkpoints: housekeeping (this record; the LiveKit pin; the other supply-chain constraints; the duplicated voice logs); images for api, backoffice and worker; voice and frontend images; image builds and scans in CI; the cluster, data layer, secrets script and migration Job; the applications with probes, security contexts, graceful shutdown and the autoscaler; observability in the cluster; network policies; voice; manifest lint in CI; the load test (criteria committed first) and its results; game day plans and the integrity checker; game day 1; game day 2 with the rolling update and a rollback; README, runbook and ADR 0010; final documentation.
 
+### Milestone G. UI/UX redesign
+
+- Goal: the frontend feels like a finished product, without changing what it does. A first-time visitor sees in a few seconds what the app is and what to do next.
+- Audit (2026-11-29, scripted demo mode, $0; 1440 and 390 px; a stand-in voice participant, so real speech was not covered): on a phone the End call button is off screen during a call; the voice controls and the reconnect notice sit behind the composer; a rate-limited message is lost; no message after a session ends; the console shows the browser's "Failed to fetch"; source excerpts show raw markdown; the default 404 page; serious axe findings (list structure, contrast, a scroll region without keyboard access); focus lost to the page body.
+- Deliverables: design tokens and a small set of shared components; the landing page, chat, sources, action cards, voice, operator sign-in, queue and request detail redesigned; branded not-found, error and session-ended states; the defects above fixed (decisions 49-53); end-to-end tests on desktop and mobile viewports with an accessibility check; before and after screenshots in `docs/screenshots/redesign/`.
+- Acceptance: all existing checks pass; `pnpm e2e` covers landing to chat, a streamed reply with sources, a credit confirmed, approved and shown applied, a booking with readable times, a reload mid-reply, operator sign-in and sign-out; no serious or critical axe violation on a main screen; the main flows work by keyboard; no horizontal scrolling from 360 px; touch targets of at least 44 px on a phone; one short real voice call (up to $0.10, approved).
+- Constraints: no API change, no change to tokens or session handling, safety-relevant wording and controls keep their meaning, no paid service beyond the one voice call.
+- Commits: plan and baseline; design system; shell and landing; chat; action cards; voice; console sign-in and queue; request detail; end-to-end and accessibility; documentation.
+
 ## 6. Documentation schedule
 
 | When | Document |
@@ -398,7 +412,7 @@ Accepted gaps, each with the milestone that closes it.
 
 ## 10. Progress
 
-All planned milestones complete. F complete (2026-11-23); the cloud deployment is designed (ADR 0010), not built.
+All planned milestones complete. F complete (2026-11-23); the cloud deployment is designed (ADR 0010), not built. G (UI/UX redesign) started 2026-11-29.
 
 | Milestone | Date | Commit | Verification summary |
 |---|---|---|---|
