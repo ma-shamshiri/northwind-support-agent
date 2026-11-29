@@ -83,25 +83,6 @@
   /* A control a finger can hit. */
   --target: 2.75rem;
 
-  /* Old names, until every screen uses the tokens above. */
-  --ink: var(--text);
-  --ink-soft: var(--text-muted);
-  --ink-faint: var(--text-subtle);
-  --paper: var(--bg);
-  --line-strong: var(--line-control);
-  --brand: var(--primary);
-  --brand-strong: var(--primary-hover);
-  --brand-soft: var(--primary-soft);
-  --on-brand: var(--on-primary);
-  --review-surface: var(--warning-bg);
-  --review-line: var(--warning-solid);
-  --review-ink: var(--warning-text);
-  --danger: var(--danger-text);
-  --danger-surface: var(--danger-bg);
-  --radius: var(--radius-lg);
-  --radius-small: var(--radius-md);
-  --shadow: var(--shadow-rest);
-
   color-scheme: light;
   font-size: 100%;
   -webkit-text-size-adjust: 100%;

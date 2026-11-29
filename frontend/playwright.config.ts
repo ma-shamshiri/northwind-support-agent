@@ -14,8 +14,12 @@ import { API, APP, CLUSTER } from "./e2e/target";
  * PLAYWRIGHT_CHANNEL=chromium after `pnpm exec playwright install chromium` to use
  * Playwright's own build instead.
  *
+ * Each test runs on a desktop and on a phone-sized touch screen.
+ *
  * With E2E_TARGET=cluster it runs against the local Kubernetes cluster instead, which
- * must already be deployed (deploy/k8s/deploy.sh); no server is started.
+ * must already be deployed (deploy/k8s/deploy.sh); no server is started. Only the tests
+ * tagged @cluster run there, on the desktop: the cluster keeps its rate limits, which
+ * allow a burst of five demo sessions.
  */
 
 export default defineConfig({
@@ -32,7 +36,21 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 860 } } },
+    ...(CLUSTER
+      ? []
+      : [
+          {
+            name: "mobile",
+            use: {
+              ...devices["Desktop Chrome"],
+              viewport: { width: 390, height: 844 },
+              isMobile: true,
+              hasTouch: true,
+            },
+          },
+        ]),
   ],
+  ...(CLUSTER ? { grep: /@cluster/ } : {}),
   // Started only for the local target; the cluster is deployed beforehand.
   webServer: CLUSTER ? [] : [
     {
@@ -51,6 +69,8 @@ export default defineConfig({
       // Overrides .env for this process only: canned replies, no OpenAI calls.
       env: {
         AGENT_SCRIPTED_DEMO: "true",
+        // The tests start more demo sessions than one visitor may.
+        RATE_LIMITS_ENABLED: "false",
         CORS_ALLOWED_ORIGINS: JSON.stringify([APP]),
       },
     },
