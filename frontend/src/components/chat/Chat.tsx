@@ -12,8 +12,8 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { Brand } from "@/components/Brand";
-import { DemoBanner } from "@/components/DemoBanner";
+import { Button } from "@/components/ui/Button";
+import { TopBar } from "@/components/ui/Layout";
 import { endSession, type Message } from "@/lib/api";
 import { answerable, busy, type Draft, visibleOutgoing } from "@/lib/chatState";
 import { clearAll, parseSession, sessionSnapshot, type StoredSession } from "@/lib/session";
@@ -107,13 +107,11 @@ function Conversation({ session }: { session: StoredSession }) {
       {/* The banner sticks with the header: the mode must stay visible while the
           conversation scrolls (milestone A finding 4). */}
       <div className={styles.top}>
-        <DemoBanner />
-        <header className={styles.header}>
-          <Brand subtitle="Support" />
-          <button className={styles.leave} type="button" onClick={() => void leave()}>
+        <TopBar subtitle="Support" demo>
+          <Button variant="secondary" size="sm" onClick={() => void leave()}>
             End chat
-          </button>
-        </header>
+          </Button>
+        </TopBar>
       </div>
 
       <main className={styles.main}>

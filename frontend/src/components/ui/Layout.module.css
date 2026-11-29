@@ -1,3 +1,7 @@
+.header {
+  background: var(--surface);
+}
+
 .bar {
   display: flex;
   flex-wrap: wrap;
@@ -6,7 +10,6 @@
   gap: var(--space-2) var(--space-4);
   min-height: 3.75rem;
   padding: var(--space-2) var(--space-5);
-  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 

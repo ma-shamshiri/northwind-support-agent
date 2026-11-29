@@ -164,7 +164,8 @@ describe("Chat with a proposal", () => {
     render(<Chat />);
     const banner = await screen.findByRole("note");
     const header = screen.getByRole("banner");
-    expect(banner.parentElement).toBe(header.parentElement);
-    expect(banner.parentElement?.className).toMatch(/top/);
+    // Inside the header, so it stays wherever the header stays.
+    expect(header.contains(banner)).toBe(true);
+    expect(header.parentElement?.className).toMatch(/top/);
   });
 });

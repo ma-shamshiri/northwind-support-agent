@@ -39,7 +39,7 @@ test("a customer gets a streamed reply with tool activity and a citation", async
   await expect(page.getByText("Everything here is fictional")).toBeVisible();
   await page.getByLabel("My internet drops every evening").check();
   await shot(page, "landing");
-  await page.getByRole("button", { name: "Start a chat" }).click();
+  await page.getByRole("button", { name: "Start a demo chat" }).click();
 
   await expect(page).toHaveURL(/\/chat$/);
   const input = page.getByLabel("Your message");
@@ -95,7 +95,7 @@ test("a credit is confirmed, approved in the console and applied in the chat", a
 }) => {
   await page.goto("/");
   await page.getByLabel("A question about my bill").check();
-  await page.getByRole("button", { name: "Start a chat" }).click();
+  await page.getByRole("button", { name: "Start a demo chat" }).click();
   await expect(page).toHaveURL(/\/chat$/);
 
   // The agent proposes; nothing happens before the customer confirms.

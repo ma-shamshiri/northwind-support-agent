@@ -67,6 +67,22 @@ describe("DemoBanner", () => {
     await waitFor(() => expect(screen.getByRole("note").textContent).toContain("canned"));
   });
 
+  it("keeps asking until the API answers, so a canned chat never goes unmarked", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(Response.json({ scripted_demo: true }));
+    vi.stubGlobal("fetch", fetch);
+    render(<DemoBanner />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByRole("note").textContent).toContain("canned");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
   it("is absent otherwise", async () => {
     stubConfig(false);
     render(<DemoBanner />);
