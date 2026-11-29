@@ -133,7 +133,10 @@ describe("Chat when a message is rate limited", () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(new Set(sent).size).toBe(1);
     expect(loadPending(THREAD)?.content).toBe("One more thing");
-    // It does not look delivered and answered.
+    // It does not look delivered and answered, also once the error is dismissed.
     await waitFor(() => expect(screen.getByText("Not answered")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Not answered")).toBeTruthy();
   });
 });

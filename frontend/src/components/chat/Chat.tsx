@@ -249,11 +249,10 @@ function Conversation({ session }: { session: StoredSession }) {
                     />
                   ),
                 )}
+                {/* Still here with nothing in flight means its turn failed, also after
+                    the error is dismissed. */}
                 {outgoing ? (
-                  <CustomerMessage
-                    content={outgoing.content}
-                    unanswered={state.error !== null && !answering}
-                  />
+                  <CustomerMessage content={outgoing.content} unanswered={!answering} />
                 ) : null}
               </ol>
             </div>
